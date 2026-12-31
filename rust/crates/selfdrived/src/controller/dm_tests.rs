@@ -504,3 +504,117 @@ fn a_dead_car_audio_does_not_touch_the_drive_and_any_other_process_does() {
         assert!(missing(&["car_audio", other]), "{other}");
     }
 }
+
+/// What the C4 shows while the driver's lane change waits (or no longer does) with this in
+/// desireLog, cruise on or steering assist alone: alert type, text and sound.
+fn lane_notice(
+    log: &str,
+    waits: bool,
+    blindspot: bool,
+    cruise: bool,
+    korean: bool,
+) -> (String, String, bool) {
+    let (mut c, mut p, _) = fixture();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../openpilot/selfdrive/ui/translations");
+    c.language = openpilot_ui_framework::multilang::Multilang::new(
+        &root,
+        Some(if korean { "ko" } else { "en" }),
+    )
+    .unwrap();
+    c.state_machine.current_alert_types = if cruise {
+        vec![
+            crate::state::EventType::Permanent,
+            crate::state::EventType::Warning,
+        ]
+    } else {
+        vec![crate::state::EventType::Permanent]
+    };
+    let mut state = State::new(&["modelV2", "carrotMan"], Options::default()).unwrap();
+    let mut message = capnp::message::Builder::new_default();
+    let mut root = message.init_root::<log_capnp::event::Builder>();
+    root.set_valid(true);
+    root.set_log_mono_time((p.now * 1e9) as u64);
+    let mut meta = root.init_model_v2().init_meta();
+    meta.set_desire_log(log);
+    if waits {
+        meta.set_lane_change_state(log_capnp::LaneChangeState::PreLaneChange);
+        meta.set_lane_change_direction(log_capnp::LaneChangeDirection::Left);
+    }
+    let bytes = capnp::serialize::write_message_to_words(&message);
+    state.update(p.now, &[bytes]).unwrap();
+    let mut car = capnp::message::Builder::new_default();
+    let mut car = car.init_root::<car_state::Builder>();
+    car.set_left_blindspot(blindspot);
+    let cs = car.into_reader();
+    c.lane_events(cs, &state, &mut p).unwrap();
+    c.update_alerts(cs, &state, &mut p).unwrap();
+    struct Sent(Vec<(String, Vec<u8>)>);
+    impl crate::controller::effects::Publications for Sent {
+        fn send(&mut self, name: &str, bytes: &[u8]) -> Result<(), Error> {
+            self.0.push((name.into(), bytes.to_vec()));
+            Ok(())
+        }
+    }
+    let mut sent = Sent(vec![]);
+    c.publish(&state, &mut p, &mut sent).unwrap();
+    let bytes = &sent.0[0];
+    assert_eq!(bytes.0, "selfdriveState");
+    let message = capnp::serialize::read_message(&bytes.1[..], Default::default()).unwrap();
+    use log_capnp::selfdrive_state::AlertSize;
+    let root: log_capnp::event::Reader = message.get_root().unwrap();
+    let log_capnp::event::SelfdriveState(Ok(shown)) = root.which().unwrap() else {
+        panic!("not selfdriveState");
+    };
+    let text = |text: capnp::text::Reader| text.to_str().unwrap().to_owned();
+    // The screen draws no alert of size 0.
+    if shown.get_alert_type().unwrap() == "laneChangeDenied/warning" {
+        assert_eq!(shown.get_alert_size().unwrap(), AlertSize::Small);
+    }
+    (
+        text(shown.get_alert_type().unwrap()),
+        text(shown.get_alert_text1().unwrap()),
+        u16::from(shown.get_alert_sound().unwrap()) != 0,
+    )
+}
+
+#[test]
+fn a_lane_change_that_goes_nowhere_says_why_and_asks_for_no_push() {
+    let denied = "laneChangeDenied/warning";
+    for cruise in [false, true] {
+        for (log, waits, korean, english) in [
+            (
+                "left:ALC=False, DENIED=lane,TOLD",
+                false,
+                "그쪽에 차로가 없습니다",
+                "No lane on that side",
+            ),
+            (
+                "DENIED=line,TOLD",
+                true,
+                "넘을 수 없는 차선입니다",
+                "This line is not to be crossed",
+            ),
+        ] {
+            for (ko, text) in [(true, korean), (false, english)] {
+                let (kind, shown, sound) = lane_notice(log, waits, false, cruise, ko);
+                assert_eq!((&*kind, &*shown, sound), (denied, text, false));
+            }
+        }
+        // It waits: no notice yet, and no push asked for that would start nothing.
+        for log in ["left:ALC=False, DENIED=lane", "DENIED=line"] {
+            assert_eq!(lane_notice(log, true, false, cruise, true).0, "");
+        }
+        assert_eq!(
+            lane_notice("left:ALC=False, ", false, false, cruise, true).0,
+            ""
+        );
+        // A car in the blind spot keeps its notice.
+        for log in ["left:ALC=False, ", "DENIED=line", "DENIED=lane,TOLD"] {
+            let shown = lane_notice(log, true, true, cruise, true).0;
+            assert_eq!(shown, "laneChangeBlocked/permanent");
+        }
+    }
+    let push = lane_notice("left:ALC=False, ", true, false, true, true).0;
+    assert_eq!(push, "preLaneChangeLeft/warning");
+}

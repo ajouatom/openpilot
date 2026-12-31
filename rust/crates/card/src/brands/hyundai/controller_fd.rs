@@ -222,6 +222,7 @@ pub fn messages(
             extras: &extras,
             lane_hold: [cs.get_navi_roundabout(), cs.get_navi_tunnel()],
             lane_change_double: model.lane_change_double,
+            lane_change_denied: model.lane_change_denied,
             shake: c.virtual_shift.shake,
         };
         let source = ClusterMessages {

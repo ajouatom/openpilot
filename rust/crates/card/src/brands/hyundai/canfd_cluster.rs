@@ -63,6 +63,8 @@ pub struct ClusterInput<'a> {
     pub lane_hold: [bool; 2],
     /// modelV2.meta.laneChangeDouble.
     pub lane_change_double: bool,
+    /// modelV2.meta.desireLog: the lane change asked for goes nowhere.
+    pub lane_change_denied: bool,
     /// The steering wheel shakes for a virtual gear shift (`virtual_shift`).
     pub shake: bool,
 }
@@ -230,7 +232,11 @@ pub fn messages(
                 (i.hud.steering_angle, i.hud.active, i.hud.desire),
             );
             cluster_fields::normalize_corner(&mut data, false)?;
-            super::cluster_lane_change::adrv1ea(&mut data, i.lane_change_double);
+            super::cluster_lane_change::adrv1ea(
+                &mut data,
+                i.lane_change_double,
+                i.lane_change_denied,
+            );
             result.push(writer.frame("ADRV_0x1ea", i.bus.ecan, &data, counter)?);
         }
         if let Some(original) = source.ccnc162 {

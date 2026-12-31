@@ -42,6 +42,7 @@ impl Controller {
         // The advisory may use an empty display slot only. No onroad event or HUD command.
         self.steering_notice
             .publish(&mut output, alert, &self.language);
+        super::lane_notice::publish(&mut output, state, &self.language)?;
         output.set_distance_traveled(self.distance_traveled as f32);
         output.set_atc_turn_start_mono_time(self.atc_turn_start);
         output.set_atc_turn_direction(self.atc_turn_direction);

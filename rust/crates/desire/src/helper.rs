@@ -29,6 +29,11 @@ const TURN_FIRST_M: f64 = 40.;
 const NOT_A_BAY_M: f64 = 60.;
 /// desireLog during a lane change: did the model's lines show the car cross?
 const CROSSED: &str = "CROSSED=";
+/// desireLog while the driver's lane change waits where none can go (`SideState::denied`), and
+/// with `TOLD` for 2 s once he is to be told. selfdrived's lane_notice.rs and card read it.
+const DENIED: &str = "DENIED=";
+pub const TOLD: &str = ",TOLD";
+const TOLD_FOR: u32 = 40;
 /// A hand that means it pushes for 0.3 s; one that only brushes the wheel does
 /// not. Six of the last ten model frames against the driver's own lane change
 /// end it, six in a row toward the lit lamp ask for it again. One lever press asks
@@ -219,6 +224,10 @@ pub struct DesireHelper {
     pub rule_turn: bool,
     #[serde(skip)]
     pub turn_by_rule: bool,
+    /// Why the driver's request went nowhere, for how many frames more he is told, and for
+    /// how many it has waited like that.
+    #[serde(skip)]
+    denied: (&'static str, u32, u32),
     /// What the last update did with it; None when there was none.
     #[serde(skip)]
     pub turn_intent_take: Option<Take>,
@@ -343,6 +352,7 @@ impl Default for DesireHelper {
             turn_intent: None,
             rule_turn: false,
             turn_by_rule: false,
+            denied: ("", 0, 0),
             turn_intent_take: None,
         }
     }
@@ -1072,6 +1082,10 @@ impl DesireHelper {
         {
             self.given_up = 0;
         }
+        let waited = match previous_state {
+            State::PreLaneChange if last_driver == self.lane_change_direction => last_driver,
+            _ => 0,
+        };
         let runs = matches!(previous_state, State::Starting | State::Finishing);
         let followed = self.refusal.follow(runs, &input.model.lane_lines);
         let waits =
@@ -1998,8 +2012,10 @@ impl DesireHelper {
         // fell; 28 of 282 changes in the 12-16 to 12-22 logs ended like that
         // without the lines ever moving over. Say in desireLog whether they
         // did. The last laneChangeFinishing frame holds the verdict.
-        if let Some(at) = self.desire_log.find(CROSSED) {
-            self.desire_log.truncate(at);
+        for told in [CROSSED, DENIED] {
+            if let Some(at) = self.desire_log.find(told) {
+                self.desire_log.truncate(at);
+            }
         }
         if changing {
             let left = self.lane_change_direction == 1;
@@ -2009,6 +2025,39 @@ impl DesireHelper {
                 .push_str(if since >= 0. { "True" } else { "False" });
         } else {
             self.logged_crossing = LaneCrossing::default();
+        }
+        // A one-touch request ran out where no lane change can go, or a latched lever has waited
+        // as long there: 2 of 3 that look like that at first start after all (110 h). At less
+        // speed a latched lever may mean a turn. The second lane of a double tap is not told of:
+        // the driver got the first, and one press can count as two.
+        let waits = self.lane_change_state == State::PreLaneChange && driver_enabled;
+        let denied = match if waits { blinker } else { waited } {
+            1 => self.left.denied(),
+            2 => self.right.denied(),
+            _ => "",
+        };
+        let (why, told, waiting) = &mut self.denied;
+        let latched = lever == LEVER_LATCHED && car.v_ego > PUSH_SPEED;
+        *waiting = if waits && latched && !denied.is_empty() {
+            waiting.saturating_add(1)
+        } else {
+            0
+        };
+        if stalk_press != 0 || self.desire != 0 {
+            *told = 0;
+        } else if waited != 0
+            && (self.lever_wait.ran_out || f64::from(*waiting) * DT == LEVER_REQUEST_WAIT_S)
+        {
+            (*why, *told) = (denied, TOLD_FOR);
+        } else {
+            *told = told.saturating_sub(1);
+        }
+        // Over a solid line the hand can start it with LaneLineCheck 2.
+        let by_hand = denied == "line" && self.config.line_check >= 2;
+        if *told > 0 && !why.is_empty() {
+            self.desire_log += &format!("{DENIED}{why}{TOLD}");
+        } else if waits && !by_hand && !denied.is_empty() {
+            self.desire_log += &format!("{DENIED}{denied}");
         }
         // Record the initiator once: a matching route or releasing the driver's
         // lever during a manual change must not make it an ATC announcement
@@ -4822,5 +4871,223 @@ mod push_tests {
         d = Drive::new(2);
         d.road.car.right_blindspot = true;
         assert_eq!(d.push(-1, 6), State::Off);
+    }
+}
+
+#[cfg(test)]
+mod denied_tests {
+    use super::DesireHelper;
+    use crate::{
+        ported_tests::three_lanes,
+        types::{Config, Input, State},
+    };
+
+    /// Three lanes at 72 km/h with the lever and the settings of an Ioniq 5 PE.
+    struct Drive {
+        helper: DesireHelper,
+        road: Input,
+        config: Config,
+        side: usize,
+    }
+
+    impl Drive {
+        fn new(side: usize, change: impl Fn(&mut Input, &mut Config)) -> Self {
+            let mut drive = Self {
+                helper: DesireHelper::new(true, None),
+                road: three_lanes(),
+                config: Config {
+                    lever_wait: true,
+                    latched_turn: 50. / 3.6,
+                    ..Config::default()
+                },
+                side,
+            };
+            drive.road.car.turn_signal_driver_valid = true;
+            change(&mut drive.road, &mut drive.config);
+            drive.helper.config = drive.config.clone();
+            drive.run(40);
+            drive
+        }
+
+        fn run(&mut self, frames: usize) -> State {
+            for _ in 0..frames {
+                self.helper
+                    .update(&self.road, || self.config.clone(), |_| None)
+                    .expect("valid model");
+            }
+            self.helper.lane_change_state
+        }
+
+        fn lamp(&mut self, on: bool) {
+            self.road.car.left_blinker = on && self.side == 1;
+            self.road.car.right_blinker = on && self.side == 2;
+        }
+
+        /// One touch of the lever (1), or latched (2).
+        fn ask(&mut self, lever: u8) {
+            self.lamp(true);
+            self.road.car.stalk_counts[self.side - 1] += 1;
+            self.road.car.blinker_lever = lever;
+            self.road.car.turn_signal_driver_direction = self.side as u8;
+            self.run(1);
+            if lever == 1 {
+                self.road.car.blinker_lever = 0;
+                self.road.car.turn_signal_driver_direction = 0;
+            }
+        }
+
+        /// What desireLog tells: "", why the change waits, or why with `TOLD`.
+        fn says(&self) -> &str {
+            let log = &self.helper.desire_log;
+            log.split_once("DENIED=").map_or("", |(_, why)| why)
+        }
+    }
+
+    fn no_lane(side: usize) -> impl Fn(&mut Input, &mut Config) {
+        move |road, _| {
+            let sign = if side == 1 { -1. } else { 1. };
+            road.model.lane_lines[if side == 1 { 0 } else { 3 }].fill(sign * 2.6);
+            road.model.road_edges[side - 1].fill(sign * 2.8);
+        }
+    }
+
+    fn line(side: usize, kind: i32) -> impl Fn(&mut Input, &mut Config) {
+        move |road, _| {
+            let car = &mut road.car;
+            *[&mut car.left_lane_line, &mut car.right_lane_line][side - 1] = kind;
+        }
+    }
+
+    #[test]
+    fn a_request_that_ran_out_tells_why_for_two_seconds_once() {
+        for side in [1, 2] {
+            for (mut d, why, told) in [
+                (Drive::new(side, no_lane(side)), "lane", "lane,TOLD"),
+                (Drive::new(side, line(side, 21)), "line", "line,TOLD"),
+            ] {
+                assert_eq!(d.says(), "", "nothing asked");
+                d.road.car.v_ego = 45. / 3.6;
+                d.ask(1);
+                let mut waited = 0;
+                while d.helper.lane_change_state == State::PreLaneChange {
+                    assert_eq!(d.says(), why, "{waited}");
+                    d.run(1);
+                    waited += 1;
+                }
+                assert!((79..=82).contains(&waited), "4 s: {waited}");
+                // The comma lets go of the lamp.
+                d.lamp(false);
+                for frame in 0..40 {
+                    assert_eq!(d.says(), told, "{frame}");
+                    d.run(1);
+                }
+                for _ in 0..200 {
+                    assert_eq!(d.says(), "");
+                    d.run(1);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_latched_lever_is_told_once_and_only_where_it_cannot_mean_a_turn() {
+        for (kph, expected) in [(57., 40), (54., 0)] {
+            let mut d = Drive::new(1, no_lane(1));
+            d.road.car.v_ego = kph / 3.6;
+            d.ask(2);
+            let mut told = 0;
+            for frame in 1..400 {
+                assert_eq!(d.run(1), State::PreLaneChange);
+                assert!(d.says().starts_with("lane"));
+                let now = d.says().ends_with(super::TOLD);
+                assert!(!now || frame >= 79, "{frame}");
+                told += usize::from(now);
+            }
+            assert_eq!(told, expected, "{kph} km/h");
+        }
+    }
+
+    #[test]
+    fn a_change_that_starts_or_a_new_press_ends_it() {
+        let mut d = Drive::new(1, line(1, 21));
+        d.ask(1);
+        d.run(60);
+        d.road.car.left_lane_line = 10;
+        assert_eq!(d.run(1), State::Starting);
+        assert_eq!(d.says(), "");
+
+        let mut d = Drive::new(1, line(1, 21));
+        d.ask(1);
+        d.run(85);
+        assert_eq!(d.says(), "line,TOLD");
+        d.lamp(false);
+        d.run(1);
+        d.ask(1);
+        for _ in 0..70 {
+            assert_eq!(d.says(), "line", "waits anew");
+            d.run(1);
+        }
+
+        let mut d = Drive::new(1, line(1, 21));
+        d.ask(2);
+        d.run(85);
+        assert_eq!(d.says(), "line,TOLD");
+        d.road.car.left_lane_line = 10;
+        assert_eq!(d.run(1), State::Starting);
+        assert_eq!(d.says(), "");
+    }
+
+    #[test]
+    fn a_car_beside_the_route_and_a_lamp_alone_are_not_told() {
+        let quiet = |mut d: Drive| {
+            for _ in 0..200 {
+                assert_eq!(d.says(), "");
+                d.run(1);
+            }
+        };
+        for blindspot in [true, false] {
+            let mut d = Drive::new(1, |road, _| {
+                road.car.left_blindspot = blindspot;
+                if blindspot {
+                    line(1, 21)(road, &mut Config::default());
+                } else {
+                    road.leads[0].status = true;
+                    road.leads[0].d_rel = 3.;
+                }
+            });
+            d.ask(1);
+            assert_eq!(d.run(1), State::PreLaneChange);
+            quiet(d);
+        }
+        // A lane is free there, but lane changes are banned: a push starts it.
+        let mut d = Drive::new(1, |road, _| road.car.lane_change_banned = true);
+        d.ask(1);
+        assert_eq!(d.run(1), State::PreLaneChange);
+        quiet(d);
+        let mut d = Drive::new(2, no_lane(2));
+        d.road.navigation.atc_type = "atc right".into();
+        d.run(5);
+        assert_eq!(d.run(1), State::PreLaneChange, "the route asks");
+        quiet(d);
+        // At turning speed the lever ends up in a turn or in nothing.
+        let mut d = Drive::new(2, no_lane(2));
+        d.road.car.v_ego = 25. / 3.6;
+        d.ask(1);
+        quiet(d);
+    }
+
+    #[test]
+    fn over_a_solid_line_the_hand_may_still_be_asked_for_with_line_check_two() {
+        for (check, waiting) in [(1, "line"), (2, "")] {
+            let mut d = Drive::new(1, |road, config| {
+                road.car.left_lane_line = 11;
+                config.line_check = check;
+            });
+            d.ask(1);
+            d.run(60);
+            assert_eq!(d.says(), waiting);
+            d.run(25);
+            assert_eq!(d.says(), "line,TOLD");
+        }
     }
 }

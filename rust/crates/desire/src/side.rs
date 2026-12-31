@@ -313,6 +313,19 @@ impl SideState {
             self.lane_change_available && !self.lane_change_available_last;
     }
 
+    /// What but a car keeps a lane change from this side: no "lane" there, or its "line".
+    pub fn denied(&self) -> &'static str {
+        if self.bsd_hold_counter > 0 {
+            ""
+        } else if !(self.lane_available || self.edge_available) {
+            "lane"
+        } else if !self.lane_change_available_geom && !self.side_object_detected {
+            "line"
+        } else {
+            ""
+        }
+    }
+
     pub fn update_triggers(&mut self) {
         self.lane_available_trigger =
             self.lane_width_diff > 0.8 && self.lane_width < self.dist_to_edge;

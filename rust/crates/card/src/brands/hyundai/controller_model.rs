@@ -21,6 +21,8 @@ pub struct Model {
     pub manual_hold: bool,
     /// modelV2.meta.laneChangeDouble (cluster_lane_change).
     pub lane_change_double: bool,
+    /// modelV2.meta.desireLog tells that a lane change goes nowhere (cluster_lane_change).
+    pub lane_change_denied: bool,
     /// radarState leadLeft / leadRight (CcncFrontRadarSide).
     pub sides: [Option<SideLead>; 2],
     /// carrotMan speed limit (cluster sign, SLA arrow).
@@ -120,6 +122,10 @@ impl Model {
             ret.blinker_hold = u8::try_from(u16::from(meta.get_lane_change_blinker_hold()?))
                 .map_err(|_| Error::Numeric)?;
             ret.lane_change_double = meta.get_lane_change_double();
+            ret.lane_change_denied = meta
+                .get_desire_log()?
+                .as_bytes()
+                .ends_with(openpilot_desire::helper::TOLD.as_bytes());
             let lanes = model.get_lane_lines()?;
             if lanes.len() >= 3 {
                 let left = lanes.get(1).get_y()?;
@@ -162,5 +168,28 @@ impl Model {
             ret.sides = [side(radar.get_lead_left()?), side(radar.get_lead_right()?)];
         }
         Ok(ret)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The words of `openpilot_desire`'s helper.
+    #[test]
+    fn the_cluster_hears_that_a_lane_change_goes_nowhere_only_when_the_driver_is_told() {
+        for (log, denied) in [
+            ("left:ALC=False, DENIED=lane,TOLD", true),
+            ("DENIED=line,TOLD", true),
+            ("left:ALC=False, DENIED=lane", false),
+            ("left:ALC=False, CROSSED=False", false),
+            ("", false),
+        ] {
+            let mut message = capnp::message::Builder::new_default();
+            let mut model = message.init_root::<model_data_v2::Builder<'_>>();
+            model.reborrow().init_meta().set_desire_log(log);
+            let read = Model::read(Some(model.into_reader()), None).unwrap();
+            assert_eq!(read.lane_change_denied, denied, "{log}");
+        }
     }
 }

@@ -220,11 +220,15 @@ impl Controller {
         let meta = views.model()?.get_meta()?;
         match meta.get_lane_change_state()? {
             log_capnp::LaneChangeState::PreLaneChange => {
+                // No push on the wheel starts a change where none can go: do not ask for one.
+                let denied = super::lane_notice::denied(meta)?.is_some();
                 if let Some(event) = pre_lane_event(
                     meta.get_lane_change_direction()?,
                     cs.get_left_blindspot(),
                     cs.get_right_blindspot(),
-                ) {
+                )
+                .filter(|event| !denied || *event == E::LaneChangeBlocked)
+                {
                     self.events.add(event, false);
                 }
             }

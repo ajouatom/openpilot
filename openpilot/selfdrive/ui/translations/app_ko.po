@@ -1149,6 +1149,14 @@ msgstr "핸들을 잡아주세요"
 msgid "Touch Steering Wheel: No Face Detected"
 msgstr "핸들을 잡아주세요 : 운전자 인식 불가"
 
+#: rust/crates/selfdrived/src/controller/lane_notice.rs
+msgid "No lane on that side"
+msgstr "그쪽에 차로가 없습니다"
+
+#: rust/crates/selfdrived/src/controller/lane_notice.rs
+msgid "This line is not to be crossed"
+msgstr "넘을 수 없는 차선입니다"
+
 #: rust/crates/selfdrived/src/controller/steering_notice.rs
 msgid "Steering assist near limit"
 msgstr "조향 보조 한계 예상"

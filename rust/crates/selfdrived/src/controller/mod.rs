@@ -9,6 +9,7 @@ pub mod effects;
 mod health_events;
 mod impact;
 mod initialization;
+mod lane_notice;
 mod motion_events;
 pub mod native_effects;
 pub mod param_conversion;

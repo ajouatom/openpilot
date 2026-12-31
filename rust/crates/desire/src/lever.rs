@@ -103,6 +103,8 @@ pub struct LeverRequestWait {
     side: u8,
     timer: f64,
     gave_up: bool,
+    /// The request ran out on this frame.
+    pub ran_out: bool,
     pub hold_side: u8,
 }
 
@@ -121,6 +123,7 @@ impl LeverRequestWait {
             *self = Self::default();
             return false;
         }
+        self.ran_out = false;
         if stalk_press != 0 {
             self.side = stalk_press;
             self.timer = 0.;
@@ -133,6 +136,7 @@ impl LeverRequestWait {
         } else if self.side != 0 && self.timer >= LEVER_REQUEST_WAIT_S + start_delay {
             self.side = 0;
             self.gave_up = true;
+            self.ran_out = true;
         }
         if self.gave_up && lamp_side == 0 {
             self.gave_up = false;

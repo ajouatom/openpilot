@@ -642,6 +642,12 @@ mod tests {
         ] {
             all.push((made(format!("{name}/warning"), title, "", 1, 1), &[]));
         }
+        for title in ["No lane on that side", "This line is not to be crossed"] {
+            all.push((
+                made("laneChangeDenied/warning".into(), title, "", 1, 0),
+                &[],
+            ));
+        }
         all
     }
 

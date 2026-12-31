@@ -7,6 +7,8 @@
 //!   for driver torque, so the cluster says why, for at least 2 s.
 //! - `modelV2.meta.laneChangeDouble`: a double one-touch queued a second lane
 //!   change. Shown until that change starts.
+//! - `modelV2.meta.desireLog` ends in `TOLD`: the lane change asked for goes nowhere, for want
+//!   of a lane or because of its line. The C4 says which.
 use super::{
     wire::{get, Values},
     Error,
@@ -21,6 +23,8 @@ const TUNNEL_REFUSAL_FRAMES: u32 = 200;
 /// 0x1ea AUTOLANECHANGE_MSG 3 "Analyzing driving lane" (DBC value): the
 /// cluster has no text for a queued change, the user picked this one (11-09).
 const DOUBLE_CHANGE_TEXT: f64 = 3.;
+/// 10 "Not an operable lane" (DBC value).
+const DENIED_TEXT: f64 = 10.;
 
 /// What one 0x161 frame reads.
 #[derive(Clone, Copy, Debug, Default)]
@@ -64,9 +68,11 @@ impl HoldDisplay {
     }
 }
 
-/// 0x1ea: the queued second change of a double one-touch.
-pub fn adrv1ea(data: &mut Values, lane_change_double: bool) {
-    if lane_change_double {
+/// 0x1ea: the queued second change of a double one-touch, or a change that goes nowhere.
+pub fn adrv1ea(data: &mut Values, lane_change_double: bool, denied: bool) {
+    if denied {
+        data.insert("AUTOLANECHANGE_MSG".into(), DENIED_TEXT);
+    } else if lane_change_double {
         data.insert("AUTOLANECHANGE_MSG".into(), DOUBLE_CHANGE_TEXT);
     }
 }
@@ -164,10 +170,15 @@ mod tests {
 
     // test_ccnc_cluster.py test_double_lane_change_shows_analyzing_lane_on_the_cluster
     #[test]
-    fn a_queued_double_lane_change_shows_analyzing_driving_lane() {
-        for (double, expected) in [(false, 0.), (true, 3.)] {
+    fn a_queued_double_lane_change_and_one_that_goes_nowhere_say_so() {
+        for (double, denied, expected) in [
+            (false, false, 0.),
+            (true, false, 3.),
+            (false, true, 10.),
+            (true, true, 10.),
+        ] {
             let mut data = values(&[("AUTOLANECHANGE_MSG", 0.)]);
-            adrv1ea(&mut data, double);
+            adrv1ea(&mut data, double, denied);
             assert_eq!(data["AUTOLANECHANGE_MSG"], expected);
         }
     }

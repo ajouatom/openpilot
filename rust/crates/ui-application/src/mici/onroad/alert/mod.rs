@@ -26,6 +26,7 @@ pub(crate) fn lane_notice(alert: &Alert) -> bool {
                         | "preLaneChangeRight"
                         | "laneChange"
                         | "laneChangeBlocked"
+                        | "laneChangeDenied"
                         | "parallaxBlinkerLeft"
                         | "parallaxBlinkerRight"
                 )
@@ -265,6 +266,8 @@ mod tests {
             assert!(!lane_notice(&alert));
         }
         alert.status = 0;
+        alert.alert_type = "laneChangeDenied/warning".into();
+        assert!(lane_notice(&alert));
         alert.alert_type = "steerSaturated/warning".into();
         assert!(!lane_notice(&alert));
     }
