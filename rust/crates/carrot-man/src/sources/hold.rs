@@ -212,7 +212,8 @@ impl GuidanceHold {
         }
         if k.position_present {
             c.position_present = true;
-            c.position_received_mono_s = receipt;
+            // Holding a turn does not turn the old position into a new GPS fix.
+            c.position_received_mono_s = k.position_received_mono_s;
             c.position_latitude = k.position_latitude;
             c.position_longitude = k.position_longitude;
             c.position_heading_deg = k.position_heading_deg;
@@ -437,6 +438,28 @@ mod tests {
         assert!(!hold.holds(20., Some(0.)), "no odometer");
         hold.set_odometer(Some(5.));
         assert!(!hold.holds(20., None), "never received");
+    }
+
+    #[test]
+    fn holding_a_turn_does_not_renew_the_position() {
+        let mut hold = GuidanceHold::default();
+        hold.set_odometer(Some(100.));
+        let mut before = snap(1, 10., Some((12, 29.)), f64::default());
+        before.control.position_received_mono_s = Some(9.);
+        assert!(hold.holds(10., Some(10.)));
+        let mut missing = snap(2, 11., None, f64::default());
+        missing.control.position_present = false;
+        missing.control.position_received_mono_s = None;
+        hold.keep_near_turn(11., Some(&before), &mut missing);
+        assert!(missing.control.current.present);
+        assert_eq!(missing.control.position_received_mono_s, Some(9.));
+        let mut again = snap(3, 15., None, f64::default());
+        hold.keep_near_turn(15., Some(&missing), &mut again);
+        assert!(again.control.current.present);
+        assert_eq!(again.control.position_received_mono_s, Some(9.));
+        let mut back = snap(4, 16., Some((12, 29.)), f64::default());
+        hold.keep_near_turn(16., Some(&again), &mut back);
+        assert_eq!(back.control.position_received_mono_s, Some(16.));
     }
 
     #[test]

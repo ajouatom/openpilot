@@ -235,3 +235,22 @@ fn a_limit_left_behind_does_not_come_back() {
     assert!((9..12).contains(&left), "{left}");
     assert!(limits[left..].iter().all(|valid| !valid), "{limits:?}");
 }
+
+/// A turn is held at a red light: its old position must not pass for a new
+/// one, so the car's own position is used after 3 s.
+#[test]
+fn a_held_turn_does_not_renew_an_old_position() {
+    let mut phone = Phone::new();
+    let mut p = guiding(29);
+    phone.send(&p, 1.);
+    assert_eq!(phone.owner.serv.gps.position_source, "external_navi");
+    drop_turn(&mut p);
+    p.vehicle = Default::default();
+    phone.send(&p, 1.);
+    assert_eq!(phone.owner.serv.gps.position_source, "external_navi");
+    for _ in 0..3 {
+        phone.send(&p, 1.);
+    }
+    assert_eq!(phone.owner.serv.nav.turn_info, 1);
+    assert_eq!(phone.owner.serv.gps.position_source, "none");
+}
