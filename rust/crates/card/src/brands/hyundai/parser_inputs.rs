@@ -110,7 +110,7 @@ impl Inputs {
                     add_sized(&mut pt, name, now)?;
                 }
             }
-            if gv80_pe || config.candidate == "KIA_PV5" {
+            if gv80_pe || matches!(config.candidate.as_str(), "KIA_PV5" | "KIA_EV4") {
                 if let Some(parser) = &mut alt {
                     parser.add("CANFD_NAVI_STATUS_380", Some(f64::NAN), false, now)?;
                 }

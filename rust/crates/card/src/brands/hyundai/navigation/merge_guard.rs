@@ -93,6 +93,11 @@ impl MergeGuard {
         })
     }
 
+    /// The warning of the start camera has just ended.
+    pub fn start_camera_passed(&self, section_speed: f64, now: u64, total: f64) -> bool {
+        !self.warning && self.start_camera_passed_recently(section_speed, now, total)
+    }
+
     fn start_camera_approached(&self, section_speed: f64, now: u64, total: f64) -> bool {
         if self.start_camera_passed_recently(section_speed, now, total) {
             return true;

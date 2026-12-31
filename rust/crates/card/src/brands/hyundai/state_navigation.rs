@@ -15,6 +15,7 @@ pub struct NavigationData {
     profile: Option<Values>,
     profile_4b8: Option<Values>,
     status: Option<Values>,
+    status_codes: Option<super::navigation::ev4_section::Status>,
     proshort: Option<Values>,
     proshort_4b7: Option<Values>,
     ramp: Option<Values>,
@@ -58,6 +59,7 @@ impl NavigationData {
             profile: self.profile.as_ref(),
             profile_4b8: self.profile_4b8.as_ref(),
             status: self.status.as_ref(),
+            status_codes: self.status_codes,
             proshort: self.proshort.as_ref(),
             proshort_4b7: self.proshort_4b7.as_ref(),
             ramp: self.ramp.as_ref(),
@@ -109,6 +111,17 @@ pub fn data(state: &State) -> Result<NavigationData, Error> {
         profile: state.inputs.captured("navi_profile_4be")?,
         profile_4b8: state.inputs.captured("navi_profile_4b8")?,
         status: state.inputs.captured("navi_status_380")?,
+        status_codes: state
+            .inputs
+            .alt
+            .as_ref()
+            .and_then(|parser| parser.raw.get(&0x380))
+            .and_then(|raw| {
+                Some(super::navigation::ev4_section::Status {
+                    limit: *raw.get(12)?,
+                    warning: *raw.get(10)?,
+                })
+            }),
         proshort: state.inputs.captured("navi_proshort_094")?,
         proshort_4b7: state.inputs.captured("navi_proshort_4b7")?,
         ramp: state.inputs.captured("navi_ramp_098")?,
