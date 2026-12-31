@@ -1,5 +1,8 @@
 use crate::{
-    model_delivery::{assets, catalog::Catalog, known_manifest, packaged, sha256, Error},
+    model_delivery::{
+        assets, catalog::Catalog, known_manifest, packaged, precompiled::native_worker_forced,
+        sha256, Error,
+    },
     worker::{Info, Metadata},
 };
 use std::{
@@ -89,6 +92,14 @@ pub fn bind(model: &Path, root: &Path) -> Result<Binding, Error> {
         return Ok(Binding {
             root: package.assets,
             manifest_sha256: package.manifest_sha256,
+        });
+    }
+    // carrot's worker checks the pickle, checkpoint and GPU against this file.
+    let installed = model.with_file_name("installed.json");
+    if !native_worker_forced() && installed.is_file() {
+        return Ok(Binding {
+            root: root.to_owned(),
+            manifest_sha256: sha256(&installed)?,
         });
     }
     let Identity { package, .. } = package(model, root)?;

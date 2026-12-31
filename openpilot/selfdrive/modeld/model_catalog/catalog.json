@@ -67,7 +67,6 @@
   },
   "springbock": {
     "name": "Springbock",
-    "host_only": true,
     "manifest_url": "https://upload.shind0.synology.me/models/comma4-big-springbock-165e00a3/manifest.json",
     "egpu": {
       "model_id": "comma-springbock-83fa09bf-165e00a3",
@@ -81,7 +80,6 @@
   },
   "springbock-noo-v8": {
     "name": "Springbock NOO v8 (Jetson)",
-    "host_only": true,
     "manifest_url": "https://upload.shind0.synology.me/models/comma4-big-springbock-165e00a3/manifest.json",
     "egpu": {
       "model_id": "comma-springbock-83fa09bf-165e00a3",

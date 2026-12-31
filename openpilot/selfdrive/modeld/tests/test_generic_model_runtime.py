@@ -102,3 +102,23 @@ def test_precompiled_only_boot_failure_skips_local_compilation(monkeypatch, tmp_
   assert namespace['build_usbgpu_model'](SimpleNamespace(update=lambda *args: None)) is False
   assert statuses[-1][0][1] == 'error'
   assert 'using internal model' in statuses[-1][1]['detail']
+
+
+@pytest.mark.parametrize('manifest,expected', [
+  ({'runtime': {'sha256': 'f0660608e381557aa51103b8cc4c3058826caac87da707f9c830a2bd6e3cd5bf'}}, True),
+  ({}, False), ({'runtime': None}, False), ({'runtime': []}, False),
+  ({'runtime': {'sha256': 'c7c58622652231359ecea1a4253b63e157d002242bf596ede1b853f941f937ac'}}, False),
+  ({'runtime': {'sha256': 'cb9bf2cfa14746485f75b1dd89d8b7ab65011c10c8fc6c4aea4d41b45a47dc51'}}, True),
+  ({'runtime': {'sha256': '96c6ecc92fe5085096cddb4a0683e10d5ed5c8693184af301cd5f21753acf2dd'}}, True),
+])
+def test_compiled_copies_only_select_the_verified_upstream_runtime(manifest, expected):
+  from openpilot.selfdrive.modeld.generic_model_runtime import use_compiled_copies
+  assert use_compiled_copies(manifest) is expected
+
+
+def test_dispatch_compiler_is_found_where_each_runtime_keeps_it(monkeypatch):
+  from openpilot.selfdrive.modeld.precompiled_artifact import prepare_jit
+  for home, other in (('tinygrad.engine.realize', 'tinygrad.codegen.compile'), ('tinygrad.codegen.compile', 'tinygrad.engine.realize')):
+    monkeypatch.setitem(sys.modules, home, SimpleNamespace(lower_and_compile=lambda linear: ('compiled', linear)))
+    monkeypatch.setitem(sys.modules, other, SimpleNamespace())
+    assert prepare_jit(SimpleNamespace(captured=SimpleNamespace(_linear=1))).captured._linear == ('compiled', 1)

@@ -29,11 +29,16 @@ fn marker(root: &Path, model: &Manifest) -> Result<Option<Catalog>, Error> {
     }
 }
 
-fn package(catalog: &Catalog, assets: &Path) -> Result<assets::Package, Error> {
+/// What runs the installed artifact: carrot's worker takes the pickle and its
+/// pinned runtime alone; the native worker also needs its converted package.
+fn package(catalog: &Catalog, assets: &Path) -> Result<(), Error> {
     if !catalog.generic {
         return Err(Error::Invalid(
             "native comma-run-model companions/runtime adapter unavailable".into(),
         ));
+    }
+    if !native_worker_forced() {
+        return Ok(());
     }
     let package = assets::validate(assets, &catalog.pickle.sha256, catalog.pickle.size)?;
     if catalog.value["model_checkpoint"] != package.checkpoint {
@@ -41,7 +46,7 @@ fn package(catalog: &Catalog, assets: &Path) -> Result<assets::Package, Error> {
             "native model checkpoint differs from precompiled catalog".into(),
         ));
     }
-    Ok(package)
+    Ok(())
 }
 
 pub fn catalog_url(model: &Manifest) -> Result<String, Error> {
@@ -139,7 +144,7 @@ pub fn ensure_fallible(
 }
 
 /// USBGPU_NATIVE_WORKER=1 keeps the Rust native eGPU runtime and its packages.
-fn native_worker_forced() -> bool {
+pub(crate) fn native_worker_forced() -> bool {
     std::env::var_os("USBGPU_NATIVE_WORKER").is_some_and(|value| value == "1")
 }
 
@@ -226,4 +231,44 @@ fn ensure_original(
         Err(error) => return Err(error.into()),
     }
     Ok(Some(path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_selectable_model_is_ready_from_carrots_own_files() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let library = crate::library::Library::for_runtime(&repo);
+        let root = tempfile::tempdir().unwrap();
+        for (key, entry) in library.available().unwrap() {
+            let model: Manifest = serde_json::from_value(entry["egpu"].clone()).unwrap();
+            let directory = root.path().join("precompiled").join(&model.sha256);
+            fs::create_dir_all(directory.join("runtime-f0660608e381557a")).unwrap();
+            let artifact =
+                |size| serde_json::json!({"url":"file","size":size,"sha256":model.sha256});
+            let mut value = serde_json::json!({
+                "protocol": 1, "format": "comma-generic-onnx", "gpu_arch": "gfx1200",
+                "serialization": "persistent-buffer-v1", "frame_skip": 4,
+                "camera_resolutions": [[1928, 1208], [1344, 760]],
+                "model_sha256": model.sha256, "pickle": artifact(model.size), "runtime": artifact(1),
+                "catalog_url": catalog_url(&model).unwrap(),
+                "runtime_directory": "runtime-f0660608e381557a",
+            });
+            value["runtime"]["sha256"] =
+                "f0660608e381557aa51103b8cc4c3058826caac87da707f9c830a2bd6e3cd5bf".into();
+            fs::write(directory.join("installed.json"), value.to_string()).unwrap();
+            let path = directory.join("model.pkl");
+            fs::File::create(&path)
+                .unwrap()
+                .set_len(model.size)
+                .unwrap();
+            // No native package in this tree's assets directory, as for Springbock.
+            let assets = root.path().join("usbgpu-assets");
+            let ready = installed(&model, root.path(), &assets).unwrap();
+            assert_eq!(ready.as_ref(), Some(&path), "{key}");
+            crate::worker_artifact::bind(&path, &assets).unwrap_or_else(|e| panic!("{key}: {e}"));
+        }
+    }
 }
