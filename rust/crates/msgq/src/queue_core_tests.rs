@@ -68,6 +68,25 @@ fn reusable_receive_keeps_storage_across_wraps_and_clears_empty_and_evicted_data
 }
 
 #[test]
+fn receive_fills_every_byte_across_sizes_and_wraps() {
+    let words = memory(1536);
+    let queue = QueueMemory::new(&words).unwrap();
+    queue.initialize_publisher(10);
+    let reader = queue.register(20, false, |_| {}).unwrap();
+    let mut bytes = Vec::new();
+    for size in (1..=504).chain((1..=504).rev()) {
+        let payload: Vec<u8> = (0..size).map(|i| (i * 131 + size) as u8).collect();
+        bytes.fill(0xa5);
+        queue.send(10, &payload, |_| {}).unwrap();
+        assert_eq!(
+            reader.receive_into(&queue, &mut bytes).unwrap(),
+            Ready::Message
+        );
+        assert_eq!(bytes, payload);
+    }
+}
+
+#[test]
 fn reusable_receive_preserves_conflation_and_overwrite_reset() {
     let words = memory(1024);
     let queue = QueueMemory::new(&words).unwrap();
