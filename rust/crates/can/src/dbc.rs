@@ -115,6 +115,20 @@ impl Dbc {
         Ok(dbc)
     }
 
+    /// opendbc `DBC(name, overlay=...)`: a message of `variant` replaces the one at its address.
+    pub fn overlay(&mut self, variant: Self) {
+        self.definitions
+            .retain(|known| !variant.messages.contains_key(&known.address));
+        self.definitions.extend(variant.definitions);
+        for (address, message) in variant.messages {
+            if let Some(replaced) = self.messages.get(&address) {
+                self.names.remove(&replaced.name);
+            }
+            self.names.insert(message.name.clone(), address);
+            self.messages.insert(address, message);
+        }
+    }
+
     pub fn message(&self, name: &str) -> Result<&Message, Error> {
         let address = self
             .names

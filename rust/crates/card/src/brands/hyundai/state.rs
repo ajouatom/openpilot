@@ -257,7 +257,8 @@ impl State {
         let pt = &self.inputs.pt;
         let legacy = super::vehicle_gps::supported(&pt.dbc);
         let canfd = super::vehicle_gps::supported_canfd(&pt.dbc);
-        if legacy || canfd {
+        let high_rate = super::vehicle_gps::supported_high_rate(&pt.dbc);
+        if legacy || canfd || high_rate {
             let source = |address: u32| super::vehicle_gps::Source {
                 stamp: pt
                     .states
@@ -272,8 +273,12 @@ impl State {
             self.vehicle_gps
                 .update(
                     pt.last_update,
-                    legacy.then(|| source(0x374)),
-                    canfd.then(|| source(0x206)),
+                    [
+                        high_rate.then(|| source(0x2D2)),
+                        legacy.then(|| source(0x374)),
+                        canfd.then(|| source(0x206)),
+                    ],
+                    source(0x2D3),
                     pt.bus_timeout(),
                     speed,
                     reverse,

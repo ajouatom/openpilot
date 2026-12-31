@@ -179,7 +179,13 @@ pub fn data(state: &State) -> Result<NavigationData, Error> {
             None,
         ),
         proshort_4b7_timestamp: timestamp(state, Channel::Pt, "NEW_MSG_4B7", None),
-        ramp_timestamp: timestamp(state, Channel::Pt, "CANFD_NAVI_RAMP_098", None),
+        // A car registers one of the two: 0x4DC on the GV80 PE.
+        ramp_timestamp: timestamp(state, Channel::Pt, "CANFD_NAVI_RAMP_098", None).max(timestamp(
+            state,
+            Channel::Pt,
+            "NEW_MSG_4DC",
+            None,
+        )),
         ramp_4b0_timestamp: timestamp(state, Channel::Pt, "NEW_MSG_4B0", None),
         stub_timestamp: timestamp(
             state,

@@ -41,8 +41,8 @@ pub mod legacy_acc;
 mod legacy_buttons;
 mod legacy_powertrain;
 pub mod legacy_steering;
-mod line_score;
 pub mod limits;
+mod line_score;
 pub mod local_time;
 pub mod monitor;
 pub mod motorway;
@@ -130,3 +130,6 @@ mod python_set;
 pub mod vehicle_gps;
 mod virtual_engine;
 pub mod virtual_shift;
+
+#[cfg(test)]
+mod other_cars;

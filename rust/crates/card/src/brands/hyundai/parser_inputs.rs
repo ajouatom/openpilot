@@ -24,11 +24,32 @@ pub struct Inputs {
         std::cell::RefCell<std::collections::HashMap<(u8, u32), (u64, Values)>>,
 }
 
+pub const GV80_PE: &str = "GENESIS_GV80_PE";
+
+/// Register an optional message and refuse frames of another length.
+fn add_sized(parser: &mut Parser, name: &str, now: u64) -> Result<(), Error> {
+    let Some(address) = parser.dbc.names.get(name).copied() else {
+        return Ok(());
+    };
+    parser.add(name, Some(f64::NAN), false, now)?;
+    Ok(parser.enforce_size(address)?)
+}
+
 impl Inputs {
     pub fn new(path: &Path, config: &CarConfig, now: u64) -> Result<Self, Error> {
         let dbc = Arc::new(Dbc::load(path)?);
+        let gv80_pe = config.candidate == GV80_PE;
         let fd = config.flags & f::CANFD != 0;
-        let mut pt = Parser::new(Arc::clone(&dbc), if fd { config.bus.ecan } else { 0 }, now);
+        let pt_dbc = if gv80_pe {
+            let mut own = Dbc::load(path)?;
+            own.overlay(Dbc::load(
+                &path.with_file_name("hyundai_canfd_gv80_pe.dbc"),
+            )?);
+            Arc::new(own)
+        } else {
+            Arc::clone(&dbc)
+        };
+        let mut pt = Parser::new(pt_dbc, if fd { config.bus.ecan } else { 0 }, now);
         let mut alt = if fd {
             Some(Parser::new(Arc::clone(&dbc), config.bus.acan, now))
         } else {
@@ -80,7 +101,16 @@ impl Inputs {
                     pt.add(name, Some(f64::NAN), false, now)?;
                 }
             }
-            if config.candidate == "KIA_PV5" {
+            if gv80_pe {
+                for name in [
+                    super::vehicle_gps::HIGH_RATE_MESSAGE,
+                    super::vehicle_gps::HIGH_RATE_HEADING_MESSAGE,
+                    "NEW_MSG_4DC",
+                ] {
+                    add_sized(&mut pt, name, now)?;
+                }
+            }
+            if gv80_pe || config.candidate == "KIA_PV5" {
                 if let Some(parser) = &mut alt {
                     parser.add("CANFD_NAVI_STATUS_380", Some(f64::NAN), false, now)?;
                 }

@@ -5,6 +5,9 @@ const TIMEOUT: f64 = 2.5;
 pub const MESSAGE: &str = "VEHICLE_POSITION_374";
 /// joongyu01 vehicle_gps.py: CAN-FD position with signed coordinates and its own heading.
 pub const CANFD_MESSAGE: &str = "CANFD_VEHICLE_POSITION_206";
+/// GENESIS_GV80_PE overlay DBC: a 10 Hz position with its heading in a message of its own.
+pub const HIGH_RATE_MESSAGE: &str = "VEHICLE_POSITION_2D2";
+pub const HIGH_RATE_HEADING_MESSAGE: &str = "VEHICLE_HEADING_2D3";
 const CANFD_COORD_SCALE: f64 = 180.0 / 2_147_483_648.0;
 const CANFD_HEADING_SCALE: f64 = 360.0 / 65536.0;
 
@@ -56,9 +59,46 @@ pub fn supported_canfd(dbc: &Dbc) -> bool {
         && field("HEADING", 192, 16, false, CANFD_HEADING_SCALE)
 }
 
-/// (point, native heading) of one frame; None for a wrong layout or invalid position.
-fn decode(canfd: bool, raw: &[u8]) -> Option<([f64; 2], Option<f64>)> {
-    if !canfd {
+/// 0x2D2 checked by layout, like 0x206.
+pub fn supported_high_rate(dbc: &Dbc) -> bool {
+    let Ok(message) = dbc.message(HIGH_RATE_MESSAGE) else {
+        return false;
+    };
+    message.address == 0x2D2
+        && message.size == 8
+        && [("LATITUDE", 0), ("LONGITUDE", 32)]
+            .iter()
+            .all(|(name, bit)| {
+                message.signals.iter().any(|s| {
+                    s.name == *name
+                        && s.start_bit == *bit
+                        && s.size == 32
+                        && s.little_endian
+                        && s.signed
+                        && close(s.factor, CANFD_COORD_SCALE)
+                        && s.offset == 0.
+                })
+            })
+}
+
+/// The position messages, first fresh one wins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Layout {
+    HighRate,
+    Legacy,
+    Canfd,
+}
+const LAYOUTS: [Layout; 3] = [Layout::HighRate, Layout::Legacy, Layout::Canfd];
+
+fn native_heading(raw: [u8; 2]) -> Option<f64> {
+    let heading = u16::from_le_bytes(raw);
+    (heading != 0xFFFF).then(|| (f64::from(heading) * CANFD_HEADING_SCALE).rem_euclid(360.))
+}
+
+/// (point, native heading) of one frame; None for a wrong layout or invalid position. The
+/// heading of 0x2D2 is not in its frame.
+fn decode(layout: Layout, raw: &[u8]) -> Option<([f64; 2], Option<f64>)> {
+    if layout == Layout::Legacy {
         // Positive northern/eastern coordinates are the only validated 0x374 encoding.
         let bytes: [u8; 8] = raw.try_into().ok()?;
         let point = [
@@ -68,11 +108,13 @@ fn decode(canfd: bool, raw: &[u8]) -> Option<([f64; 2], Option<f64>)> {
         let valid = point[0] > 0. && point[0] <= 85.05112878 && point[1] > 0. && point[1] <= 180.;
         return valid.then_some((point, None));
     }
-    if raw.len() != 32 {
+    let high_rate = layout == Layout::HighRate;
+    if raw.len() != if high_rate { 8 } else { 32 } {
         return None;
     }
-    let lat = i32::from_le_bytes([raw[16], raw[17], raw[18], raw[19]]);
-    let lon = i32::from_le_bytes([raw[20], raw[21], raw[22], raw[23]]);
+    let position = if high_rate { raw } else { &raw[16..24] };
+    let lat = i32::from_le_bytes([position[0], position[1], position[2], position[3]]);
+    let lon = i32::from_le_bytes([position[4], position[5], position[6], position[7]]);
     if [lat, lon]
         .iter()
         .any(|v| [-1, i32::MAX, i32::MIN].contains(v))
@@ -89,9 +131,11 @@ fn decode(canfd: bool, raw: &[u8]) -> Option<([f64; 2], Option<f64>)> {
     {
         return None;
     }
-    let heading = u16::from_le_bytes([raw[24], raw[25]]);
-    let native =
-        (heading != 0xFFFF).then(|| (f64::from(heading) * CANFD_HEADING_SCALE).rem_euclid(360.));
+    let native = if high_rate {
+        None
+    } else {
+        native_heading([raw[24], raw[25]])
+    };
     Some((point, native))
 }
 
@@ -133,8 +177,8 @@ pub struct VehicleGps {
     heading: f64,
     accepted: bool,
     frozen: bool,
-    /// The position message tracked now: Some(true) for 0x206, Some(false) for 0x374.
-    active_canfd: Option<bool>,
+    /// The position message tracked now.
+    active: Option<Layout>,
 }
 fn age(now: u64, then: u64) -> f64 {
     (now as i128 - then as i128) as f64 / 1e9
@@ -153,13 +197,14 @@ impl VehicleGps {
         };
     }
 
-    /// `legacy`/`canfd` are None when the DBC lacks that layout. A fresh 0x374 wins, then a
-    /// fresh 0x206; switching message restarts the continuity check.
+    /// `sources`: 0x2D2, 0x374 and 0x206, None when the DBC lacks that layout. The first
+    /// fresh one wins; switching message restarts the continuity check. `heading`: 0x2D3,
+    /// the heading of 0x2D2.
     pub fn update(
         &mut self,
         now: u64,
-        legacy: Option<Source<'_>>,
-        canfd: Option<Source<'_>>,
+        sources: [Option<Source<'_>>; 3],
+        heading: Source<'_>,
         bus_timeout: bool,
         speed: f64,
         reverse: bool,
@@ -184,24 +229,38 @@ impl VehicleGps {
                 s.stamp > 0 && (0. ..=TIMEOUT).contains(&age(now, s.stamp)) && !bus_timeout
             })
         };
-        let (use_canfd, fresh) = if is_fresh(&legacy) {
-            (false, true)
-        } else if is_fresh(&canfd) {
-            (true, true)
-        } else {
-            (self.active_canfd.unwrap_or(legacy.is_none()), false)
-        };
-        let source = if use_canfd { &canfd } else { &legacy };
-        let (stamp, raw) = source.as_ref().map_or((0, &[][..]), |s| (s.stamp, s.raw));
-        let min_elapsed = if use_canfd { 0.05 } else { 0.5 };
-        if self.active_canfd != Some(use_canfd) {
+        let chosen = sources.iter().position(is_fresh);
+        let fresh = chosen.is_some();
+        let index = chosen
+            .or_else(|| LAYOUTS.iter().position(|l| Some(*l) == self.active))
+            .or_else(|| sources.iter().position(Option::is_some))
+            .unwrap_or(1);
+        let layout = LAYOUTS[index];
+        let (stamp, raw) = sources[index]
+            .as_ref()
+            .map_or((0, &[][..]), |s| (s.stamp, s.raw));
+        let min_elapsed = if layout == Layout::Legacy { 0.5 } else { 0.05 };
+        if self.active != Some(layout) {
             self.reset_tracking();
-            self.active_canfd = Some(use_canfd);
+            self.active = Some(layout);
         }
         if stamp != self.stamp {
             let elapsed = age(stamp, self.stamp);
             self.stamp = stamp;
-            let decoded = decode(use_canfd, raw);
+            let mut decoded = decode(layout, raw);
+            let mut heading_at = stamp;
+            if layout == Layout::HighRate {
+                heading_at = heading.stamp;
+                let native = <[u8; 8]>::try_from(heading.raw)
+                    .ok()
+                    .filter(|_| {
+                        heading.stamp > 0 && (0. ..=TIMEOUT).contains(&age(now, heading.stamp))
+                    })
+                    .and_then(|raw| native_heading([raw[0], raw[1]]));
+                if let Some(point) = &mut decoded {
+                    point.1 = native;
+                }
+            }
             let (distance, course) = match (decoded, self.point) {
                 (Some((point, _)), Some(old)) => displacement(old, point),
                 _ => (0., 0.),
@@ -223,7 +282,7 @@ impl VehicleGps {
                 if let Some(native) = native.filter(|_| !reverse) {
                     if consistent && self.runs >= 3 {
                         self.heading = native;
-                        self.heading_stamp = stamp;
+                        self.heading_stamp = heading_at;
                     } else if !consistent {
                         self.heading_stamp = 0;
                     }
@@ -271,6 +330,7 @@ impl VehicleGps {
 #[cfg(test)]
 mod tests {
     use super::*;
+    const NO_HEADING: Source<'static> = Source { stamp: 0, raw: &[] };
     #[test]
     fn dbc_profile_is_verified_by_layout_and_not_vehicle_name() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -301,8 +361,8 @@ mod tests {
     ) -> Fix {
         gps.update(
             now,
-            Some(Source { stamp, raw }),
-            None,
+            [None, Some(Source { stamp, raw }), None],
+            NO_HEADING,
             timeout,
             speed,
             reverse,
@@ -408,11 +468,15 @@ mod tests {
             let raw = canfd_bytes(-33.8 - step as f64 * 1e-5, 151.2, east);
             fix = gps.update(
                 now,
-                None,
-                Some(Source {
-                    stamp: now,
-                    raw: &raw,
-                }),
+                [
+                    None,
+                    None,
+                    Some(Source {
+                        stamp: now,
+                        raw: &raw,
+                    }),
+                ],
+                NO_HEADING,
                 false,
                 10.,
                 false,
@@ -424,7 +488,7 @@ mod tests {
         let mut sentinel = canfd_bytes(37., 127., 0);
         sentinel[16..20].copy_from_slice(&i32::MAX.to_le_bytes());
         for raw in [canfd_bytes(0., 0., 0), sentinel, vec![0; 24]] {
-            assert!(decode(true, &raw).is_none());
+            assert!(decode(Layout::Canfd, &raw).is_none());
         }
     }
     #[test]
@@ -436,14 +500,18 @@ mod tests {
             let raw = bytes(37. + step as f64 * 0.0001, 127.);
             let fix = gps.update(
                 now,
-                Some(Source {
-                    stamp: now,
-                    raw: &raw,
-                }),
-                Some(Source {
-                    stamp: now,
-                    raw: &canfd,
-                }),
+                [
+                    None,
+                    Some(Source {
+                        stamp: now,
+                        raw: &raw,
+                    }),
+                    Some(Source {
+                        stamp: now,
+                        raw: &canfd,
+                    }),
+                ],
+                NO_HEADING,
                 false,
                 10.,
                 false,
@@ -455,14 +523,18 @@ mod tests {
         let stale = bytes(37.0003, 127.);
         let fix = gps.update(
             6_000_000_000,
-            Some(Source {
-                stamp: 3_000_000_000,
-                raw: &stale,
-            }),
-            Some(Source {
-                stamp: 6_000_000_000,
-                raw: &canfd,
-            }),
+            [
+                None,
+                Some(Source {
+                    stamp: 3_000_000_000,
+                    raw: &stale,
+                }),
+                Some(Source {
+                    stamp: 6_000_000_000,
+                    raw: &canfd,
+                }),
+            ],
+            NO_HEADING,
             false,
             10.,
             false,
