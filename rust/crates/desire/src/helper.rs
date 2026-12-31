@@ -12,7 +12,7 @@ use crate::{
     },
     rear_release::rear_release_distance,
     refusal::Refusal,
-    side::SideState,
+    side::{ExistCounter, SideState},
     turn_intent::{Take, GAP_S},
     types::{
         maximum, minimum, Config, IndicatorConfig, Input, InvalidModel, Maneuver, Navigation,
@@ -46,9 +46,13 @@ const HAND_SPEED: f64 = 15. / 3.6;
 const TURN_WHEEL_DEG: f64 = 45.;
 /// A latched lever let go counts as latched while its lamp is still lit.
 const LET_GO_FRAMES: u32 = 20;
-/// Model frames (1.5 s) for which a left lane has been seen: one that has just opened is a
-/// turning lane.
+/// Model frames (1.5 s) for which a left lane, and a dashed line before it, have been seen:
+/// where they have just begun, a turning lane opens (o001e/4).
 const SEEN_FRAMES: i64 = 30;
+/// Under `MIN_SPEED` a lever whose request was refused or used asks again by a push in a row
+/// as long as the one that ends a held lever's change (`Refusal`), 0.75 s: a hand that comes
+/// back from the refusal is no request (53/2).
+const PUSH_AGAIN: u32 = (1 << 15) - 1;
 
 #[derive(Serialize)]
 pub struct DesireHelper {
@@ -115,6 +119,9 @@ pub struct DesireHelper {
     /// The wheel has gone `TURN_WHEEL_DEG` toward the lever since it asked.
     #[serde(skip)]
     turned: bool,
+    /// How long the left line has read dashed.
+    #[serde(skip)]
+    left_dashed: ExistCounter,
     #[serde(skip)]
     stalk_counts: Option<[u8; 2]>,
     #[serde(skip)]
@@ -305,6 +312,7 @@ impl Default for DesireHelper {
             one_lane: false,
             slow_ask: 0,
             turned: false,
+            left_dashed: ExistCounter::default(),
             stalk_counts: None,
             cancel_button_count: None,
             last_lane_stalk: 0,
@@ -1315,26 +1323,26 @@ impl DesireHelper {
         };
         // A lever latched this slow is a turn's more often than not. It is a lane change with
         // a lane seen there, and on the left, where drivers also turn from the second lane,
-        // over a dashed line to a lane seen for a while, by a hand that means it and with no
-        // turn in the model's plan. In 109 h: 143 changes more, none of them a turn.
+        // over a dashed line to a lane, both seen for a while, by a hand that means it and with
+        // no turn in the model's plan. In 109 h: 127 changes more, none of them a turn.
         let latched = self.last_latch.1 < LET_GO_FRAMES;
-        let lane_meant = side.is_some_and(|side| {
-            let dashed = matches!(side.lane_line_info_raw, 10 | 15 | 30 | 35);
-            match (latched, blinker) {
-                (false, _) => side.lane_available || dashed,
-                (_, 2) => side.lane_available,
-                _ => {
-                    dashed
-                        && side.lane_width_count.counter >= SEEN_FRAMES
-                        && self.pushes(1) & PUSH_IN_A_ROW == PUSH_IN_A_ROW
-                        && !self.turn_desire_state
-                }
+        let dashed = |side: &SideState| matches!(side.lane_line_info_raw, 10 | 15 | 30 | 35);
+        self.left_dashed.update(dashed(&self.left));
+        let lane_meant = side.is_some_and(|side| match (latched, blinker) {
+            (false, _) => side.lane_available || dashed(side),
+            (_, 2) => side.lane_available,
+            _ => {
+                self.left_dashed.counter >= SEEN_FRAMES
+                    && side.lane_width_count.counter >= SEEN_FRAMES
+                    && self.pushes(1) & PUSH_IN_A_ROW == PUSH_IN_A_ROW
+                    && !self.turn_desire_state
             }
         });
         // Never a wait here: `turn_intent` asks for no turn while a lane change waits.
         let free = side.is_some_and(|side| side.lane_change_available || side.bsd_hold_counter > 0);
+        let asked = self.slow_ask == blinker || self.pushes(blinker) & PUSH_AGAIN == PUSH_AGAIN;
         let by_hand =
-            below_speed && car.v_ego >= HAND_SPEED && open && torque && lane_meant && free;
+            below_speed && car.v_ego >= HAND_SPEED && open && torque && asked && lane_meant && free;
         let atc_requested = atc_enabled
             && self.tesla.app_direction == 0
             && matches!(
@@ -4495,6 +4503,13 @@ mod push_tests {
         d.road.model.lane_lines[0].fill(-5.4);
         assert_eq!(d.push(1, 30), State::Off);
         assert_eq!(d.push(1, 30), State::Starting);
+        // So is one behind a line that has just turned dashed (o001e/4).
+        let mut d = slow(1, 2, 25.);
+        d.road.car.left_lane_line = 11;
+        d.push(0, 40);
+        d.road.car.left_lane_line = 10;
+        assert_eq!(d.push(1, 30), State::Off);
+        assert_eq!(d.push(1, 5), State::Starting);
     }
 
     #[test]
@@ -4523,7 +4538,7 @@ mod push_tests {
         assert_eq!(d.push(-1, 6), State::Off);
         d.road.car.right_blindspot = false;
         assert_eq!(at(&mut d, 25., 0, 12), State::Off);
-        assert_eq!(d.push(1, 1), State::PreLaneChange);
+        assert_eq!(d.push(1, 15), State::PreLaneChange);
         assert_eq!(d.push(0, 1), State::Off);
         assert_eq!(at(&mut d, 31., 0, 45), State::Off);
         // Steering assist went off and came back.
@@ -4552,6 +4567,23 @@ mod push_tests {
         d.push(0, 5);
         d.ask();
         assert_eq!(d.push(1, 2), State::Starting);
+    }
+
+    /// The hand that comes back from a refusal is no new request (53/2); one that goes on
+    /// pushing is (83/10).
+    #[test]
+    fn refused_under_30_the_lever_asks_again_by_a_long_push() {
+        for (side, position) in [(1, 1), (2, 1), (1, 2), (2, 2)] {
+            let mut d = slow(side, position, 25.);
+            assert_eq!(d.push(1, 7), State::Starting, "{side} {position}");
+            assert_eq!(d.push(-1, 16), State::Off);
+            for _ in 0..3 {
+                assert_eq!(d.push(0, 10), State::Off);
+                assert_eq!(d.push(1, 14), State::Off, "{side} {position}: a touch");
+            }
+            d.push(0, 1);
+            assert_eq!(d.push(1, 16), State::Starting, "{side} {position}: a push");
+        }
     }
 
     /// `turn_intent` gives no right turn while a lane change waits (3d/46).
