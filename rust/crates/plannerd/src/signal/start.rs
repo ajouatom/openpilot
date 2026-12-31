@@ -23,6 +23,8 @@ struct Lamp {
     lit: f64,
     last: f64,
     count: u64,
+    /// An arrow: a red was read beside one in these pictures, not only followed by its image.
+    red: bool,
 }
 #[derive(Clone, Debug)]
 struct Anchor {
@@ -162,6 +164,7 @@ impl Lamp {
         if gap > LAMP_GAP {
             self.lit = 0.;
             self.count = 0;
+            self.red = false;
         } else {
             self.lit += gap;
         }
@@ -175,6 +178,7 @@ impl Lamp {
             lit: 0.,
             last: ts,
             count: 1,
+            red: false,
         }
     }
 }
@@ -244,6 +248,10 @@ impl Guard {
                 Some(lamp) => lamp.see(t.bounds, ts),
                 None => self.arrow = Some(Lamp::new(t.bounds, ts)),
             }
+            // The heads over one stop line show the same: either may be read.
+            if let Some(lamp) = &mut self.arrow {
+                lamp.red |= tracks.iter().any(|t| t.arrow && t.raw == "red");
+            }
         } else if self.arrow.as_ref().is_some_and(|a| ts - a.last > LAMP_GAP) {
             self.arrow = None;
         }
@@ -263,7 +271,8 @@ impl Guard {
             }
         }
     }
-    /// The left arrow has been lit for 0.7 s, as long as a green needs, and this car
+    /// The left arrow has been lit for 0.7 s, as long as a green needs, beside a lamp read
+    /// as red meanwhile (letters running over an LED sign are not), and this car
     /// is there to turn left, which no turn signal has to say: it stood through a
     /// green of the same head, or the driving model, which sees the lane, expects a left
     /// turn or wants to go. In other lanes the model did neither while such arrows were
@@ -271,7 +280,8 @@ impl Guard {
     fn left_arrow(&mut self, model_green: bool, left_lane: bool) -> bool {
         self.arrow_wish = self.arrow.is_some() && (self.arrow_wish || model_green);
         self.arrow.as_ref().is_some_and(|a| {
-            a.count >= 4
+            a.red
+                && a.count >= 4
                 && a.lit >= 0.7 - 1e-9
                 && self.timestamp - a.last <= LAMP_GAP
                 && (self.arrow_ours
@@ -372,6 +382,14 @@ impl Guard {
             // nothing of it may stay, an arrow would hide the road picture's red.
             "missing" | "malformed" | "stale_or_future" => self.wide = None,
             _ => wide.green_evidence = is_green(evidence),
+        }
+        // As for a green: the road picture shows a red that is not far beyond it, and none
+        // of its reds has an arrow. Then this one is a sign's or another road's.
+        if let Some(wide) = self.wide.as_mut().filter(|_| self.arrow.is_none()) {
+            wide.arrow = wide.arrow.take().filter(|a| {
+                let lamp = in_road(a.bounds);
+                self.reds.iter().all(|&red| separate(red, lamp, lamp))
+            });
         }
     }
     /// A green of the wide camera by the rules of the road picture releases this car,
@@ -1283,6 +1301,74 @@ mod wide_tests {
             input.departure = frame >= 5;
             assert!(!guard.update(&input).warn);
         }
+    }
+
+    #[test]
+    fn a_running_led_sign_is_no_arrow() {
+        // 12-24 18:07, route 77 segment 30: in the lane that turns left at a T junction,
+        // both lamps red. Red letters, then green ones, ran over a sign beside the road:
+        // tracked by its image, an arrow in every picture of 2.2 s, never read as a red. Here
+        // the road camera does not see our lamps, as at a stop line under them.
+        const SIGN: [f64; 4] = [948., 257., 992., 279.];
+        let arrow = |raws: &[&str]| {
+            let mut guard = Guard::default();
+            let red = std::iter::repeat_n("", 20);
+            red.chain(raws.iter().copied())
+                .enumerate()
+                .filter(|&(_, raw)| raw != "no picture")
+                .find_map(|(frame, raw)| {
+                    let mut wide = serde_json::json!([{"box": SIGN, "raw": raw, "id": 62,
+                        "seen_red": true, "arrow": !raw.is_empty()}]);
+                    if raw == "beside" {
+                        let other = serde_json::json!({"box": OURS, "raw": "red", "arrow": true});
+                        wide.as_array_mut().unwrap().push(other);
+                    }
+                    let mut input = input(frame as i32, FAR, &wide);
+                    input.turn_left = 0.3;
+                    let decision = guard.update(&input);
+                    assert_eq!(decision.hold, frame > 0 && !decision.left_arrow);
+                    decision.left_arrow.then_some(frame)
+                })
+        };
+        let mut sign = [["unknown"; 8], ["green"; 8]].concat();
+        assert_eq!(arrow(&sign), None);
+        // A head: its red is read in one of the pictures, and it counts as soon as before.
+        sign[2] = "red";
+        assert_eq!(arrow(&sign), Some(24));
+        // Two heads, 12-27, route 7a segment 181: only the other one was read as a red.
+        sign[2] = "beside";
+        assert_eq!(arrow(&sign), Some(24));
+        // A red read before the pictures broke off says nothing of the light after them.
+        sign[3..6].fill("no picture");
+        assert_eq!(arrow(&sign), None);
+    }
+
+    #[test]
+    fn a_plain_red_in_the_road_picture_refutes_a_wide_arrow() {
+        // 12-20, route 5a: green lights along a footbridge beside a far red, which the road
+        // camera reads as a red alone.
+        const FAR_HEAD: [f64; 4] = [694., 319., 714., 329.];
+        const SEEN: [f64; 4] = [735., 220., 779., 242.];
+        // The cycles with the arrow of 40; `own`: the road picture has it too, from then on.
+        let arrow = |road: [f64; 4], own: i32| {
+            let mut guard = Guard::default();
+            let wide = serde_json::json!([{"box": FAR_HEAD, "raw": "red", "id": 3,
+                "seen_red": true, "arrow": true}]);
+            let lit = (0..40).filter(|&frame| {
+                let own = frame >= own;
+                let mut input = input(frame, if own { SEEN } else { road }, &wide);
+                input.turn_left = 0.3;
+                input.observation.as_mut().unwrap()["tracks"][0]["arrow"] = own.into();
+                guard.update(&input).left_arrow
+            });
+            lit.count()
+        };
+        const BEYOND: [f64; 4] = [683., 350., 695., 356.];
+        assert_eq!(arrow(SEEN, 40), 0);
+        let all = arrow(BEYOND, 40);
+        assert!(all >= 25, "{all}");
+        // It comes into the road picture as well: no new wait.
+        assert_eq!(arrow(BEYOND, 30), all);
     }
 
     #[test]
