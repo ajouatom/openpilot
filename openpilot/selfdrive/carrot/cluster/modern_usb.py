@@ -4,6 +4,7 @@ from dataclasses import replace
 import time
 
 import cluster_renderer as cr
+import usb_path
 from cluster_renderer import rl, rl_color
 
 WHITE = (247, 245, 242)
@@ -79,22 +80,47 @@ def renderer_for(base, *, live=False):
         def render(self, state, signal_lights=None):
             self._usb_drive = bool(self._modern(state))
             self._ego_kph = state.speed_kph
+            if self._usb_drive:
+                if getattr(self, "_path_tint", None) is None:
+                    self._path_tint = usb_path.PathTint()
+                self._path_tint.update(state, time.monotonic())
+            else:
+                self._path_tint = None
             try:
                 super().render(state, signal_lights)
             finally:
                 self._usb_drive = False
 
+        def _draw_planned_path(self, scene, state, projection=None):
+            if not self._usb_drive:
+                return super()._draw_planned_path(scene, state, projection)
+            def project(point):
+                # Keep the first off-screen row. Scissoring trims the quad at the
+                # panel edge even when the model samples are several metres apart.
+                return self._camera_overlay_screen_xy(point, projection, scene.scene_shift_x_m,
+                                                      clip_margin=2 * projection.dest.height)
+            bottom = projection.dest.y + projection.dest.height if projection else None
+            usb_path.draw_path(scene.planned_path, state, self._path_tint, project if projection else None, bottom)
+
+        def _draw_turn_signal(self, *args, **kwargs):
+            if not self._usb_drive:
+                return super()._draw_turn_signal(*args, **kwargs)
+
+        def _highlight_lane_lit(self, state, signal_lights):
+            return False if self._usb_drive else super()._highlight_lane_lit(state, signal_lights)
+
         def _draw_side_warnings(self, state):
-            # Keep the warning on the driving panel even when its map swaps sides.
+            # Both hazard lights share a phase. A blind spot wins only on its own side.
             width = cr.NAVI_LIVE_PANEL_X
-            for i, active in enumerate((state.left_blindspot, state.right_blindspot)):
-                if not active:
-                    continue
-                color = DANGER if state.blindspot_confirmed[i] else GOLD
-                bright, clear = rl_color(color, 155), rl_color(color, 0)
-                rl.draw_rectangle_gradient_h(width - 48 if i else 0, 0, 48, cr.DESIGN_HEIGHT,
-                                             clear if i else bright, bright if i else clear)
-                rl.draw_rectangle(width - 5 if i else 0, 0, 5, cr.DESIGN_HEIGHT, rl_color(color))
+            phase = (time.monotonic() * 1.5 % 1.) / .65
+            for i, (spot, signal) in enumerate(((state.left_blindspot, state.left_signal),
+                                                (state.right_blindspot, state.right_signal))):
+                x = width if i else 0
+                if spot:
+                    color = DANGER if state.blindspot_confirmed[i] else GOLD
+                    usb_path.side_light(x, cr.DESIGN_HEIGHT, color)
+                elif signal and phase < 1.:
+                    usb_path.side_light(x, cr.DESIGN_HEIGHT, usb_path.BLINK, phase)
 
         def _draw_signal_lamp(self, state):
             from openpilot.selfdrive.carrot.signal_display import display_requested, signal_display_status

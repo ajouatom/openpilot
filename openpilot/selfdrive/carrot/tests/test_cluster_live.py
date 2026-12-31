@@ -509,3 +509,30 @@ def test_usb_camera_pairs_are_not_mixed_between_sources():
   assert cluster_live.speed_camera_info(car, None, replace(nav, speed=replace(speed, section_active=True)), True) is None
   expired, _ = fresh_carrot_navi(nav, 18.)
   assert cluster_live.speed_camera_info(car, None, expired, True) is None
+
+def test_path_slowdown_needs_fresh_active_longitudinal_control_and_the_2_5_second_sample():
+  source = OpenpilotLiveSource.__new__(OpenpilotLiveSource)
+  class SM(dict):
+    pass
+
+  car = SimpleNamespace(vEgo=20.)
+  plan = SimpleNamespace(speeds=[20.] * 16 + [15., 1.])
+  source.sm = sm = SM(carControl=SimpleNamespace(longActive=True), carState=car, longitudinalPlan=plan)
+  sm.recv_time = dict.fromkeys(sm, 9.95)
+  sm.valid = dict.fromkeys(sm, True)
+  sm.alive = dict.fromkeys(sm, True)
+  assert source._path_slowdown(car, 10.) == 18.
+  for name in sm:
+    for values, bad in ((sm.valid, False), (sm.alive, False), (sm.recv_time, 9.), (sm.recv_time, 11.)):
+      old, values[name] = values[name], bad
+      assert source._path_slowdown(car, 10.) is None
+      values[name] = old
+  sm["carControl"].longActive = False
+  assert source._path_slowdown(car, 10.) is None
+  sm["carControl"].longActive = True
+  car.vEgo = 2.5
+  assert source._path_slowdown(car, 10.) is None
+  car.vEgo = 20.
+  for speeds in ([], [1.] * 16, [float("nan")] * 17):
+    plan.speeds = speeds
+    assert source._path_slowdown(car, 10.) is None
