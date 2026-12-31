@@ -76,6 +76,44 @@ class DeviceBuildTests(unittest.TestCase):
       self.assertEqual(sorted(p.name for p in packs.iterdir()), sorted(kept + ['tmp_pack_Ab12Cd'] * running))
     self.bash('git fsck --strict')
 
+  def test_pointers_left_by_a_branch_change_become_the_unpacked_files_again(self):
+    settle = part(r'settle_files\(\) \{', r'\}')
+    base = 'openpilot/selfdrive/carrot/'
+    names = [base + n for n in ('web/assets/alert_camera.svg', 'web/assets/alert_police.svg',
+                                'xiaoge/assets/lane.onnx', 'xiaoge/assets/v_asm_model.onnx')]
+    pointer = 'version https://git-lfs.github.com/spec/v1\noid sha256:' + 'a' * 64 + '\nsize 13194895\n'
+    whole = {name: name * 20 for name in names}
+
+    def write(files):
+      for name, text in files.items():
+        (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / name).write_text(text)
+
+    def read():
+      return {name: (self.root / name).read_text() for name in names}
+
+    (self.root / 'rust/bin').mkdir(parents=True)
+    (self.root / 'device-inputs').mkdir()
+    write(whole | {'rust/bin/newer': 'old'})
+    self.bash('tar -c ./openpilot ./rust | zstd -q | split -b 200 - device-inputs/assets.tar.zst.')
+    run = f'zstd=zstd\n{settle}\nsettle_files'
+    write(dict.fromkeys(names, pointer) | {'rust/bin/newer': 'new'})
+    self.bash(run)
+    self.assertEqual(read(), dict.fromkeys(names, pointer))  # a first install unpacks everything later
+    (self.root / 'rust/bin/.assets').touch()
+    self.bash(run)
+    self.assertEqual(read(), whole)
+    self.assertEqual((self.root / 'rust/bin/newer').read_text(), 'new')
+    write({names[2]: '', names[3]: 'edited' * 99})
+    (self.root / names[0]).unlink()
+    self.bash(run)  # only the damaged and the missing one
+    self.assertEqual(read(), whole | {names[3]: 'edited' * 99})
+    self.bash(f'zstd() {{ echo used; exit 1; }}\n{run}; rm device-inputs/*')
+    write({names[2]: pointer})
+    self.bash(run, check=False)  # the bundle is gone: the comma still starts
+    self.assertEqual(read()[names[2]], pointer)
+    self.assertFalse((self.root / 'rust/bin/.restore').exists())
+
   def test_zero_length_outputs_are_dropped_with_their_fingerprints(self):
     scan = part('for release in "\\$store"/target/release', 'done')
     base = self.root / 'target'

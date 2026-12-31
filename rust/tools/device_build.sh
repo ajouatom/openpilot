@@ -21,6 +21,30 @@ install_codec() {
      ! -e $library && ! -e /usr/lib/aarch64-linux-gnu/libx264.so.164 ]] || return 0
   install -m 644 device-inputs/arm64/libx264.so.164 "$library.tmp" && mv -f "$library.tmp" "$library"
 }
+# Git keeps four of the unpacked files as LFS pointers. The new Carrot Web runs Git
+# without the comma's own settings, so git-lfs does not fill them in: coming back from
+# carrot-wip, or an update there, leaves pointers. Unpack those again, and record all four
+# as unchanged, or that web replaces them again and a plain git switch refuses to leave.
+settle_files() {
+  local carrot=openpilot/selfdrive/carrot stage=rust/bin/.restore name
+  local -a files names=()
+  files=($carrot/web/assets/alert_{camera,police}.svg $carrot/xiaoge/assets/{lane,v_asm_model}.onnx)
+  [[ -f rust/bin/.assets ]] || return 0
+  for name in "${files[@]}"; do (( $(stat -c %s "$name" 2> /dev/null || echo 0) >= 300 )) || names+=("$name"); done
+  if (( ${#names[@]} )); then
+    # They are at the front: tar stops there instead of reading the whole bundle.
+    rm -rf $stage && mkdir $stage &&
+      tar -x --occurrence=1 -C $stage "${names[@]/#/./}" < <(cat device-inputs/assets.tar.zst.* 2> /dev/null | "$zstd" -dc -T0 2> /dev/null) &&
+      for name in "${names[@]}"; do mv -f "$stage/$name" "$name" || break; done
+    rm -rf $stage
+  fi
+  # A refresh is not enough: Git takes another size for a change without reading the file.
+  # Old dates: the comma may start on a clock before theirs, and Git would not trust the record.
+  git diff-files --quiet -- "${files[@]}" || {
+    touch -cd @1 "${files[@]}" &&
+      timeout 60 git -c filter.lfs.process='git-lfs filter-process' -c filter.lfs.required=true update-index -- "${files[@]}"
+  } || true
+}
 # The launcher does the same, but only after a build. A comma whose first
 # install fails here must stay reachable.
 enable_ssh() {
@@ -117,6 +141,7 @@ else
     [[ -n $again ]] || python3 -I rust/tools/device_prebuilt.py recover ||
       broken='Could not go back to the previous executables'
   fi
+  settle_files
   if [[ -z $broken ]] && install_codec && [[ -x rust/bin/openpilot-launch && -f $stamp && $(<"$stamp") == "$head" ]]; then
     if [[ ! -f rust/bin/.prebuilt-os && $prebuilt != local ]] ||
        [[ ( $prebuilt == 1 || $prebuilt == local ) && -f /VERSION && -f rust/bin/.prebuilt-os &&
@@ -292,8 +317,7 @@ if [[ -L rust/bin || ! -f $assets_stamp || $(<"$assets_stamp") != "$assets_id" ]
   # blocks the blinker-Kick (0x7B1, 0x165, 0x16A) and BVM (0x400) frames.
   git checkout -q -- panda/board/obj || true
   echo "$assets_id" > "$assets_stamp"
-  # The unpacked models equal their LFS pointers through the clean filter;
-  # refreshing the index is enough for Git to see the checkout as unchanged.
+  settle_files
   git update-index -q --refresh || true
   install_update_helper
   start_ui
