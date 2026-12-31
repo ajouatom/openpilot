@@ -65,15 +65,16 @@ pub struct Frame {
     pub wheel: f64,
     pub command: Option<f64>,
     pub torque: f64,
-    /// To the nearest car ahead in the lane on the left and on the right, m.
-    pub beside: [Option<f64>; 2],
+    /// To the nearest car ahead in the lane on the left and on the right, m. None while the
+    /// radar says nothing: that is not an empty road.
+    pub beside: Option<[Option<f64>; 2]>,
     /// carState's leftLaneLine and rightLaneLine: tens 1 white 2 yellow 3 blue, units 0 dashed.
     pub colour: [i32; 2],
 }
 
 impl Frame {
     /// The last published model and the car as it is now; None where a part is missing.
-    /// Without radarState nobody is beside the car.
+    /// `radar`: None while radarState is stale or invalid.
     pub fn read(
         now: f64,
         model: model_data_v2::Reader<'_>,
@@ -117,11 +118,11 @@ impl Frame {
             command: control.get_lat_active().then_some(command.into()),
             torque: car.get_steering_torque().into(),
             beside: match radar {
-                Some(radar) => [
+                Some(radar) => Some([
                     nearest(radar.get_leads_left().ok()?),
                     nearest(radar.get_leads_right().ok()?),
-                ],
-                None => [None; 2],
+                ]),
+                None => None,
             },
             colour: [
                 car.get_left_lane_line().into(),
@@ -159,6 +160,9 @@ pub struct OverLine {
 
 impl OverLine {
     /// The probability that the car goes over the left and the right line now; 0 away from it.
+    /// While the radar says nothing, the lower one of nobody and of a car right beside: 436 of
+    /// 573 changes by hand are still over `LAMP` before the line (462 with it), and a third
+    /// fewer frames. Taken for an empty road there would be more than with the radar.
     pub fn update(&mut self, f: &Frame) -> [f64; 2] {
         let near = [-f.lines[1][0], f.lines[2][0]];
         let width = near[0] + near[1];
@@ -218,23 +222,29 @@ impl OverLine {
             let last = |n: usize| self.past.iter().take(n);
             let nearest = last(40).map(|p| p.near[side]).fold(f64::INFINITY, f64::min);
             let seen = last(60).map(|p| p.prob[side]).fold(0., f64::max);
-            score(&[
-                near[side],
-                nearest,
-                -left * drift,
-                left * offset,
-                self.past[0].prob[side],
-                seen,
-                left * torque[0],
-                left * torque[1],
-                left * ahead,
-                -left * f.heading,
-                f.changing[side],
-                f.speed * 3.6,
-                f.accel,
-                f64::from(u8::from(f.command.is_some())),
-                f.beside[side].map_or(FAR, |distance| distance.min(FAR)),
-            ])
+            let with = |distance: f64| {
+                score(&[
+                    near[side],
+                    nearest,
+                    -left * drift,
+                    left * offset,
+                    self.past[0].prob[side],
+                    seen,
+                    left * torque[0],
+                    left * torque[1],
+                    left * ahead,
+                    -left * f.heading,
+                    f.changing[side],
+                    f.speed * 3.6,
+                    f.accel,
+                    f64::from(u8::from(f.command.is_some())),
+                    distance,
+                ])
+            };
+            match f.beside {
+                Some(beside) => with(beside[side].map_or(FAR, |distance| distance.min(FAR))),
+                None => with(FAR).min(with(0.)),
+            }
         })
     }
 
@@ -284,7 +294,7 @@ mod tests {
         m.heading = -f.heading;
         m.changing.reverse();
         (m.wheel, m.command, m.torque) = (-f.wheel, f.command.map(|c| -c), -f.torque);
-        m.beside.reverse();
+        m.beside.iter_mut().for_each(|beside| beside.reverse());
         m.colour.reverse();
         m
     }
@@ -317,6 +327,7 @@ mod tests {
                 wheel: if pushing { 2. } else { 0. },
                 torque: if pushing { 350. } else { 0. },
                 colour: [10; 2],
+                beside: Some([None; 2]),
                 ..Frame::default()
             };
             let side = usize::from(mirrored);
@@ -382,11 +393,38 @@ mod tests {
     }
 
     #[test]
+    fn no_radar_is_not_an_empty_road() {
+        let frame = |k: u32, beside| Frame {
+            now: f64::from(k) * 0.05,
+            lines: [[-4.4; 4], [-1.; 4], [2.4; 4], [5.8; 4]],
+            speed: 20.,
+            torque: 300.,
+            colour: [10; 2],
+            beside,
+            ..Frame::default()
+        };
+        let mut lines: [OverLine; 4] = std::array::from_fn(|_| OverLine::default());
+        for k in 0..30 {
+            let lost = (10..20).contains(&k);
+            let known = [None, Some(0.)].map(|distance| Some([distance; 2]));
+            let [nobody, car, unknown, gap] = &mut lines;
+            let nobody = nobody.update(&frame(k, known[0]))[0];
+            let car = car.update(&frame(k, known[1]))[0];
+            let unknown = unknown.update(&frame(k, None))[0];
+            let gap = gap.update(&frame(k, if lost { None } else { known[0] }))[0];
+            assert!(car > 0. && car != nobody);
+            assert_eq!(unknown, car.min(nobody));
+            assert_eq!(gap, if lost { unknown } else { nobody }, "{k}");
+        }
+    }
+
+    #[test]
     fn a_gap_or_a_bad_value_starts_over() {
         let good = Frame {
             now: 1.,
             lines: [[-4.4; 4], [-1.; 4], [2.4; 4], [5.8; 4]],
             speed: 20.,
+            beside: Some([None; 2]),
             ..Frame::default()
         };
         let mut observer = OverLine::default();
