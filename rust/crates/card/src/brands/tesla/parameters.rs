@@ -61,7 +61,7 @@ pub fn parameters(input: ParamsInput<'_>) -> Result<Message, Error> {
     if input.alpha_long {
         cp.set_openpilot_longitudinal_control(true);
         safety |= 1;
-        if vehicle {
+        if vehicle && input.settings.get_bool("TeslaAutoSpeedLimit")? {
             flags |= AUTO_SPEED_LIMIT;
             safety |= 4;
         }
@@ -112,4 +112,38 @@ pub fn parameters(input: ParamsInput<'_>) -> Result<Message, Error> {
         },
     )?;
     Ok(message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// opendbc test_auto_turn_signals.py: the wheel needs the switch, the vehicle bus and alpha long.
+    #[test]
+    fn the_automatic_speed_wheel_needs_its_switch() {
+        let temp = tempfile::tempdir().unwrap();
+        let settings = Params::open(temp.path(), "d").unwrap();
+        for (switch, bus, alpha_long) in [
+            (true, true, true),
+            (false, true, true),
+            (true, false, true),
+            (true, true, false),
+        ] {
+            settings.put_bool("TeslaAutoSpeedLimit", switch).unwrap();
+            let fingerprints = [(1, if bus { vec![(0x3df, 8)] } else { Vec::new() })];
+            let message = parameters(ParamsInput {
+                candidate: "TESLA_MODEL_Y",
+                fingerprints: &fingerprints,
+                firmware: &[],
+                alpha_long,
+                settings: &settings,
+            })
+            .unwrap();
+            let cp = message.get_root_as_reader::<car_params::Reader>().unwrap();
+            let wheel = switch && bus && alpha_long;
+            assert_eq!(cp.get_flags() & AUTO_SPEED_LIMIT != 0, wheel);
+            let safety = cp.get_safety_configs().unwrap().get(0).get_safety_param();
+            assert_eq!(safety, u16::from(alpha_long) | if wheel { 4 } else { 0 });
+        }
+    }
 }
