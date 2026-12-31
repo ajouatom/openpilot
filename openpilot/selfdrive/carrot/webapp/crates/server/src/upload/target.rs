@@ -4,7 +4,24 @@ use carrot_protocol::{ErrorCode, upload::UploadTarget};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
-pub(super) const DEFAULT_ORIGIN: &str = "https://upload.shind0.synology.me";
+/// This port's own receiver (tools/carrot_upload_server), as in rust/crates/web-upload.
+/// Logs of this port must not land on the original project's servers.
+pub(super) const DEFAULT_ORIGIN: &str = "https://lunabox.myqnapcloud.com:18443";
+/// Defaults of the original project. A saved one reads as this port's default.
+const LEGACY_ORIGINS: [&str; 3] = [
+    "https://op.wjcloud.kr",
+    "https://shind0.synology.me",
+    "https://upload.shind0.synology.me",
+];
+
+/// Neither default is ever a choice of its own, so a device that switches back
+/// to carrot-wip follows that branch's default again.
+fn is_default(address: &str) -> bool {
+    let address = address.trim().trim_end_matches('/');
+    std::iter::once(DEFAULT_ORIGIN)
+        .chain(LEGACY_ORIGINS)
+        .any(|origin| address.eq_ignore_ascii_case(origin))
+}
 
 /// Only info may cross the API boundary. A private base path stays server-side.
 pub(super) struct Target {
@@ -17,7 +34,7 @@ fn managed_url(value: Option<&str>) -> Option<&str> {
 }
 
 fn requested(address: &str) -> Result<Option<String>, ErrorCode> {
-    if address.trim().is_empty() {
+    if address.trim().is_empty() || is_default(address) {
         return Ok(None);
     }
     normalize(address)
@@ -36,6 +53,7 @@ impl Target {
     }
 
     fn resolve(stored: Option<String>, mut revision: String, managed: Option<&str>) -> Self {
+        let stored = stored.filter(|address| !is_default(address));
         if let Some(url) = managed {
             let digest = Sha256::new().chain_update(&revision).chain_update(url);
             revision = format!("{:x}", digest.finalize());
@@ -96,6 +114,31 @@ impl Target {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn logs_never_go_to_the_original_project_by_default() {
+        let dir =
+            std::env::temp_dir().join(format!("upload-default-{}", getrandom::u64().unwrap()));
+        fs::create_dir_all(dir.join("state")).unwrap();
+        let file = dir.join("state/web_settings.json");
+        assert!(DEFAULT_ORIGIN.contains("lunabox"));
+        for saved in LEGACY_ORIGINS
+            .into_iter()
+            .chain(["https://UPLOAD.shind0.synology.me/"])
+        {
+            for key in ["web_upload_url", "toss_upload_url"] {
+                fs::write(&file, format!(r#"{{"{key}":"{saved}"}}"#)).unwrap();
+                let target = Target::read(&dir, None).unwrap();
+                assert_eq!(target.address, DEFAULT_ORIGIN);
+                assert!(!target.info.stored);
+                assert_eq!(target.for_test(Some(saved)).unwrap(), DEFAULT_ORIGIN);
+                let kept = Target::save(&dir, None, &target.info.revision, saved).unwrap();
+                assert_eq!(kept.address, DEFAULT_ORIGIN);
+                assert_eq!(fs::read_to_string(&file).unwrap(), "{}");
+            }
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn target_redacts_paths_and_requires_explicit_reset_of_invalid_addresses() {
