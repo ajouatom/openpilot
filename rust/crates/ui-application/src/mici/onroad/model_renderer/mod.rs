@@ -116,13 +116,14 @@ impl ModelRenderer {
             return Ok(());
         }
         let lead = lead_of(&input, self.common.longitudinal)?;
+        let drawn = drawn_lead(&input, lead);
         let drive = context.ui.borrow().status;
         let scene = scene(
             &self.common,
             &mut self.parts,
             &input,
             (rect, time, drive),
-            lead,
+            drawn,
         )?;
         let mut p = Painter {
             draw,
@@ -168,7 +169,7 @@ impl ModelRenderer {
         let mut taken: Vec<_> = self
             .parts
             .lead
-            .draw(&mut p, digits, &scene, lead, beside, foot)?
+            .draw(&mut p, digits, &scene, drawn, beside, foot)?
             .into_iter()
             .chain(card)
             .chain(keep)
@@ -307,6 +308,12 @@ fn lead_of(input: &Input<'_>, longitudinal: bool) -> Result<Option<lead::Lead>, 
     )
 }
 
+/// Parked, the radar takes now this wall and now that car for the lead: the box and its
+/// distance would only jump about.
+fn drawn_lead(input: &Input<'_>, lead: Option<lead::Lead>) -> Option<lead::Lead> {
+    lead.filter(|_| !openpilot_messaging::parked(input.messages))
+}
+
 fn targets(input: &Input<'_>, lead: Option<lead::Lead>) -> Result<Vec<radar::Target>, Error> {
     let mut out = Vec::new();
     for cars in [
@@ -413,6 +420,61 @@ mod tests {
             man.set_x_turn_info(2);
             man.set_x_dist_to_turn(320);
         })
+    }
+
+    #[test]
+    fn the_lead_is_drawn_at_once_when_the_gear_leaves_park() -> Result<(), Error> {
+        use openpilot_cereal::car_capnp::car_state::GearShifter;
+        let names = [
+            "modelV2",
+            "radarState",
+            "carState",
+            "carParams",
+            "liveCalibration",
+            "longitudinalPlan",
+            "lateralPlan",
+            "controlsState",
+            "selfdriveState",
+            "carOutput",
+            "carrotMan",
+        ];
+        let mut sm = State::new(&names, Options::default())?;
+        let car = |gear| {
+            message(|event| {
+                let mut car = event.init_car_state();
+                car.set_gear_shifter(gear);
+                car.set_standstill(true);
+                car.set_can_valid(true);
+            })
+        };
+        sm.update(
+            10.,
+            &[
+                message(|event| {
+                    let mut lead = event.init_radar_state().init_lead_one();
+                    lead.set_status(true);
+                    lead.set_d_rel(5.);
+                }),
+                message(|event| _ = event.init_selfdrive_state()),
+                car(GearShifter::Park),
+            ],
+        )?;
+        let shown = |sm: &State| -> Result<_, Error> {
+            let input = Input::new(sm)?;
+            let lead = lead_of(&input, true)?;
+            assert!(lead.is_some(), "the lead itself stays");
+            Ok(drawn_lead(&input, lead).map(|lead| lead.distance))
+        };
+        assert_eq!(shown(&sm)?, None);
+        for gear in [
+            GearShifter::Drive,
+            GearShifter::Reverse,
+            GearShifter::Unknown,
+        ] {
+            sm.update(10.01, &[car(gear)])?;
+            assert_eq!(shown(&sm)?, Some(5.));
+        }
+        Ok(())
     }
 
     #[test]
