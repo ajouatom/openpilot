@@ -129,7 +129,19 @@ impl Catalog {
         routes.sort_by(|(first, _), (second, _)| second.cmp(first));
         Ok(routes.into_iter().map(|(_, route)| route).collect())
     }
-    fn end_epoch(&self, segment: &Value) -> Result<i64, Failure> {
+    /// Start (when loggerd noted one) and end of a segment. The note can arrive after the segment
+    /// closed, so its absence is never cached.
+    fn recording_bounds(&self, segment: &Value) -> Result<(Option<i64>, i64), Failure> {
+        let end = self.source_epoch(segment)?;
+        if end <= 0 {
+            return Ok((None, end));
+        }
+        let path = self
+            .root
+            .join(paths::value_path(&Value::Text(paths::points(segment)?))?);
+        Ok(corrected(&path).map_or((None, end), |(start, end)| (Some(start), end)))
+    }
+    fn source_epoch(&self, segment: &Value) -> Result<i64, Failure> {
         let points = paths::points(segment)?;
         if let Some(epoch) = self
             .end_epochs
@@ -163,7 +175,7 @@ impl Catalog {
         let mut previous_index: Option<BigInt> = None;
         let mut previous_end = 0;
         if seed.truth() {
-            let end = self.end_epoch(seed)?;
+            let (_, end) = self.recording_bounds(seed)?;
             if end > 0 {
                 previous_index = Some(paths::segment_index(seed));
                 previous_end = end;
@@ -171,7 +183,7 @@ impl Catalog {
         }
         for name in segments {
             let index = paths::segment_index(name);
-            let end = self.end_epoch(name)?;
+            let (recorded, end) = self.recording_bounds(name)?;
             if end <= 0 {
                 previous_index = None;
                 previous_end = 0;
@@ -183,11 +195,12 @@ impl Catalog {
                 && previous_index
                     .as_ref()
                     .is_some_and(|previous| index == previous + 1);
-            let start = if contiguous {
+            let start = recorded.unwrap_or(if contiguous {
                 previous_end
             } else {
                 (end - SEGMENT_SECONDS).max(0)
-            };
+            });
+            let start = start.min(end);
             let Value::Text(key) = name else {
                 return Err(Error::Source("unhashable segment name".into()).into());
             };
@@ -217,9 +230,9 @@ impl Catalog {
     }
     /// The first and the last timed source.
     pub fn route_time_bounds(&self, segments: &[Value]) -> Result<(i64, i64), Failure> {
-        let mut first_end = 0;
+        let (mut first_start, mut first_end) = (None, 0);
         for name in segments {
-            first_end = self.end_epoch(name)?;
+            (first_start, first_end) = self.recording_bounds(name)?;
             if first_end > 0 {
                 break;
             }
@@ -229,12 +242,30 @@ impl Catalog {
         }
         let mut last_end = first_end;
         for name in segments.iter().rev() {
-            let end = self.end_epoch(name)?;
+            let (_, end) = self.recording_bounds(name)?;
             if end > 0 {
                 last_end = end;
                 break;
             }
         }
-        Ok(((first_end - SEGMENT_SECONDS).max(0), last_end))
+        let start = first_start.unwrap_or_else(|| (first_end - SEGMENT_SECONDS).max(0));
+        Ok((start, last_end))
     }
+}
+
+/// `user.carrot.clock`: two 10-digit seconds, start and end, written by loggerd.
+fn corrected(segment: &Path) -> Option<(i64, i64)> {
+    let mut value = [0_u8; 21];
+    let length = rustix::fs::lgetxattr(segment, "user.carrot.clock", &mut value[..]).ok()?;
+    let (start, end) = std::str::from_utf8(&value[..length])
+        .ok()?
+        .split_once(' ')?;
+    let epoch = |digits: &str| {
+        (digits.len() == 10 && digits.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| digits.parse::<i64>().ok())
+            .flatten()
+    };
+    let (start, end) = (epoch(start)?, epoch(end)?);
+    (start >= 1_704_067_200 && start < end && end < 2_051_222_400 && end - start <= 86_400)
+        .then_some((start, end))
 }

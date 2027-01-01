@@ -3,6 +3,7 @@ use crate::{
     encoder::{Encoder, Stream},
     metadata::Environment,
     rotation::Rotation,
+    route_clock::RouteClock,
     writer::{route_name, Logger},
     Error,
 };
@@ -87,6 +88,11 @@ pub fn run(environment: Environment) -> Result<(), Error> {
         test_mode: std::env::var_os("LOGGERD_TEST").is_some(),
         ..Rotation::default()
     };
+    let mut route_clock = RouteClock::default();
+    let wall = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |time| u64::try_from(time.as_nanos()).unwrap_or(0));
+    route_clock.start(clock::now()?, wall);
     rotate(&mut logger, &mut rotation)?;
     logger.announce(&params);
     let mut message_count = 0_u64;
@@ -133,6 +139,9 @@ pub fn run(environment: Environment) -> Result<(), Error> {
                     if let Some(encoder) = &mut states[driver].encoder {
                         encoder.observe_car_state(bytes)?;
                     }
+                }
+                if name == "clocks" {
+                    sample_clock(&mut route_clock, bytes);
                 }
                 if name == "rawAudioData" && record_audio {
                     let message = capnp::serialize::read_message_from_flat_slice(
@@ -188,6 +197,7 @@ pub fn run(environment: Environment) -> Result<(), Error> {
                     diagnostics::emit(log_site!(), Level::Error, reason.into());
                 }
                 if rotation.due(now, logger.part) {
+                    route_clock.close_segment(logger.path()?, clock::now()?);
                     rotate(&mut logger, &mut rotation)?;
                     for state in &mut states {
                         if let Some(encoder) = &mut state.encoder {
@@ -227,6 +237,7 @@ pub fn run(environment: Environment) -> Result<(), Error> {
         rustix::fs::sync();
         diagnostics::emit(log_site!(), Level::Error, "sync done".into());
     }
+    route_clock.close_segment(logger.path()?, clock::now()?);
     logger.close(signal, clock::now()?)?;
     for state in &mut states {
         if let Some(encoder) = &mut state.encoder {
@@ -234,6 +245,25 @@ pub fn run(environment: Environment) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+/// An unreadable message only costs the corrected time.
+fn sample_clock(route_clock: &mut RouteClock, mut bytes: &[u8]) {
+    let Ok(message) =
+        capnp::serialize::read_message_from_flat_slice(&mut bytes, Default::default())
+    else {
+        return;
+    };
+    let Ok(event) = message.get_root::<event::Reader>() else {
+        return;
+    };
+    if let Ok(event::Clocks(Ok(clocks))) = event.which() {
+        route_clock.sample(
+            event.get_log_mono_time(),
+            clocks.get_wall_time_nanos(),
+            event.get_valid(),
+        );
+    }
 }
 
 fn rotate(logger: &mut Logger, rotation: &mut Rotation) -> Result<(), Error> {

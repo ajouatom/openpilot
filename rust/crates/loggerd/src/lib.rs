@@ -4,6 +4,7 @@ mod error;
 mod files;
 pub mod raw_file;
 pub mod rotation;
+mod route_clock;
 pub use error::Error;
 mod audio;
 mod codec;
