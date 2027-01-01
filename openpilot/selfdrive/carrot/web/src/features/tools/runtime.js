@@ -3,6 +3,7 @@ import { localVoice } from './local_voice.js';
 
 import { handleWebAutoUpdateStatus, openWebSettingsDialog } from "./web_settings/controller.js";
 import { openAssistantDialog } from "./assistant.js";
+import { normalizeSettingsCatalog } from "../settings/catalog.js";
 import {
   bindToolsDeviceInfoCopy,
   buildToolsDeviceInfoDialog,
@@ -1543,7 +1544,7 @@ function initToolsPage() {
   async function buildSettingsJsonText() {
     if (!SETTINGS || !SETTINGS.items_by_group) {
       const j = await getJson("/api/settings");
-      if (j.ok) SETTINGS = j;
+      if (j.ok) SETTINGS = normalizeSettingsCatalog(j);
     }
     if (!SETTINGS || !SETTINGS.items_by_group) {
       return { text: "", count: 0 };
