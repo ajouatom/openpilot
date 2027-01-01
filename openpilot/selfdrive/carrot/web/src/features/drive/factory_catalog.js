@@ -19,6 +19,12 @@ import {
   installDriveInsightsContentGlobal,
 } from "./contents/drive_insights/content.js";
 import { installDriveInsightsRuntimeFacade } from "./contents/drive_insights/runtime.js";
+import {
+  TESLA_WORLDVIEW_CONTENT_ID,
+  createTeslaWorldViewContentFactory,
+  installTeslaWorldViewContentGlobal,
+} from "./contents/tesla_worldview/content.js";
+import { installTeslaWorldViewRuntimeFacade } from "./contents/tesla_worldview/runtime.js";
 import { TEMPORARY_TELEMETRY_SURFACES } from "../telemetry/temporary_surface_flags.js";
 
 export const NAVIGATION_CONTENT_ID = "navigation";
@@ -26,6 +32,7 @@ export const DRIVE_CONTENT_FACTORY_IDS = Object.freeze([
   VISION_CONTENT_ID,
   NAVIGATION_CONTENT_ID,
   DRIVE_INSIGHTS_CONTENT_ID,
+  TESLA_WORLDVIEW_CONTENT_ID,
 ]);
 
 function createTemporarilyDisabledDriveInsights(target) {
@@ -52,6 +59,8 @@ export function createDriveContentFactories(target = globalThis, options = {}) {
   });
   const driveInsightsOptions = { ...(options.driveInsights || {}), target };
   const driveInsights = createDriveInsightsContentFactory(driveInsightsOptions);
+  const teslaWorldViewOptions = { ...(options.teslaWorldView || {}), target };
+  const teslaWorldView = createTeslaWorldViewContentFactory(teslaWorldViewOptions);
   return Object.freeze({
     [VISION_CONTENT_ID](context = {}) {
       const content = vision.factory(context);
@@ -74,6 +83,14 @@ export function createDriveContentFactories(target = globalThis, options = {}) {
       if (driveInsightsOptions.runtime) target.DriveInsightsRuntime = runtime;
       const content = driveInsights(context);
       return content ? installDriveInsightsContentGlobal(target, content) : null;
+    },
+    [TESLA_WORLDVIEW_CONTENT_ID](context = {}) {
+      const runtime = teslaWorldViewOptions.runtime
+        || installTeslaWorldViewRuntimeFacade(target, teslaWorldViewOptions);
+      if (!runtime) return null;
+      if (teslaWorldViewOptions.runtime) target.TeslaWorldViewRuntime = runtime;
+      const content = teslaWorldView(context);
+      return content ? installTeslaWorldViewContentGlobal(target, content) : null;
     },
   });
 }

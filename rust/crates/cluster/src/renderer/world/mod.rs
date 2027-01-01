@@ -11,6 +11,7 @@ mod policy;
 mod projection;
 mod resources;
 mod strip;
+pub(crate) mod tesla;
 mod vehicle;
 mod vehicle_geometry;
 pub use resources::{ModelLoadTiming, WorldResources};

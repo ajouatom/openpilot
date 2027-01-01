@@ -498,6 +498,8 @@ window.CarrotTranslations.register("zh", {
     web_drive_layout_content_vision: "Carrot Vision",
     web_drive_layout_content_navigation: "Carrot 导航",
     web_drive_layout_content_drive_insights: "驾驶信息",
+    web_drive_layout_content_tesla_worldview: "特斯拉世界视图",
+    web_tesla_wv_fullscreen: "全屏",
     web_drive_layout_reset_hint: "横竖屏均重置为区域 1 全屏显示 Carrot Vision。",
     web_drive_layout_swap: "交换区域内容",
     drive_content_status_preparing: "准备中",

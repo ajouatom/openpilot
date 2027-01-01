@@ -17,7 +17,7 @@ use openpilot_messaging::{runtime::SubMaster, state::Options};
 pub use projection::Projection;
 use std::time::Duration;
 
-pub const SERVICES: [&str; 26] = [
+pub const SERVICES: [&str; 29] = [
     "carState",
     "carParams",
     "modelV2",
@@ -44,6 +44,9 @@ pub const SERVICES: [&str; 26] = [
     "carrotMan",
     "carrotNavi",
     "wideRoadCameraState",
+    "worldViewState",
+    "worldViewPlan",
+    "nooAux",
 ];
 
 #[derive(Debug, thiserror::Error)]

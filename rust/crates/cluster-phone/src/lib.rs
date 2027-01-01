@@ -220,6 +220,22 @@ pub unsafe extern "C" fn carrot_hud_render(
     })
 }
 
+/// Overrides the cluster HUD screen mode (`-1..=8`), or passes `< -1` to
+/// follow the comma's `ClusterHudScreenMode` param. Returns 0, or -1 on error.
+///
+/// # Safety
+/// `handle` comes from [`carrot_hud_new`].
+#[no_mangle]
+pub unsafe extern "C" fn carrot_hud_set_screen_mode(handle: *mut Handle, mode: c_int) -> c_int {
+    guarded(-1, || {
+        // SAFETY: caller passes a live handle from carrot_hud_new.
+        let handle = unsafe { handle.as_mut() }.ok_or("null handle")?;
+        let override_mode = (mode >= -1).then_some(i64::from(mode));
+        handle.hud.set_screen_mode_override(override_mode);
+        Ok(0)
+    })
+}
+
 /// Last error on this thread (valid until the next failing call).
 #[no_mangle]
 pub extern "C" fn carrot_hud_error() -> *const c_char {

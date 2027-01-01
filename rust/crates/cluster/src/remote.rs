@@ -62,6 +62,7 @@ pub struct RemoteHud {
     last_received: Option<f64>,
     attached_car_params: Option<Vec<u8>>,
     preferences: Snapshot,
+    screen_mode_override: Option<i64>,
     label: String,
     network: Option<String>,
     frames: Vec<f64>,
@@ -160,6 +161,7 @@ impl RemoteHud {
             last_received: None,
             attached_car_params: None,
             preferences,
+            screen_mode_override: None,
             label: String::new(),
             network: None,
             frames: Vec::new(),
@@ -186,6 +188,16 @@ impl RemoteHud {
             media.push_fragment(packet, now);
         }
         Ok(())
+    }
+
+    /// Overrides `ClusterHudScreenMode` locally (e.g. Jetlink tablet Tesla
+    /// `WorldView` toggle), or clears the override (`None`) to follow the comma.
+    pub fn set_screen_mode_override(&mut self, mode: Option<i64>) {
+        self.screen_mode_override = mode.map(|value| value.clamp(-1, 8));
+        let effective = self
+            .screen_mode_override
+            .unwrap_or(self.preferences.screen_mode);
+        self.renderer.set_screen_mode(effective);
     }
 
     /// Opens the drawing surface; call on the thread that renders.
@@ -459,15 +471,18 @@ impl RemoteHud {
     fn refresh_preferences(&mut self) -> Result<()> {
         let preferences =
             Reader::new(Some(Params::for_runtime_at(&self.params_dir)?)).snapshot();
+        let effective_mode = self
+            .screen_mode_override
+            .unwrap_or(preferences.screen_mode);
         self.renderer.set_theme_mode(preferences.theme);
-        self.renderer.set_screen_mode(preferences.screen_mode);
+        self.renderer.set_screen_mode(effective_mode);
         self.renderer.set_panel_layout(preferences.panel_layout);
         self.renderer
             .set_display_preferences(preferences.display.language, preferences.display.is_metric);
         self.input.set_hud_debug_mode(preferences.gate.mode);
         self.input.set_debug_panels_enabled(
-            preferences.screen_mode == 1,
-            matches!(preferences.screen_mode, 3 | 4),
+            effective_mode == 1,
+            matches!(effective_mode, 3 | 4),
             false,
         );
         let car_params = self.written.get("CarParams").cloned();

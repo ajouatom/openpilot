@@ -15,7 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub const SERVICES: [&str; 26] = [
+pub const SERVICES: [&str; 29] = [
     "carState",
     "carParams",
     "modelV2",
@@ -42,6 +42,9 @@ pub const SERVICES: [&str; 26] = [
     "carrotMan",
     "carrotNavi",
     "wideRoadCameraState",
+    "worldViewState",
+    "worldViewPlan",
+    "nooAux",
 ];
 pub const PARAMS: [&str; 23] = [
     "ClusterHud",

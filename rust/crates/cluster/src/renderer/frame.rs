@@ -19,6 +19,8 @@ impl ClusterUiRenderer {
                 let clear_start = self.profile_start();
                 self.gfx.clear(self.current_theme().bg)?;
                 self.profile_add("render_world.clear_background", clear_start);
+            } else if self.is_tesla_worldview_mode(state) {
+                self.render_tesla_world(state, clock, lights)?;
             } else {
                 self.render_world(state, clock, lights)?;
             }
