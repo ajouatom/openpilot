@@ -354,6 +354,11 @@ impl Client {
             }
         }
     }
+    /// The eGPU is given up: nothing waits for a clean end of its worker,
+    /// whatever made it unusable.
+    pub fn kill(mut self) {
+        self.failed = true;
+    }
     pub fn alive(&mut self) -> bool {
         self.child
             .as_mut()
@@ -524,6 +529,13 @@ mod stall_tests {
         assert_eq!(run(&mut client).0.unwrap(), 0.);
         assert!(client.alive());
         drop(client);
+
+        // A worker that answers, but with an output that cannot be used.
+        let mut client = worker("trap '' TERM", "echo 1");
+        run(&mut client).0.unwrap();
+        let started = Instant::now();
+        client.kill();
+        assert!(started.elapsed() < Duration::from_millis(500));
 
         for (case, then, error) in [
             // A hang in a native call: SIGTERM does nothing.
