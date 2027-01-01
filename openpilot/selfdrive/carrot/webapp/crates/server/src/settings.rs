@@ -468,6 +468,7 @@ mod tests {
             "CruiseButtonTest1",
             "CruiseButtonTest2",
             "CruiseButtonTest3",
+            "CruiseSpeedUnitBasic",
             "SoundVolumeAdjust",
             "SoundVolumeAdjustEngage",
         ] {

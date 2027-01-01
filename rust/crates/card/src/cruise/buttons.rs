@@ -767,6 +767,31 @@ mod tests {
         c.s.log.clone()
     }
 
+    #[test]
+    fn a_speed_step_outside_the_menu_is_the_installed_one() {
+        let root = tempfile::tempdir().unwrap();
+        let mut c = super::super::pedals::tests::cruise();
+        c.params = openpilot_params::Params::open(root.path(), "d").unwrap();
+        for (stored, steps) in [
+            (None, (1, 10)),
+            (Some("0"), (1, 10)),
+            (Some("-5"), (1, 10)),
+            (Some("101"), (1, 10)),
+            (Some("5"), (5, 5)),
+        ] {
+            if let Some(stored) = stored {
+                for key in ["CruiseSpeedUnitBasic", "CruiseSpeedUnit"] {
+                    c.params.put(key, stored.as_bytes()).unwrap();
+                }
+            }
+            c.update_params(true).unwrap();
+            let read = (c.s._cruise_speed_unit_basic, c.s._cruise_speed_unit);
+            assert_eq!(read, steps, "{stored:?}");
+            press(&mut c, Button::AccelCruise);
+            press(&mut c, Button::DecelCruise);
+        }
+    }
+
     /// joongyu01 cruise.py `"Lateral " + "enabled" if ... else "disabled"`:
     /// by precedence a switch-off logs "disabled" alone.
     #[test]
