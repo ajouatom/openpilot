@@ -303,6 +303,7 @@ fn run_loaded<N: crate::neural_sequence::Network>(
         thread::sleep(Duration::from_secs_f64(worker::next_delay(
             now() - begin,
             cpu() - cpu_start,
+            false,
         )));
     }
     Ok(())

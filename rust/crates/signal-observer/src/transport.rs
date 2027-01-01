@@ -92,7 +92,19 @@ pub fn prepare(record: &Value) -> Result<Value, Error> {
 pub fn display(record: &Value) -> Result<Value, Error> {
     let mut out = Vec::new();
     for t in tracks(record)? {
-        out.push(json!({"id":field(t,"id")?,"box":field(t,"box")?,"state":field(t,"state")?,"age":field(t,"age")?,"raw":field(field(t,"evidence")?,"raw")?}));
+        let id = field(t, "id")?;
+        let mut state = field(t, "state")?.clone();
+        let mut raw = field(field(t, "evidence")?, "raw")?.clone();
+        // A green confirmed for the screen alone; start() and prepare() never see it.
+        if let Some(kind) = record["confirmations"].get(id.to_string()) {
+            state = "green".into();
+            if kind == "dim_green" && raw == "unknown" {
+                raw = "green".into();
+            }
+        }
+        out.push(
+            json!({"id":id,"box":field(t,"box")?,"state":state,"age":field(t,"age")?,"raw":raw}),
+        );
     }
     let mut value = header(record, out)?;
     let engine = if record
@@ -163,6 +175,22 @@ pub fn neural_tracks(tracks: &[Value]) -> Result<Vec<Value>, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_confirmed_green_is_on_the_screen_and_nowhere_else() {
+        let track = |id: u64| json!({"id":id,"box":[600,200,640,210],"state":"unknown","age":0,"observations":9,"seen_red":true,"evidence":{"raw":"unknown"}});
+        let mut record = json!({"timestamp_eof":1_000_000_000_u64,"frame_id":1,"session":"s","tracks":[track(1), track(2)]});
+        let control = (start(&record).unwrap(), prepare(&record).unwrap());
+        record["confirmations"] = json!({"2":"dim_green"});
+        assert_eq!(
+            (start(&record).unwrap(), prepare(&record).unwrap()),
+            control
+        );
+        let shown = display(&record).unwrap();
+        assert_eq!(shown["tracks"][0]["raw"], "unknown");
+        assert_eq!(shown["tracks"][1]["raw"], "green");
+        assert_eq!(shown["tracks"][1]["state"], "green");
+    }
+
     #[test]
     fn publications_bound_tracks_and_neural_cannot_inherit_red_history() {
         let record = json!({"timestamp_eof":10_000_000_000_u64,"frame_id":30,"session":"s","neural":true,"backend":"qcom","tracks":(0..24).map(|id|json!({"id":id,"box":[600,200,640,210],"state":"green","age":0,"observations":20,"seen_red":true,"label":"green","score":0.9,"neural_age":0.1,"evidence":{"raw":"green"}})).collect::<Vec<_>>()});

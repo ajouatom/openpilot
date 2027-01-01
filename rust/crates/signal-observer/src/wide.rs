@@ -143,7 +143,7 @@ mod tests {
                 read.1 += 1;
                 now += wide_ms;
             }
-            let rest = next_delay((now - start) as f64 / 1e3, road_ms as f64 / 1e3);
+            let rest = next_delay((now - start) as f64 / 1e3, road_ms as f64 / 1e3, false);
             now += (rest * 1e3).round() as u64;
         }
         read

@@ -28,6 +28,11 @@ impl Default for RoadPixels {
 }
 
 impl RoadPixels {
+    /// The picture of the last process_road(), down to the rows its boxes reach.
+    pub fn rgb(&self) -> &Rgb {
+        &self.rgb
+    }
+
     pub(super) fn prepare(
         &mut self,
         raw: &[u8],
