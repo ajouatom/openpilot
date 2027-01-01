@@ -36,6 +36,22 @@ pub fn remember(cache: &Path, spec: &ModelSpec) -> Result<(), Error> {
         .map_err(|error| error.error)?;
     Ok(())
 }
+/// The model the App's hello or state says its owner chose; the engine it has
+/// loaded may be a preload from an earlier session.
+pub fn app_pick(peer: &serde_json::Value) -> Option<&str> {
+    peer["pick"]["sha256"].as_str().filter(|sha| {
+        sha.len() == 64 && sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+/// Some App versions only advertise the choice in the hello, not the state.
+pub fn check_app_pick(selected: &str, peer: &serde_json::Value) -> Result<(), Error> {
+    if app_pick(peer).is_some_and(|pick| pick != selected) {
+        return Err(Error::Contract(
+            "App selection changed; reconnect to its current pick",
+        ));
+    }
+    Ok(())
+}
 pub fn check_loaded(spec: &ModelSpec, telemetry: &serde_json::Value) -> Result<(), Error> {
     if telemetry.as_object().is_some_and(|value| {
         value

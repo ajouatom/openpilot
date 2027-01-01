@@ -433,6 +433,7 @@ impl<T: Transport> Client<T> {
         if hello["protocol"].as_u64() != Some(self.transport.version() as u64) {
             return Err(Error::Contract("fresh App HELLO protocol"));
         }
+        crate::selection::check_app_pick(&self.session_contract().spec.sha256, &hello)?;
         crate::selection::check_loaded(&self.session_contract().spec, &hello)?;
         self.app_request_pending = false;
         if let Some(app) = &mut self.app {
@@ -458,6 +459,7 @@ impl<T: Transport> Client<T> {
         let deadline = Deadline::after(Duration::from_millis(500))?;
         let sequence = self.send(12, b"{}", deadline)?;
         let state: Value = serde_json::from_slice(&self.expect(13, sequence, deadline)?.payload)?;
+        crate::selection::check_app_pick(&spec.sha256, &state)?;
         crate::selection::check_loaded(&spec, &state)?;
         let deadline = Deadline::after(Duration::from_secs(30))?;
         let sequence = self.send(
@@ -926,7 +928,11 @@ impl<T: Transport> Client<T> {
         let ours = orin
             .as_ref()
             .or_else(|| pick.as_ref().filter(|pick| follows_app && pick.won(&hello)));
-        if follows_app && ours.is_none() {
+        // The App's own choice, when ours did not win.
+        let picked = (follows_app && ours.is_none())
+            .then(|| crate::selection::app_pick(&hello).map(str::to_owned))
+            .flatten();
+        if follows_app && ours.is_none() && picked.is_none() {
             let until = Deadline::after(Duration::from_secs(300))?;
             while hello["loaded"].is_null() {
                 self.report("loading", "app-selection", None, None);
@@ -954,6 +960,8 @@ impl<T: Transport> Client<T> {
         let app_profile = app.parallax;
         let selected = if let Some(pick) = &ours {
             pick.spec.sha256.clone()
+        } else if let Some(sha) = &picked {
+            sha.clone()
         } else if follows_app {
             hello["loaded"]
                 .as_str()
@@ -978,8 +986,14 @@ impl<T: Transport> Client<T> {
             let sequence = self.send(12, b"{}", deadline)?;
             let current: Value =
                 serde_json::from_slice(&self.expect_setup(13, sequence, deadline)?.payload)?;
+            crate::selection::check_app_pick(&selected, &current)?;
             if current.get("loaded") != Some(&json!(selected)) {
-                return Err(Error::Contract("App engine changed before approval"));
+                if picked.is_none() {
+                    return Err(Error::Contract("App engine changed before approval"));
+                }
+                // The old preload is expected, but even an approved pick may
+                // have been unloaded since the hello: setup stays offroad.
+                self.require_setup()?;
             }
         }
         let bytes = if let Some(pick) = &ours {
@@ -1142,7 +1156,7 @@ impl<T: Transport> Client<T> {
         if selected == fallback.sha256 && session.spec != fallback {
             return Err(Error::Contract("source Cinque v2 model contract changed"));
         }
-        if ours.is_some() {
+        if ours.is_some() || picked.is_some() {
             // Loaded now at our request; the hello still names the old one.
             hello["loaded"] = json!(selected);
         }
@@ -2252,6 +2266,51 @@ mod tests {
             assert!(client.dead());
         }
     }
+    #[test]
+    fn the_apps_own_pick_is_asked_for_over_its_preload() {
+        let cache = tempfile::tempdir().unwrap();
+        let spec = crate::model_spec::ModelSpec::parse(include_bytes!("../data/n16.json")).unwrap();
+        let legacy: Value = serde_json::from_str(crate::model_spec::LEGACY_JSON).unwrap();
+        let peer = json!({"protocol":3,"backend":"ort","device":"coreml-Apple M4","runtime_version":"1.22.0","loaded":legacy["sha256"],"pick":{"sha256":spec.sha256},"telemetry":{"device_model":"Mac","android_api":"none","backend_requested":"coreml","app_version":"test"}});
+        let mut replies: VecDeque<Message> = vec![
+            json_reply(2, 1, peer),
+            json_reply(13, 2, json!({"loaded":legacy["sha256"]})),
+            json_reply(
+                4,
+                3,
+                json!({"state":"ready","sha256":spec.sha256,"spec":serde_json::to_value(&spec).unwrap()}),
+            ),
+        ]
+        .into();
+        let mut count = spec.output_count().unwrap();
+        if spec.stateful() {
+            let [start, end] = spec.range("hidden_state").unwrap();
+            count -= end - start;
+        }
+        for frame in 0..10 {
+            replies.push_back(reply(4 + frame, frame, 0, &vec![0.; count]));
+        }
+        let mut client = Client::app(
+            AppWire {
+                version: wire::Version::V3,
+                replies,
+                sent: Vec::new(),
+                closed: false,
+            },
+            cache.path().to_owned(),
+        );
+        client.app.as_mut().unwrap().parked = std::sync::Arc::new(|| true);
+        let identity = client.connect().unwrap();
+        assert_eq!(identity["artifact_sha256"], spec.sha256);
+        let request = &client.transport.sent[2];
+        assert!(String::from_utf8_lossy(&request[32..]).contains(&spec.sha256));
+        let other = json!({"pick":{"sha256":"0".repeat(64)}});
+        assert!(crate::selection::check_app_pick(&spec.sha256, &other).is_err());
+        for same in [json!({}), json!({"pick":{"sha256":spec.sha256}})] {
+            assert!(crate::selection::check_app_pick(&spec.sha256, &same).is_ok());
+        }
+    }
+
     #[test]
     fn comma_pick_that_wins_is_requested_downloaded_and_uploaded() {
         let cache = tempfile::tempdir().unwrap();
