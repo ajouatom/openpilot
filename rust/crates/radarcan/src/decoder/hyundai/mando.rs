@@ -9,6 +9,8 @@ const LOWER_END: u32 = 0x51f;
 const UPPER_END: u32 = 0x53f;
 /// Half a period of 20 Hz: how long a missing tail is waited for.
 const HALF_PERIOD_NS: u64 = 25_000_000;
+/// Slots of one scan are nearer than this; the same slot of the scan before is 50 ms older.
+const SCAN_NS: u64 = 35_000_000;
 
 #[derive(Default)]
 pub struct Scan {
@@ -26,6 +28,13 @@ fn stamp(reader: &Reader, address: u32) -> u64 {
         .get(&address)
         .and_then(|state| state.timestamps.back().copied())
         .unwrap_or(0)
+}
+
+/// Without its last and the next first frame, a scan runs into the one after it.
+fn drop_older_scan(reader: &Reader, updated: &mut IntegerSet) {
+    let newest = updated.iter().map(|a| stamp(reader, a)).max().unwrap_or(0);
+    let scan = |a: &u32| newest - stamp(reader, *a) <= SCAN_NS;
+    *updated = IntegerSet::from_arrivals(updated.iter().filter(scan));
 }
 
 impl Scan {
@@ -66,6 +75,9 @@ impl Scan {
                     }
                 }
             }
+            if lower_end {
+                drop_older_scan(reader, updated);
+            }
             return lower_end;
         }
         if lower_end
@@ -83,6 +95,7 @@ impl Scan {
         // A lost last frame must not stall the radar: publish what this scan brought and let
         // the parser flag a sustained loss.
         self.tail_since = None;
+        drop_older_scan(reader, updated);
         true
     }
 
@@ -349,6 +362,19 @@ mod tests {
         assert!(radar.update(&[(at(40), &full[32..])]).is_none());
         assert!(!radar.scan().0);
         assert!(radar.update(&[(at(50), &lower())]).unwrap().0.is_empty());
+    }
+
+    #[test]
+    fn a_scan_after_two_losses_has_no_target_of_the_scan_before() {
+        let mut radar = Radar::new();
+        let mut old = lower();
+        let mut fresh = lower();
+        radar.update(&[(at(0), &old)]).unwrap();
+        old[1] = frame(0x501, &ACTIVE);
+        fresh[2] = frame(0x502, &ACTIVE);
+        assert!(radar.update(&[(at(50), &old[..31])]).is_none());
+        let next = radar.update(&[(at(100), &fresh[2..])]);
+        assert_eq!(next, Some((vec![34], false)));
     }
 
     #[test]
