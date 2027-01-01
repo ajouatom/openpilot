@@ -147,6 +147,8 @@ export async function checkUploads(page, api, card, check, route) {
     await canParse.dispose();
     assert.equal(await report.inputValue(), share_text);
     await single.locator('[data-notified=true]').waitFor();
+    const [copy, text] = await Promise.all([single.locator('.log-job__copy'), report].map(part => part.boundingBox()));
+    assert.ok(copy.y + copy.height <= text.y, 'the copy button comes before the long text');
     await single.locator('.log-job__copy').click();
     await single.getByRole('status').filter({ hasText: /^(복사했습니다\.|Copied\.|已复制。)$/ }).waitFor();
     await inspect('upload-result');
