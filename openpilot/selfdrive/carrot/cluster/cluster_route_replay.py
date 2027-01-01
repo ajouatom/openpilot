@@ -1552,6 +1552,7 @@ class RouteLogParser:
         self.camera_sensor: str | None = None
         self.cpu_usage_percent: float | None = None
         self.cpu_temp_c: float | None = None
+        self.cpu_temp_current = False
         self.memory_used_percent: float | None = None
         self.disk_used_percent: float | None = None
         self.camera_calibration_euler: tuple[float, float, float] | None = None
@@ -2201,6 +2202,8 @@ class RouteLogParser:
             minimum=-50.0,
             maximum=200.0,
         )
+        # Preserve the last reading for the trip report, but only color a current sample as live.
+        self.cpu_temp_current = bool(cpu_temps)
         if cpu_temps:
             self.cpu_temp_c = max(cpu_temps)
         memory_used_percent = safe_optional_float(device_state, "memoryUsagePercent")

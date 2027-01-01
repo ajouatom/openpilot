@@ -15,8 +15,17 @@ ENGAGED = (240, 130, 62)
 DIM = (154, 148, 138)
 MUTED = (170, 182, 198)
 LINK_OFF = (126, 123, 118)
+LINK_SKY = (131, 214, 255)
+ROUTE_MINT = (101, 225, 204)
+VEHICLE_NAV_PINK = (255, 137, 213)
+TEMP_WARNING = (199, 125, 255)
 INK = (6, 10, 14)
 FONT_DIR = Path(__file__).parent / "assets/fonts"
+
+
+def _temperature_color(color, normal, warning):
+    # Keep each device's own error and unavailable colors.
+    return GREEN if color == normal else TEMP_WARNING if color == warning else color
 
 
 def lead_text_color(vehicle, ego_kph):
@@ -252,12 +261,13 @@ def renderer_for(base, *, live=False):
                 self._type(date, 123, 100, 32)
             self._draw_links(state)
             if state.cpu_temp_c is not None:
-                self._type(f"CPU {state.cpu_temp_c:.0f}°", 299, 84, 26, room=104)
+                color = self._trip_temp_color(state.cpu_temp_c if state.cpu_temp_current else None, LINK_OFF)
+                color = _temperature_color(color, cr.GREEN, cr.AMBER)
+                self._type(f"CPU {state.cpu_temp_c:.0f}°", 299, 84, 26, color, room=104)
             if hasattr(self, "host_health"):
-                from hud_health import NORMAL, temperature_label
+                from hud_health import NORMAL, WARNING, temperature_label
                 temp, color = temperature_label(self.host_health)
-                if color == NORMAL:
-                    color = GREEN
+                color = _temperature_color(color, NORMAL, WARNING)
                 rl.draw_circle(410, 81, 5, rl_color(color))
                 self._type("jetSON " + temp, 423, 84, 26, color, room=168)
                 self.host_badge_drawn = True
@@ -270,18 +280,19 @@ def renderer_for(base, *, live=False):
             nav = cr.navigation_status_presentation(state.vehicle_navi_available,
                     state.external_nav_active or bool(state.navi_dashboard and state.navi_dashboard.connected))
             # Keep the four C3 indicators in fixed slots, even when inactive.
-            for x, text, active in (
-                (326, "GPS", state.gps_fix),
-                (414, nav[0] if nav else "NAVI", bool(nav)),
-                (522, "ROUTE", state.external_route_active),
-                (623, "APM" if state.active_carrot == 1 else "APN", state.active_carrot > 0),
-            ):
-                self._type(text, x, 41, 31, WHITE if active else LINK_OFF, align=.5)
+            self._type("GPS", 326, 41, 31, LINK_SKY if state.gps_fix else LINK_OFF, align=.5)
+            label, mode = nav or ("NAVI", None)
+            nav_color = LINK_OFF if not nav else VEHICLE_NAV_PINK if mode == 3 else cr.AMBER
+            self._type(label, 414, 41, 31, nav_color, align=.5)
+            self._type("ROUTE", 522, 41, 31, ROUTE_MINT if state.external_route_active else LINK_OFF, align=.5)
+            self._type("APM" if state.active_carrot == 1 else "APN", 623, 41, 31,
+                       ROUTE_MINT if state.active_carrot > 0 else LINK_OFF, align=.5)
             kind = state.network_type
-            self._type(kind, 733, 39, 29, GOLD if kind in ("OFF", "?") else WHITE, align=.5)
+            network_color = LINK_OFF if kind in ("OFF", "?") else LINK_SKY
+            self._type(kind, 733, 39, 29, network_color, align=.5)
             if kind in ("Wi-Fi", "2G", "3G", "4G", "5G"):
                 for i in range(5):
-                    rl.draw_circle(701 + 16 * i, 67, 5, rl_color(WHITE if i < state.network_strength else LINK_OFF))
+                    rl.draw_circle(701 + 16 * i, 67, 5, rl_color(network_color if i < state.network_strength else LINK_OFF))
 
         _eye_source = None
 

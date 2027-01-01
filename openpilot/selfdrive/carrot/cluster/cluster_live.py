@@ -410,7 +410,7 @@ class OpenpilotLiveSource:
             self._next_egpu_param_read_t = now + 1.0
 
         device_state = self._service_data("deviceState")
-        network = device_state if self._service_alive("deviceState") and self._service_valid("deviceState") else None
+        live_device = device_state if self._service_alive("deviceState") and self._service_valid("deviceState") else None
         gps_fix = (self._service_alive("gpsLocationExternal") and self._service_valid("gpsLocationExternal")
                    and bool(safe_get(self._service_data("gpsLocationExternal"), "hasFix", False)))
         onroad = self._service_alive("deviceState") and bool(safe_get(device_state, "started", False))
@@ -567,8 +567,9 @@ class OpenpilotLiveSource:
             path_slowdown_kph=self._path_slowdown(car_state, now) if onroad else None,
             egpu_active=getattr(self, "_egpu_active", False),
             external_compute_label=getattr(self, '_external_compute_label', ''),
-            network_type=NETWORK_TYPES.get(str(safe_get(network, "networkType", "")), "?"),
-            network_strength=NETWORK_STRENGTH.get(str(safe_get(network, "networkStrength", "")), 0),
+            cpu_temp_current=live_device is not None and state.cpu_temp_c is not None and self.parser.cpu_temp_current,
+            network_type=NETWORK_TYPES.get(str(safe_get(live_device, "networkType", "")), "?"),
+            network_strength=NETWORK_STRENGTH.get(str(safe_get(live_device, "networkStrength", "")), 0),
             gps_fix=gps_fix,
             external_route_active=bool(safe_get(link, "externalRouteActive", False)),
             active_carrot=int(safe_get(link, "activeCarrot", 0) or 0),
