@@ -5,7 +5,7 @@ use scene::{Painter, Point, Rect};
 
 use crate::layout::Layout;
 use crate::tokens::font::weight;
-use crate::tokens::link_status;
+use crate::tokens::{device_status, link_status};
 use crate::{Look, Phase, Shown, Ui, ease_in};
 
 const COUNT: usize = 4;
@@ -76,24 +76,31 @@ fn total(widths: &[f32; COUNT]) -> f32 {
     widths.iter().sum::<f32>() + link_status::C3.gap * (COUNT - 1) as f32
 }
 
+/// C3 에서 네 항목의 기준선. 설정에서 기기 상태를 끄면 비게 된 첫 줄로 올라온다.
+/// 값이 끊긴 것으로는 움직이지 않고, 좁은 화면에서는 시각과 부딪히므로 둘째 줄에 남는다.
+fn wide_y(ui: &Ui<'_>) -> f32 {
+    let is_free = ui.now.settings.show_device_state <= 0 && !ui.is_tight();
+    if is_free { device_status::C3.y } else { link_status::C3.y }
+}
+
 /// C3 에서 네 항목이 쓰는 자리.
 pub(crate) fn wide_area(ui: &Ui<'_>) -> Rect {
     let (t, width) = (link_status::C3, total(&widths(ui, &resolve(ui.now))));
-    Rect::new((ui.width() - width) / 2.0, t.y - t.size * 0.75, width, t.size)
+    Rect::new((ui.width() - width) / 2.0, wide_y(ui) - t.size * 0.75, width, t.size)
 }
 
 fn draw_link(ui: &Ui<'_>, text: &str, center: f32, width: f32, shown: Shown, p: &mut Painter<'_>) {
-    let t = link_status::C3;
+    let (t, y) = (link_status::C3, wide_y(ui));
     if let Some(flow) = shown.flow.filter(|_| shown.on) {
-        let at = Point::new(center, t.y - 17.0);
+        let at = Point::new(center, y - 17.0);
         let radius = width * 0.75 + link_status::c3::GLOW_PAD;
         p.glow(at, radius, link_status::c3::GLOW_Y, t.on, t.glow_alpha * (1.0 - ease_in(flow)));
     }
     if shown.k < 0.99 {
-        ui.text(p, text, center, t.y, Look::text(t.size, t.off).centered());
+        ui.text(p, text, center, y, Look::text(t.size, t.off).centered());
     }
     if shown.k > 0.01 {
-        ui.text(p, text, center, t.y, Look::text(t.size, t.on).centered().faded(shown.k));
+        ui.text(p, text, center, y, Look::text(t.size, t.on).centered().faded(shown.k));
     }
 }
 
@@ -108,6 +115,9 @@ fn draw_compact(ui: &Ui<'_>, layout: &Layout, p: &mut Painter<'_>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Room;
+    use crate::ui::testing::{fonts, ui};
+    use model::Device;
 
     fn link(at: usize, change: impl FnOnce(&mut UiSnapshot)) -> (&'static str, bool) {
         let mut now = UiSnapshot::default();
@@ -138,5 +148,17 @@ mod tests {
         assert_eq!(carrot(ActiveCarrot::Apn), ("APN", true));
         assert_eq!(link(0, |now| now.gps_fix = true), ("GPS", true));
         assert_eq!(link(2, |now| now.navigation.route_active = true), ("ROUTE", true));
+    }
+
+    #[test]
+    fn the_row_moves_up_only_when_the_setting_frees_it() {
+        let fonts = fonts();
+        let y = |state, width| {
+            let mut now = UiSnapshot::default();
+            now.settings.show_device_state = state;
+            wide_y(&ui(&now, Device::C3, 0.0, &fonts).within(Room { width, height: 1080.0 }))
+        };
+        assert_eq!([y(1, 2160.0), y(0, 2160.0)], [link_status::C3.y, device_status::C3.y]);
+        assert_eq!(y(0, 1300.0), link_status::C3.y);
     }
 }

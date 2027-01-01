@@ -150,7 +150,8 @@ fn carrot_cruise_is_active_only_when_the_controller_uses_it() {
         (4, 0, true, Active),
         (5, 0, false, Waiting),
         (6, 1, true, Waiting),
-        (7, 0, true, Nothing),
+        (7, 0, true, Active),
+        (8, 0, false, Waiting),
     ] {
         bench.car_state(|mut m| {
             m.set_parallax_auto_state(section);
@@ -167,6 +168,32 @@ fn carrot_cruise_is_active_only_when_the_controller_uses_it() {
         m.set_brake_hold_active(true);
     });
     assert_eq!(bench.next().car.carrot_cruise_state, Nothing);
+}
+
+#[test]
+fn carrot_plus_needs_applied_steering() {
+    use CarrotCruiseState::{Active, Steering, Waiting};
+    let mut bench = Bench::driving();
+    for (section, applied, lateral, steering, shown) in [
+        (1, true, true, true, Steering),
+        (3, true, true, true, Steering),
+        (3, true, false, true, Active),
+        (1, true, true, false, Active),
+        (1, false, true, true, Waiting),
+        (7, true, true, true, Active),
+        (8, true, true, true, Active),
+    ] {
+        bench.car_state(|mut m| m.set_parallax_auto_state(section));
+        bench.send(Service::CarControl, |e| {
+            let mut control = e.init_car_control();
+            control.set_lat_active(lateral);
+            control.init_actuators().set_parallax_active(applied);
+        });
+        bench.send(Service::ControlsState, |e| {
+            e.init_controls_state().set_parallax_steering_active(steering);
+        });
+        assert_eq!(bench.next().car.carrot_cruise_state, shown);
+    }
 }
 
 #[test]
