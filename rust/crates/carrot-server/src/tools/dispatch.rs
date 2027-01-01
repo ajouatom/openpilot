@@ -33,7 +33,7 @@ pub(super) async fn run(
         Action::RemoteSet => super::git_remote::change(context, body, false).await,
         Action::Reset => super::git_reset::reset(context, body).await,
         Action::Sync => super::git_reset::sync(context).await,
-        Action::FactoryFetch => super::git_factory::fetch(context).await,
+        Action::FactoryFetch => super::git_factory::branches(context).await,
         Action::FactoryCheckout => super::git_factory_checkout::checkout(context, body).await,
         Action::DeleteLogs => super::files::delete(context, true),
         Action::DeleteVideos => super::files::delete(context, false),

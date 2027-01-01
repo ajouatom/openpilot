@@ -97,6 +97,15 @@ impl Context {
         self.steps(planned, 900).await
     }
 
+    /// The branches of the repository at `url`, which need not be a remote here.
+    pub async fn branches_at(
+        &self,
+        url: &'static str,
+    ) -> Result<Result<Vec<String>, String>, Failure> {
+        self.planned(move |repository| git_config::branches_at(repository, url))
+            .await
+    }
+
     /// Every remote's branches as the server lists them ("origin/<name>" lines),
     /// since foreign branches are not fetched.
     pub async fn server_refs(&self) -> Result<Completed, Failure> {

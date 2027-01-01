@@ -327,6 +327,15 @@ pub fn server_refs(repository: &Repository<'_>) -> (i32, String) {
     remote_refs(&mut runner(repository))
 }
 
+/// The branches of the repository at `url`, sorted. Nothing is written here
+/// (git_config.py official_reset_branches).
+pub fn branches_at(repository: &Repository<'_>, url: &str) -> Result<Vec<String>, String> {
+    let heads = remote_heads(&mut runner(repository), url, None)?;
+    let mut branches: Vec<_> = heads.into_iter().map(|(name, _)| name).collect();
+    branches.sort();
+    Ok(branches)
+}
+
 /// `fetch_branch_steps` on the repository.
 pub fn fetch_branch_commands(
     repository: &Repository<'_>,
