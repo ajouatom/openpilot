@@ -83,16 +83,8 @@ void EKFSym::set_global(std::string global_var, double val) {
 std::optional<Estimate> EKFSym::predict_and_update_batch(double t, int kind, std::vector<Map<VectorXd>> z_map,
     std::vector<Map<MatrixXdr>> R_map, std::vector<std::vector<double>> extra_args, bool augment)
 {
-  // TODO handle rewinding at this level
-
   std::deque<Observation> rewound;
-  if (!std::isnan(this->filter_time) && t < this->filter_time) {
-    if (this->rewind_t.empty() || t < this->rewind_t.front() || t < this->rewind_t.back() - this->max_rewind_age) {
-      LOGD("observation too old at %f with filter at %f, ignoring!", t, this->filter_time);
-      return std::nullopt;
-    }
-    rewound = this->rewind(t);
-  }
+  if (!this->rewind(t, rewound)) return std::nullopt;
 
   Observation obs;
   obs.t = t;
@@ -107,13 +99,31 @@ std::optional<Estimate> EKFSym::predict_and_update_batch(double t, int kind, std
 
   std::optional<Estimate> res = std::make_optional(this->predict_and_update_batch(obs, augment));
 
-  // optional fast forward
+  this->replay(rewound);
+  return res;
+}
+
+std::vector<Estimate> EKFSym::predict_and_update_pair(double t,
+    int kind1, Map<VectorXd> z1, Map<MatrixXdr> R1, int kind2, Map<VectorXd> z2, Map<MatrixXdr> R2) {
+  std::deque<Observation> rewound;
+  if (!this->rewind(t, rewound)) return {};
+
+  Observation first{t, kind1, {z1}, {R1}, {{}}};
+  Observation second{t, kind2, {z2}, {R2}, {{}}};
+  std::vector<Estimate> res;
+  res.reserve(2);
+  res.push_back(this->predict_and_update_batch(first, false));
+  // Keep the dt=0 prediction and both checkpoints. Only skip the intermediate replay.
+  res.push_back(this->predict_and_update_batch(second, false));
+  this->replay(rewound);
+  return res;
+}
+
+void EKFSym::replay(std::deque<Observation>& rewound) {
   while (!rewound.empty()) {
     this->predict_and_update_batch(rewound.front(), false);
     rewound.pop_front();
   }
-
-  return res;
 }
 
 void EKFSym::reset_rewind() {
@@ -122,8 +132,12 @@ void EKFSym::reset_rewind() {
   this->rewind_states.clear();
 }
 
-std::deque<Observation> EKFSym::rewind(double t) {
-  std::deque<Observation> rewound;
+bool EKFSym::rewind(double t, std::deque<Observation>& rewound) {
+  if (std::isnan(this->filter_time) || !(t < this->filter_time)) return true;
+  if (this->rewind_t.empty() || t < this->rewind_t.front() || t < this->rewind_t.back() - this->max_rewind_age) {
+    LOGD("observation too old at %f with filter at %f, ignoring!", t, this->filter_time);
+    return false;
+  }
 
   // rewind observations until t is after previous observation
   while (this->rewind_t.back() > t) {
@@ -138,7 +152,7 @@ std::deque<Observation> EKFSym::rewind(double t) {
   this->x = this->rewind_states.back().first;
   this->P = this->rewind_states.back().second;
 
-  return rewound;
+  return true;
 }
 
 void EKFSym::checkpoint(Observation& obs) {

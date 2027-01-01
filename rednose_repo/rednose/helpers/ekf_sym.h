@@ -63,10 +63,16 @@ public:
   std::optional<Estimate> predict_and_update_batch(double t, int kind, std::vector<Eigen::Map<Eigen::VectorXd>> z,
       std::vector<Eigen::Map<MatrixXdr>> R, std::vector<std::vector<double>> extra_args = {{}}, bool augment = false);
 
+  // Two single measurements at the same timestamp, in the supplied order.
+  std::vector<Estimate> predict_and_update_pair(double t,
+      int kind1, Eigen::Map<Eigen::VectorXd> z1, Eigen::Map<MatrixXdr> R1,
+      int kind2, Eigen::Map<Eigen::VectorXd> z2, Eigen::Map<MatrixXdr> R2);
+
   extra_routine_t get_extra_routine(const std::string& routine);
 
 private:
-  std::deque<Observation> rewind(double t);
+  bool rewind(double t, std::deque<Observation>& rewound);
+  void replay(std::deque<Observation>& rewound);
   void checkpoint(Observation& obs);
 
   Estimate predict_and_update_batch(Observation& obs, bool augment);
