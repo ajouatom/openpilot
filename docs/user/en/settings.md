@@ -340,7 +340,7 @@ These settings describe the car, harness, and device hardware configuration. Do 
 > [!CAUTION]
 > Incorrect `HyundaiCameraSCC`, `CanfdHDA2`, `EnableRadarTracks`, `CarrotRadarMode`, `CarrotRadarCutInSensitivity`, or `SpeedFromPCM` values can change vehicle identification, SCC, radar, or longitudinal behavior. Confirm the vehicle, model year, HDA generation, harness location, and whether stock ACC is retained.
 
-`NaviLimitDisplay` defaults to off. Restart after changing it. On compatible classic CAN Hyundai/Kia vehicles with camera SCC and openpilot longitudinal control, the option applies while the stock cluster shows `AUTO`. When the selected and displayed speeds match the stock navigation limit, both `AUTO` and the digits turn green. During camera slowdown, only `AUTO` turns green. Existing blinking and driver alerts remain active.
+`NaviLimitDisplay` defaults to off. Restart after changing it. On compatible classic CAN Hyundai/Kia vehicles with camera SCC and openpilot longitudinal control, the option applies while the stock cluster shows `AUTO`. When the selected and displayed speeds match the stock navigation limit, both `AUTO` and the digits turn green. During camera slowdown, only `AUTO` turns green. While the set speed matches the limit, the green display stays on without the camera blink; other blinking and driver alerts are unchanged.
 
 The display requires a 4-byte `LFAHDA_MFC` and compatible 8-byte `SCC11` and `Navi_HU` messages. CAN-FD and mph clusters are excluded. The previous display returns when stock AUTO is off or data expires. Acceleration, braking and steering are unchanged.
 
