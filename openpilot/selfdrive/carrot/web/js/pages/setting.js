@@ -295,6 +295,7 @@ function applyRestoredSettingValuesToRenderedItems(values, options = {}) {
     const valueButton = row.querySelector(".val");
     if (!valueButton) return;
     syncSettingControlState(row, values[name]);
+    valueButton.dataset.committedValue = String(values[name]);
     if (animate) {
       row.classList.add("is-restored-live");
       window.setTimeout(() => row.classList.remove("is-restored-live"), 900);

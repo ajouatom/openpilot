@@ -42,8 +42,9 @@ test("the default button reports a refused or failed save once, not as restored"
     getUIText: (_key, fallback) => fallback, showAppToast: (text) => toasts.push(text),
     setParam: async () => { if (fails) throw new Error("no space"); },
     syncSettingControlState() {}, cacheSettingValue() {}, refreshSettingHistory() {},
+    document: { querySelectorAll: () => [{ dataset: { settingName: "X" }, querySelector: () => context.val }] },
   });
-  vm.runInContext(cut("    async function commitSettingValue(", "\n    }\n") + cut("    defaultBtn.onclick = ", "\n    };\n"), context);
+  vm.runInContext(cut("function applyRestoredSettingValuesToRenderedItems(", "\n}\n") + cut("    async function commitSettingValue(", "\n    }\n") + cut("    defaultBtn.onclick = ", "\n    };\n"), context);
   const press = () => context.defaultBtn.onclick({ stopPropagation() {} });
   await press();
   assert.deepEqual(toasts, ["failed: no space"]);
@@ -51,6 +52,13 @@ test("the default button reports a refused or failed save once, not as restored"
   fails = false;
   await press();
   assert.deepEqual(toasts.slice(1), ["Restored to default"]);
+  await press();
+  assert.equal(toasts[2], "Already at default");
+  // Another screen stored a value: the button goes by what the device has now.
+  context.applyRestoredSettingValuesToRenderedItems({ X: 7 }, { animate: false });
+  await press();
+  assert.equal(toasts[3], "Restored to default");
+  assert.equal(context.val.dataset.committedValue, "5");
 });
 
 test("Carrot Vision accepts typed booleans from Params and raw legacy values", () => {
