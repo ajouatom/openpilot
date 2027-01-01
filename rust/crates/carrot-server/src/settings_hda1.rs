@@ -265,7 +265,7 @@ mod tests {
         ));
 
         // A torque-steering Hyundai on classic CAN with its own ACC.
-        let [first, _, hidden] = shipped(&known("hyundai", &["pcm"]));
+        let [first, folded, hidden] = shipped(&known("hyundai", &["pcm"]));
         assert!(has(
             &first,
             &[
@@ -285,7 +285,18 @@ mod tests {
             ]
         ));
         // Its auto-resume waits for the planner.
-        assert!(has(&first, &["StopDistanceCarrot", "MyDrivingMode"]));
+        assert!(has(
+            &first,
+            &["StopDistanceCarrot", "MyDrivingMode", "StopGoLongAssist"]
+        ));
+        assert!(has(
+            &folded,
+            &[
+                "AChangeCostStarting",
+                "StopGoStopStrength",
+                "StopGoStartStrength"
+            ]
+        ));
 
         // SpeedFromPCM 0 or 3: its cruise buttons follow the planner's speed.
         let [first, folded, hidden] = shipped(&known("hyundai", &["pcm", "plan"]));
