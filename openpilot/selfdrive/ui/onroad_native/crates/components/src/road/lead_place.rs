@@ -57,11 +57,11 @@ fn project(ui: &Ui<'_>, scene: &RoadScene<'_>, lead: &Lead, t: &Tokens) -> Optio
         false => Point::new(scene.view.w - c4::MAX_INSET, scene.view.h - c4::MAX_INSET_Y),
     };
     let middle = left.mix(right, 0.5);
-    let widest = t.max_half * super::cover(ui, scene.view) as f32;
+    let widest = t.max_half * super::enlarged(ui) as f32;
     let half = bound((right.x - left.x).abs() / 2.0, t.min_half, widest);
     // 바퀴 아래까지 조금 더 내린다.
     let drop = if ui.is_c3() { half * c3::DROP } else { 0.0 };
-    let y = bound(middle.y + drop, t.min_y, limit.y);
+    let y = bound(middle.y + drop, t.min_y, limit.y.min(scene.picture().bottom()));
     Some(LeadPlace {
         // 좁은 화면에서는 가운데를 옮기지 않고 넘친 쪽 변만 들인다.
         x: if ui.is_tight() { middle.x } else { bound(middle.x, ui.across(t.min_x), limit.x) },

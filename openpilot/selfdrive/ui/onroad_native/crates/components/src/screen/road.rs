@@ -9,7 +9,7 @@ use scene::{Painter, Point, Rect, Rgba, RoadProjection, Scene, Transform};
 use super::Frame;
 use crate::guide::lane_mode::GuideLight;
 use crate::layout::Layout;
-use crate::road::{self, PathSurface, RoadScene};
+use crate::road::{self, Framing, PathSurface, RoadScene};
 use crate::safety::blindspot::Blindspot;
 use crate::state;
 use crate::status::battery;
@@ -121,7 +121,10 @@ impl Parts {
         p: &mut Painter<'_>,
     ) {
         if frame.layers.has(Layer::Camera) {
-            let area = Rect::new(0.0, 0.0, ui.width(), ui.height());
+            let area = match ui.framing {
+                Framing::Device => Rect::new(0.0, 0.0, ui.width(), ui.height()),
+                Framing::Whole(_) | Framing::Fill => projection.content(),
+            };
             road::camera::draw(ui, projection, area, frame.video.is_some(), &mut p.transformed(zoomed(ui)));
         }
         if frame.layers.has(Layer::Scrim) {

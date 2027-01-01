@@ -28,6 +28,8 @@ The current web is the default. For Modern, select `1` in Settings â†’ System â†
 
 Use **Drive** for live video and the HUD, **Logs** for playback, analysis and transfers, and **Settings** to change preferences. **System** includes updates, models, backup and restore, diagnostics and device settings. **Terminal** is for local access.
 
+- **Vision display mode:** the button on the Drive page selects `Fit`, `Default` or `Fill`. It resizes only the camera picture and the drawing on the road. Speed and other text stay the same.
+
 If Modern cannot start, Legacy opens at the same address by itself. If Modern hangs without answering, this takes about five minutes. Legacy then stays until the next reboot, which tries Modern again. Driving and the device display keep working even when Carrot Web does not open.
 
 For AR overlays or external remote terminal support, select `0` and reboot. Check the current device address and network if you cannot connect. The recovery address on port 6999 remains available.

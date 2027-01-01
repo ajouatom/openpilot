@@ -1,7 +1,7 @@
 use std::fmt::Display;
 use std::rc::Rc;
 
-use components::{Eye, Frame, Layers, Room, Screen};
+use components::{Eye, Frame, Framing, Layers, Room, Screen};
 use model::UiSnapshot;
 use raster::gles::{Renderer, Target, Turn, Video};
 use raster::{Assets, Stage, glow};
@@ -20,6 +20,7 @@ struct Shown {
 /// 캔버스에 맞춰 준비한 것.
 struct Board {
     room: Room,
+    framing: Framing,
     scale: f32,
     stage: Stage,
     renderer: Renderer,
@@ -55,11 +56,19 @@ impl Easel {
     }
 
     /// 보이는 크기(CSS px)와 캔버스의 폭(px). 비율은 자유다. 캔버스의 높이를 준다.
-    pub fn resize(&mut self, width: f32, height: f32, pixels: u32) -> Result<u32, String> {
+    pub fn resize(&mut self, width: f32, height: f32, pixels: u32, framing: Framing) -> Result<u32, String> {
         let room = room(width, height);
         let scale = pixels as f32 / room.width;
         let height = (room.height * scale + 0.01) as u32;
-        if self.board.as_ref().is_some_and(|board| board.room == room && board.scale == scale) {
+        if let Some(board) = &mut self.board
+            && board.room == room
+            && board.scale == scale
+        {
+            if board.framing != framing {
+                board.framing = framing;
+                self.screen.frame(framing);
+                self.compose();
+            }
             return Ok(height);
         }
         let stage = Stage::enlarged(self.assets.clone(), room.width, scale);
@@ -67,9 +76,10 @@ impl Easel {
             Some(board) => board.renderer,
             None => Renderer::new(self.gl.clone(), &stage).map_err(text)?,
         };
-        self.board = Some(Board { room, scale, stage, renderer });
+        self.board = Some(Board { room, framing, scale, stage, renderer });
         self.scene.enlarge(scale);
         self.screen.resize(room);
+        self.screen.frame(framing);
         self.compose();
         Ok(height)
     }
@@ -79,6 +89,7 @@ impl Easel {
         self.screen = Screen::new(LAYOUT, self.language);
         if let Some(board) = &self.board {
             self.screen.resize(board.room);
+            self.screen.frame(board.framing);
         }
     }
 

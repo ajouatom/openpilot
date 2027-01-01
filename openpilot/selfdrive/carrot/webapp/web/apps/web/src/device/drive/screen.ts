@@ -1,5 +1,5 @@
 import { createEffect, createSignal, onCleanup } from 'solid-js';
-import { onroadSize, openOnroad, type OnroadScreen } from '../onroad';
+import { onroadSize, openOnroad, type OnroadCamera, type OnroadScreen } from '../onroad';
 import type { WebPreferences } from '@carrot/protocol';
 import './screen.css';
 
@@ -10,17 +10,19 @@ const sharpest = 3;
 
 export type DisplayMode = WebPreferences['vision_display_mode'];
 
-/** The size of the drive screen in its place, as large as its shape allows. "fit" is a little smaller, as in the old web. */
-export function fit(width: number, height: number, mode?: DisplayMode) {
-  if (mode === 'crop') return { width, height };
+/** The display mode sizes only the camera and the drawing on its road, as in the old web. The texts stay. */
+const cameras: Record<DisplayMode, OnroadCamera> = { fit: 0.94, normal: 1, crop: 'fill' };
+
+/** The size of the device's own screen in its place. */
+function fit(width: number, height: number) {
   const shape = onroadSize.width / onroadSize.height;
-  const wide = Math.min(width, height * shape) * (mode === 'fit' ? 0.94 : 1);
+  const wide = Math.min(width, height * shape);
   return { width: wide, height: wide / shape };
 }
 
 /**
- * The device's own drive screen, as large as its place allows. Lost graphics come back by
- * themselves on a new canvas. Nothing runs before run(true), and run(false) keeps the last picture.
+ * The device's own drive screen, as large as its place allows. With a display mode it fills its place in any
+ * shape and only the camera follows the mode. Lost graphics come back by themselves on a new canvas. Nothing runs before run(true), and run(false) keeps the last picture.
  */
 export function createOnroadCanvas(locale: () => string, mode?: () => DisplayMode) {
   const host = document.createElement('div');
@@ -81,11 +83,12 @@ export function createOnroadCanvas(locale: () => string, mode?: () => DisplayMod
     if (!canvas) return false;
     // clientWidth is rounded and would leave a thin line beside the picture on a phone.
     const place = getComputedStyle(host);
-    const { width, height } = fit(parseFloat(place.width) || 0, parseFloat(place.height) || 0, mode?.());
+    const [wide, high] = [parseFloat(place.width) || 0, parseFloat(place.height) || 0];
+    const { width, height } = mode ? { width: wide, height: high } : fit(wide, high);
     const ratio = Math.min(devicePixelRatio || 1, sharpest, onroadSize.width / Math.max(width, height, 1));
     canvas.style.width = width + 'px';
     canvas.style.height = height + 'px';
-    return use(screen => screen.resize(width, height, ratio));
+    return use(screen => screen.resize(width, height, ratio, mode ? cameras[mode()] : 'device'));
   }
 
   const observer = new ResizeObserver(() => { if (host.clientWidth && host.clientHeight) resize(); });
