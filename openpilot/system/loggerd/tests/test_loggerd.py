@@ -291,6 +291,33 @@ class TestLoggerd:
       sent.clear_write_flag()
       assert sent.to_bytes() == m.as_builder().to_bytes()
 
+  def test_stop_with_pending_batch(self):
+    # Do not wait for the final messages to be consumed before stopping.
+    pm = messaging.PubMaster(['carState', 'controlsState'])
+    logger = managed_processes['loggerd']
+    logger.start()
+    sent = defaultdict(list)
+    try:
+      for name in pm.sock:
+        assert pm.wait_for_readers_to_update(name, timeout=5)
+      # An acknowledged message ensures the recording loop has started.
+      first = messaging.new_message('carState').to_bytes()
+      pm.send('carState', first)
+      sent['carState'].append(first)
+      assert pm.wait_for_readers_to_update('carState', timeout=5, dt=.001)
+      for _ in range(8):
+        for name in pm.sock:
+          data = messaging.new_message(name).to_bytes()
+          pm.send(name, data)
+          sent[name].append(data)
+    finally:
+      logger.stop()
+
+    msgs = list(LogReader(os.path.join(self._get_latest_log_dir(), 'rlog.zst')))
+    self._check_sentinel(msgs, True)
+    for name, expected in sent.items():
+      assert [m.as_builder().to_bytes() for m in msgs if m.which() == name] == expected
+
   def test_preserving_bookmarked_segments(self):
     services = set(random.sample(CEREAL_SERVICES, random.randint(5, 10))) | {"userBookmark"}
     self._publish_random_messages(services)
