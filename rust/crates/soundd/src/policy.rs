@@ -217,8 +217,17 @@ impl Policy {
             self.triggered = true;
             return self.playback.update_alert(PROMPT);
         }
+        // carrotMan goes on at 20 Hz when selfdrived has stopped. It must neither hide the
+        // call to take over nor keep the last alert alive.
+        let missing = input.now - input.selfdrive_received;
+        let stale = !input.updated_selfdrive && missing > 5.;
+        self.timeout = stale && input.enabled && missing - 5. < 10.;
+        if self.timeout {
+            return self.playback.update_alert(5);
+        }
+        let sent = if stale { 0 } else { input.alert };
         if input.updated_selfdrive || input.updated_carrot {
-            let mut alert = input.alert;
+            let mut alert = sent;
             // carrot-wip 563bcf440 soundd.py: the ATC lane-change event lasts 0.2 s but its
             // sentence is longer. It plays out once before a countdown replaces it; the
             // count is not consumed meanwhile. Real alerts still interrupt it.
@@ -234,22 +243,12 @@ impl Policy {
                     _ => 0,
                 };
             }
-            return self.playback.update_alert_with_type(
-                alert,
-                if input.alert == 0 {
-                    ""
-                } else {
-                    &input.alert_type
-                },
-            );
+            return self
+                .playback
+                .update_alert_with_type(alert, if sent == 0 { "" } else { &input.alert_type });
         }
-        let missing = input.now - input.selfdrive_received;
-        if missing > 5. && input.enabled && missing - 5. < 10. {
-            self.playback.update_alert(5);
-            self.timeout = true;
-        } else if self.timeout {
+        if stale {
             self.playback.update_alert(0);
-            self.timeout = false;
         }
         None
     }
@@ -278,6 +277,44 @@ mod tests {
         assert_eq!(step(1.0, vec![true]), 0);
         assert_eq!(step(1.9, Vec::new()), 0);
         assert_eq!(step(2.0, Vec::new()), 6);
+    }
+
+    #[test]
+    fn navigation_does_not_hide_that_selfdrived_stopped() {
+        for updated_carrot in [false, true] {
+            let sounds = [5, 8, 28].map(|alert| Sound {
+                alert,
+                samples: vec![1.; 4],
+                loops: None,
+            });
+            let mut policy = Policy::new(sounds.into(), false);
+            let mut heard = |now: f64, enabled, updated_selfdrive| {
+                policy.step(&Input {
+                    now,
+                    selfdrive_received: if updated_selfdrive { now } else { 100. },
+                    enabled,
+                    updated_selfdrive,
+                    updated_carrot,
+                    alert: 8,
+                    alert_type: "driverDistracted2/permanent".into(),
+                    countdown: 5,
+                    ..Input::default()
+                });
+                policy.playback.render(&mut [0.; 4]).unwrap();
+                policy.playback.alert
+            };
+            assert_eq!(heard(100., true, true), 8);
+            assert_eq!(heard(105., true, false), 8);
+            for now in [105.05, 105.1, 114.95] {
+                assert_eq!(heard(now, true, false), 5);
+            }
+            // After 10 s the call ends; the count of the navigation goes on.
+            let after = heard(115., true, false);
+            assert_eq!(after, if updated_carrot { 28 } else { 0 });
+            assert_eq!(heard(115.05, true, true), 8);
+            // Nothing was driving: nobody to call, and no old alert either.
+            assert_eq!(heard(125., false, false), 0);
+        }
     }
 
     fn playback(loops: Option<usize>) -> Playback {
