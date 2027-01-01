@@ -1,6 +1,7 @@
 //! 왼쪽 아래 속도 묶음. 현재속도·설정속도·속도 이유·기어·차간·DM 의 자리를 한 번에 정한다.
 //!
-//! C3 는 현재속도, 그 오른쪽에 이유와 작은 설정속도를 위아래로, 그 옆에 세로 차간 막대 / 기어·주행모드·DM 순서다.
+//! C3 는 세로 차간 막대, 이유와 작은 설정속도를 위아래로, 맨 오른쪽에 현재속도 / 기어·주행모드·DM 순서다.
+//! 현재속도가 세 자리가 되면 빈 오른쪽으로만 늘어나 아무것도 밀리지 않는다.
 //! C4 는 설정속도와 이유 / 현재속도 / 기어·주행모드·눕힌 차간 막대 순서다.
 
 use core::fmt::Write;
@@ -59,9 +60,6 @@ fn fitted(size: f32, width: f32, column: f32) -> f32 {
     if width > column { (size * column / width / 2.0).floor() * 2.0 } else { size }
 }
 
-/// 좁은 화면에서 두 자리 설정속도에 비워 둘 칸 수. 속도 이유까지 들어간다
-const SHORT_COLUMN: f32 = 2.25;
-
 /// 설정속도와 이유가 함께 쓰는 칸의 폭. 좁은 화면에서는 세 자리만 비운다.
 fn side_digits(ui: &Ui<'_>) -> f32 {
     if ui.is_tight() { 3.0 } else { speed_block::c3::SIDE_DIGITS }
@@ -92,25 +90,32 @@ impl SpeedBlock {
         let size = if !ui.is_c3() && slots == 3 { tokens::speed::c4::SIZE_WIDE } else { speed_t.size };
         let digits = |text: &str, size: f32| text.len() as f32 * ui.digit_width(size, weight::VALUE);
         let text = whole(speed);
-        let speed = Placed { x, y: speed_y, size, w: digits(&text, size), text, color: speed_t.color };
-
         let set_t = tokens::set_speed::get(ui.device);
+        // 칸의 폭과 자리를 정해 두어 숫자나 이유가 바뀌어도 옆이 밀리지 않는다.
+        let set_digit = ui.digit_width(set_t.size, weight::VALUE);
+        let (set_x, column) = match ui.is_c3() {
+            true => (x + gap_bar::C3.width + gap_bar::C3.offset, side_digits(ui) * set_digit),
+            false => (x, 2.0 * set_digit + speed_block::c4::SET_SLACK),
+        };
+        let (speed_x, w) = match ui.is_c3() {
+            true => (set_x + column + speed_block::c3::SIDE, ui.snug_width(&text, size, weight::VALUE)),
+            false => (x, digits(&text, size)),
+        };
+        let speed = Placed { x: speed_x, y: speed_y, size, w, text, color: speed_t.color };
+
         let known = state::set_speed(ui.now);
         let text = known.map_or_else(|| row(["--"]), |kph| whole(ui.speed(kph)));
         let color = if known.is_some() { ui.drive.color() } else { set_t.off };
-        let (set_x, set_y) = match ui.is_c3() {
-            true => {
-                let speed_w = f32::from(slots) * ui.digit_width(speed_t.size, weight::VALUE);
-                (x + speed_w + speed_block::c3::SIDE, speed_y)
+        let (y, size, w) = match ui.is_c3() {
+            true => (speed_y, set_t.size, digits(&text, set_t.size)),
+            false => {
+                // 세 자리는 조금 작게 적어 옆의 이유가 밀리지 않는다.
+                let size = if text.len() > 2 { tokens::set_speed::c4::SIZE_WIDE } else { set_t.size };
+                let y = speed_y - cap(speed_block::c4::LIFT_BASE) - speed_block::c4::LIFT;
+                (y, size, ui.snug_width(&text, size, weight::VALUE))
             }
-            false => (x, speed_y - cap(speed_block::c4::LIFT_BASE) - speed_block::c4::LIFT),
         };
-        // 폭을 정해 두어 글자가 바뀌어도 옆의 막대가 밀리지 않는다.
-        let is_short = ui.is_tight() && text.len() < 3;
-        let column = if is_short { SHORT_COLUMN } else { side_digits(ui) };
-        let column = column * ui.digit_width(set_t.size, weight::VALUE);
-        let set_speed =
-            Placed { x: set_x, y: set_y, size: set_t.size, w: digits(&text, set_t.size), text, color };
+        let set_speed = Placed { x: set_x, y, size, w, text, color };
 
         // C4 는 좁아서 작은 카드가 뜨는 동안 이유가 자리를 내준다.
         let is_reason_covered = has_card && !ui.is_c3();
@@ -144,7 +149,6 @@ impl SpeedBlock {
         let gap = ui.now.car.gap.is_some().then(|| match ui.is_c3() {
             true => {
                 let height = cap(speed_t.size);
-                let x = set_x + column + gap_t.offset;
                 GapPlace { rect: Rect::new(x, speed_y - height, gap_t.width, height), vertical: true }
             }
             false => {
@@ -165,7 +169,7 @@ impl SpeedBlock {
         let (text, color) = drive::speed_reason::resolve(ui)?;
         let w = ui.text_width(&text, t.size, weight::TEXT);
         if !ui.is_c3() {
-            let x = set_speed.right() + speed_reason::c4::GAP;
+            let x = set_speed.x + column + speed_reason::c4::GAP;
             return Some(Placed { x, y: set_speed.y, size: t.size, w, text, color });
         }
         let size = fitted(t.size, w, column);
@@ -195,23 +199,18 @@ impl SpeedBlock {
     pub(crate) fn reserved(&self, ui: &Ui<'_>) -> Rect {
         let digit = |size: f32| ui.digit_width(size, weight::VALUE);
         let (set, gap) = (side_digits(ui) * digit(tokens::set_speed::C3.size), gap_bar::C3);
-        let width = 3.0 * digit(tokens::speed::C3.size)
-            + speed_block::c3::SIDE
-            + set
-            + gap.offset
-            + gap.width
-            + gap.grow;
+        let width =
+            gap.width + gap.offset + set + speed_block::c3::SIDE + 3.0 * digit(tokens::speed::C3.size);
         let height = self.speed.size * speed_block::C3.cap;
-        Rect::new(self.speed.x, self.speed.y - height, width, height)
+        Rect::new(layout::c3::PAD_X, self.speed.y - height, width, height)
     }
 
-    /// C3 에서 속도·설정속도·차간 막대가 지금 쓰는 자리.
+    /// C3 에서 속도·설정속도·차간 막대가 지금 쓰는 자리. 현재속도의 칸 수가 바뀔 때만 달라진다.
     pub(crate) fn words(&self, ui: &Ui<'_>) -> Rect {
         let reserved = self.reserved(ui);
-        let gap = self.gap.map_or(0.0, |gap| gap.rect.right() + gap_bar::C3.grow);
-        let reason = self.reason.as_ref().map_or(0.0, |reason| reason.right());
-        let right = self.set_speed.right().max(gap).max(reason);
-        Rect { w: right - reserved.x, ..reserved }
+        let widest = if self.slots == 3 { "188" } else { "88" };
+        let digits = ui.snug_width(widest, self.speed.size, weight::VALUE).max(self.speed.w);
+        Rect { w: self.speed.x + digits - reserved.x, ..reserved }
     }
 
     /// 도로 그림을 덜어낼 자리.
@@ -252,23 +251,40 @@ mod tests {
     }
 
     #[test]
-    fn the_gap_bar_does_not_move_with_the_speed() {
+    fn nothing_moves_with_the_speed_on_c3() {
         let fonts = fonts();
-        let place = |speed_kph| {
+        let place = |speed_kph, gap| {
             let mut now = UiSnapshot::default();
-            now.car.speed_kph = speed_kph;
-            now.car.gap = Some(2);
-            SpeedBlock::new(&ui(&now, Device::C3, 0.0, &fonts), &mut SpeedMemory::default(), false)
-                .gap
-                .unwrap()
-                .rect
-                .x
+            (now.car.speed_kph, now.car.gap) = (speed_kph, gap);
+            let block =
+                SpeedBlock::new(&ui(&now, Device::C3, 0.0, &fonts), &mut SpeedMemory::default(), false);
+            (block.gap.map(|gap| gap.rect.x), [block.set_speed.x, block.speed.x, block.speed.size])
         };
-        assert_eq!(place(8.0), place(88.0));
-        assert!(place(120.0) > place(88.0));
+        assert_eq!(place(8.0, Some(2)), place(88.0, Some(2)));
+        assert_eq!(place(120.0, Some(2)), place(88.0, Some(2)));
+        assert_eq!(place(88.0, None).1, place(88.0, Some(2)).1, "막대가 없어도 자리는 남는다");
     }
 
-    /// C3 는 현재속도 오른쪽에 작은 설정속도를, 그 바로 위에 이유를 붙이고 옆에 차간 막대를 세운다.
+    /// C4 는 설정속도가 세 자리가 되어도 속도 이유가 움직이지 않는다.
+    #[test]
+    fn the_reason_does_not_move_with_the_set_speed_on_c4() {
+        let fonts = fonts();
+        let place = |set_speed_kph| {
+            let mut now = UiSnapshot::default();
+            (now.drive.started, now.drive.engaged) = (true, true);
+            now.car.set_speed_kph = Some(set_speed_kph);
+            now.navigation.curve_speed_kph = Some(40.0);
+            let block =
+                SpeedBlock::new(&ui(&now, Device::C4, 0.0, &fonts), &mut SpeedMemory::default(), false);
+            let reason = block.reason.unwrap().x;
+            assert!(block.set_speed.right() < reason, "{set_speed_kph}");
+            reason
+        };
+        assert_eq!(place(90.0), place(100.0));
+        assert_eq!(place(90.0), place(188.0));
+    }
+
+    /// C3 는 차간 막대, 작은 설정속도와 그 바로 위의 이유, 현재속도 차례다.
     #[test]
     fn the_set_speed_stands_beside_the_speed_on_c3() {
         let fonts = fonts();
@@ -282,11 +298,12 @@ mod tests {
         };
         let (two, three) = (block(Device::C3, 80.0, None), block(Device::C3, 110.0, Some(40.0)));
         let bar = three.gap.unwrap().rect;
-        assert_eq!(two.gap.unwrap().rect, bar, "숫자가 늘어도 막대는 그대로");
-        assert!(three.set_speed.x > three.speed.right() && three.set_speed.right() < bar.x);
+        assert_eq!(two.speed.x, three.speed.x, "숫자가 늘어도 현재속도는 그대로");
+        assert!(three.set_speed.x > bar.right() && three.set_speed.right() < three.speed.x);
         assert_eq!(three.set_speed.y, three.speed.y);
         let reason = three.reason.unwrap();
-        assert!(reason.x == three.set_speed.x && reason.y < three.set_speed.y && reason.right() < bar.x);
+        assert!(reason.x == three.set_speed.x && reason.y < three.set_speed.y);
+        assert!(reason.right() < three.speed.x);
         assert!(three.mode.y > three.speed.y && three.mode.y == three.gear.y);
         let small = block(Device::C4, 80.0, None);
         assert!(small.set_speed.y < small.speed.y && small.set_speed.x == small.speed.x);

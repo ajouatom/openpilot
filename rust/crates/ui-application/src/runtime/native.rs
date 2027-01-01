@@ -21,8 +21,11 @@ impl Runtime {
         let config = ApplicationConfig::for_runtime(root, "UI")?;
         let graphics = config.graphics;
         let language = config.language.clone();
+        let raw = openpilot_params::Params::for_runtime()?;
+        // Chosen before raylib opens its window: both use one display descriptor.
+        let road = openpilot_startup_ui::onroad::load(root, &device_type, &language, &raw);
         let app = Application::new(config)?;
-        let params = Rc::new(Store::new(openpilot_params::Params::for_runtime()?));
+        let params = Rc::new(Store::new(raw));
         let memory = Rc::new(Store::new(openpilot_params::Params::for_runtime_at(
             Path::new("/dev/shm/params"),
         )?));
@@ -134,13 +137,17 @@ impl Runtime {
             }),
         };
         let hardware = Box::new(hardware::Native::new(&device_type, launcher)?);
-        Ok(Self::new(
+        let mut runtime = Self::new(
             app,
             context,
             resources,
             hardware,
             "camerad",
             std::env::current_exe()?.with_file_name("openpilot-updated"),
-        )?)
+        )?;
+        if let Some(road) = road {
+            runtime.use_native_road(road)?;
+        }
+        Ok(runtime)
     }
 }

@@ -27,6 +27,9 @@ pub fn resolve(ui: &Ui<'_>) -> Option<Badge> {
         (label, _) => label,
     };
     let color = match compute.state {
+        ComputeState::Active | ComputeState::Ready if label == "jetSON" || label == "jetSON READY" => {
+            Rgba::hex(0x52F29A)
+        }
         ComputeState::Active => t.active,
         ComputeState::Ready => t.ready,
         ComputeState::Loading | ComputeState::CompilePending | ComputeState::NotCompiled => t.busy,
@@ -152,6 +155,24 @@ mod tests {
         ] {
             let badge = resolve(&ui(&snapshot(label, state), Device::C3, 0.0, &fonts)).unwrap();
             assert_eq!((badge.label.as_str(), badge.color), (text, color));
+        }
+    }
+
+    #[test]
+    fn only_connected_jetson_is_green() {
+        let fonts = fonts();
+        for device in [Device::C3, Device::C4] {
+            let t = compute_badge::get(device);
+            for (label, state, expected) in [
+                ("jetSON", ComputeState::Active, Rgba::hex(0x52F29A)),
+                ("jetSON READY", ComputeState::Ready, Rgba::hex(0x52F29A)),
+                ("jetSON HOT", ComputeState::Loading, t.busy),
+                ("jetSON ERROR", ComputeState::Error, t.error),
+                ("eGPU", ComputeState::Active, t.active),
+            ] {
+                let badge = resolve(&ui(&snapshot(label, state), device, 0.0, &fonts)).unwrap();
+                assert_eq!(badge.color, expected);
+            }
         }
     }
 

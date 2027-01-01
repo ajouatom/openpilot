@@ -44,6 +44,9 @@ pub struct Application {
     interrupt: Arc<AtomicBool>,
     signal: signal_hook::SigId,
     startup_exit: bool,
+    input_scale: f32,
+    /// The caller waited for the frame already (another renderer has the display).
+    pub paced: bool,
 }
 impl Application {
     pub fn new(config: ApplicationConfig) -> Result<Self, Error> {
@@ -104,7 +107,30 @@ impl Application {
             interrupt,
             signal,
             startup_exit,
+            input_scale: config.graphics.scale,
+            paced: false,
         })
+    }
+    /// Another renderer takes the display and the touch screen.
+    pub fn lend_input(&mut self) {
+        self.board_input = None;
+        self.mouse = Mouse::default();
+        self.last_event = MouseEvent::default();
+    }
+    /// raylib has the display again. Touches made meanwhile are dropped.
+    pub fn take_input(&mut self) -> Result<(), Error> {
+        if !self.canvas.renderer.config.pc {
+            for _ in 0..2 {
+                self.canvas.renderer.poll_input();
+            }
+            self.board_input = Some(BoardInput::start(self.input_scale)?);
+        }
+        Ok(())
+    }
+    /// Close on SIGTERM as on SIGINT, so a borrowed display is given back.
+    pub fn close_on_terminate(&self) -> Result<(), Error> {
+        signal_hook::flag::register(signal_hook::consts::SIGTERM, self.interrupt.clone())?;
+        Ok(())
     }
     pub fn change_language(
         &mut self,
@@ -255,7 +281,9 @@ impl Application {
             if self.canvas.renderer.config.pc {
                 self.canvas.renderer.poll_input();
             }
-            std::thread::sleep(Duration::from_secs_f64(1.0 / f64::from(self.target_fps)));
+            if !self.paced {
+                std::thread::sleep(Duration::from_secs_f64(1.0 / f64::from(self.target_fps)));
+            }
             after(
                 &frame,
                 &mut self.canvas,

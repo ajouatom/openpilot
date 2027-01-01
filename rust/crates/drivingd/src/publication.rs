@@ -45,6 +45,7 @@ pub struct Sources<'a> {
     pub car: car_state::Reader<'a>,
     pub navigation: carrot_man::Reader<'a>,
     pub radar: radar_state::Reader<'a>,
+    pub radar_fresh: bool,
     /// NOO aux head: solid or yellow line on the left, right (NooLaneLineGuard).
     pub noo_line_block: [bool; 2],
     pub lateral_active: bool,
@@ -193,7 +194,7 @@ impl Publication {
         let event::ModelV2(data) = model.get_root::<event::Builder>()?.which()? else {
             return Err(Error::Contract("model output event"));
         };
-        wire::apply_desire(data?, &self.desire)?;
+        wire::apply_desire(data?, &self.desire, sources.radar_fresh)?;
         let driving = derived_wire::driving(
             model.get_root_as_reader::<event::Reader>()?,
             output.timing.log_mono_time,

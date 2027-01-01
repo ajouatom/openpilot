@@ -141,7 +141,7 @@ fn config(params: &Params, support: Support) -> Result<IndicatorConfig, Error> {
     })
 }
 
-fn fresh(state: &State, name: &str, now: f64, limit: f64) -> Result<bool, Error> {
+pub fn fresh(state: &State, name: &str, now: f64, limit: f64) -> Result<bool, Error> {
     let topic = state.topic(name)?;
     Ok(topic.valid && topic.alive && (0. ..limit).contains(&(now - topic.receive_time)))
 }

@@ -187,6 +187,11 @@ pub struct Blindspot {
     sides: [Side; 2],
 }
 
+// Preserve the ordinary BSD colors and the side lights' original inputs.
+fn lane_warning(spot: Option<Source>, corner_blocked: bool) -> Option<Rgba> {
+    spot.map(blindspot_color).or_else(|| corner_blocked.then_some(Rgba::hex(0xFF861C)))
+}
+
 impl Blindspot {
     pub fn draw(&mut self, ui: &Ui<'_>, scene: &RoadScene<'_>, p: &mut Painter<'_>) {
         let t = blindspot::get(ui.device);
@@ -197,12 +202,22 @@ impl Blindspot {
             let seen = road.lanes[i + 1].len() >= 4;
             let lost = side.lost.follow(ui, !seen || road.lane_probs[i + 1] < LANE_SEEN, TRUST, MOVE);
             let on_path = if seen { scene.leaving.max(lost) } else { 1.0 };
-            let lit = side.spot.follow(ui, now).map(blindspot_color);
+            let lit = lane_warning(side.spot.follow(ui, now), car.corner_blocked[i]);
             let Some((color, shown)) = side.stay.follow(ui, lit) else { continue };
             if road.path.len() >= 3 {
                 draw_side(&Wall::new(scene, i, on_path, t, ui.device), *color, shown, t, p);
             }
         }
+    }
+}
+
+#[test]
+fn corner_is_lane_only_and_yields_to_bsd() {
+    assert_eq!(lane_warning(None, false), None);
+    assert_eq!(lane_warning(None, true), Some(Rgba::hex(0xFF861C)));
+    for vision in [true, false] {
+        let spot = Source { oem: true, vision };
+        assert_eq!(lane_warning(Some(spot), true), Some(blindspot_color(spot)));
     }
 }
 

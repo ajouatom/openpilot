@@ -179,6 +179,29 @@ fn display_points_replace_the_grouped_cars() {
 }
 
 #[test]
+fn corner_requires_fresh_drive_data_and_never_creates_bsd() {
+    use crate::car_capnp::car_state::GearShifter;
+    let mut bench = Bench::driving();
+    let send = |bench: &mut Bench, gear, left, right| {
+        bench.car_state(|mut m| m.set_gear_shifter(gear));
+        bench.send(Service::RadarState, |e| e.init_radar_state().init_lead_two().set_status(false));
+        model(bench, |m| {
+            let mut meta = m.init_meta();
+            meta.set_corner_blocked_left(left);
+            meta.set_corner_blocked_right(right);
+        });
+        let car = &bench.next().car;
+        assert!(!car.blindspot.left.any() && !car.blindspot.right.any());
+        car.corner_blocked
+    };
+    for (left, right) in [(true, false), (false, true), (false, false), (true, true)] {
+        assert_eq!(send(&mut bench, GearShifter::Drive, left, right), [left, right]);
+    }
+    assert_eq!(bench.after(350_000_000).car.corner_blocked, [false; 2]);
+    assert_eq!(send(&mut bench, GearShifter::Park, true, true), [false; 2]);
+}
+
+#[test]
 fn blindspot_names_its_source() {
     let mut bench = Bench::driving();
     model(&mut bench, |_| {});

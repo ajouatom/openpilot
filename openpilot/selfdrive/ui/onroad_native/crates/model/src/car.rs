@@ -19,6 +19,8 @@ pub enum CarrotCruiseState {
     /// 구간을 기다리거나, 구간이 정해졌지만 제어가 아직 쓰지 않음
     Waiting,
     Active,
+    /// 실제로 조향까지 적용한 상태
+    Steering,
 }
 
 /// 옆 차를 무엇이 잡았는지.
@@ -48,6 +50,8 @@ pub struct Car {
     pub steering_pressed: bool,
     pub blinker: Sides<bool>,
     pub blindspot: Sides<Blindspot>,
+    /// 코너 레이더가 차로변경을 막는 쪽. 차량 BSD 경보와 분리한다.
+    pub corner_blocked: [bool; 2],
     /// 당근이 차선을 옮기는 중. 옮기려고 기다리는 동안은 거짓이다
     pub lane_changing: bool,
     pub brake_lights: bool,

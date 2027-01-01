@@ -1,15 +1,15 @@
 //! 도로 위 그림. 아래에서 위로 이 순서로만 쌓는다.
 //!
-//! 도로 경계 · 차선 · 경로 · 커브 벽 · 타이어 궤적 → BSD → 정지 콘 → 주행 방식 빛 → 끼어들 차의 길 → 앞차
-//! → 주행 상태 문구 → 레이더 → TF → 앞앞차 → 쏠림 눈금.
-//! 글자끼리는 먼저 그린 쪽이 자리를 갖는다.
+//! 도로 경계 · 차선 · 경로 · 커브 벽 · 타이어 궤적 → BSD → 정지 콘 → 주행 방식 빛 → 끼어들 차의 길 → 레이더
+//! → 앞차 → 주행 상태 문구 → TF → 앞앞차.
+//! 글자끼리는 먼저 그린 쪽이 자리를 갖는다. 레이더만 자리를 다투지 않고 제 차 위에 남는다.
 
 use scene::{Painter, Point, Rect, Rgba, RoadProjection, Scene, Transform};
 
 use super::Frame;
 use crate::guide::lane_mode::GuideLight;
 use crate::layout::Layout;
-use crate::road::{self, PathSurface, RoadScene};
+use crate::road::{self, Framing, PathSurface, RoadScene};
 use crate::safety::blindspot::Blindspot;
 use crate::state;
 use crate::status::battery;
@@ -121,7 +121,10 @@ impl Parts {
         p: &mut Painter<'_>,
     ) {
         if frame.layers.has(Layer::Camera) {
-            let area = Rect::new(0.0, 0.0, ui.width(), ui.height());
+            let area = match ui.framing {
+                Framing::Device => Rect::new(0.0, 0.0, ui.width(), ui.height()),
+                Framing::Whole(_) | Framing::Fill => projection.content(),
+            };
             road::camera::draw(ui, projection, area, frame.video.is_some(), &mut p.transformed(zoomed(ui)));
         }
         if frame.layers.has(Layer::Scrim) {
@@ -157,7 +160,6 @@ impl Parts {
             surface: PathSurface::new(ui, &projection, reach),
             lead: None,
             lead_text: None,
-            drift: None,
             cone: None,
             taken: Taken::default(),
         };
@@ -212,6 +214,9 @@ impl Parts {
         if has(Layer::CutIn) && !s.yielding {
             self.cut_in.draw(ui, s, &mut p);
         }
+        if has(Layer::RadarTarget) && !s.yielding {
+            road::radar_target::draw(ui, s, &mut p);
+        }
         if has(Layer::LeadBox) {
             self.lead.draw(ui, s, &mut p);
         }
@@ -220,17 +225,11 @@ impl Parts {
                 self.phase_label.draw(ui, s, &mut p);
             }
             reserve_hud(ui, s);
-            if has(Layer::RadarTarget) {
-                road::radar_target::draw(ui, s, &mut p);
-            }
             if has(Layer::FollowLine) {
                 self.follow.draw(ui, s, &mut p);
             }
             if has(Layer::SecondLead) {
                 self.second_lead.draw(ui, s, &mut p);
-            }
-            if has(Layer::TireTrajectory) {
-                road::tire_trajectory::draw_gauge(ui, s, &mut p);
             }
         }
         p.clip(None);
