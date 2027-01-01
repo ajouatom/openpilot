@@ -177,6 +177,23 @@ class TestDayProposals(unittest.TestCase):
   def test_locally_supported_lamp_survives_merged_background(self):
     self.assertTrue(any(d['raw'] == 'red' for d in day_proposals(self.frame())))
 
+  def test_day_proposals_accepts_both_find_nonzero_shapes(self):
+    from unittest.mock import patch  # noqa: TID251 - also run via unittest discovery without pytest
+    frame = self.frame()
+    find_nonzero = cv2.findNonZero
+
+    def proposals(shape):
+      def find_points(mask):
+        points = find_nonzero(mask)
+        return None if points is None else points.reshape(shape)
+
+      with patch.object(cv2, 'findNonZero', side_effect=find_points):
+        return day_proposals(frame)
+
+    expected = proposals((-1, 1, 2))
+    self.assertTrue(any(d['raw'] == 'red' for d in expected))
+    self.assertEqual(proposals((-1, 2)), expected)
+
   def test_colored_dot_without_dark_bar_is_not_enough(self):
     self.assertEqual(day_proposals(self.frame(housing=False)), [])
 
