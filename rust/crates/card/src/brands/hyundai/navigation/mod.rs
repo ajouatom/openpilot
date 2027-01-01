@@ -273,9 +273,9 @@ impl Navigation {
         self.section_exit_sample = None;
         self.section_warning_tail = false;
         self.events.retain(|event| match event.kind {
-            EventType::Camera => self.mode == 2,
+            EventType::Camera | EventType::School => self.mode == 2,
             EventType::Bump => false,
-            EventType::SpeedZone | EventType::School => true,
+            EventType::SpeedZone => true,
         });
         if self
             .camera_event

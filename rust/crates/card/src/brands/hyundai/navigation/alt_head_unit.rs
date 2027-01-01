@@ -125,12 +125,11 @@ impl Navigation {
                     self.follow_alt_segment(timestamp, raw);
                 }
             }
-            _ if self.alt.guidance
-                && now.saturating_sub(self.segment_timestamp) > SEGMENT_TIMEOUT_NS =>
-            {
-                self.end_alt_route(now);
-            }
             _ => {}
+        }
+        // Invalid frames may go on for ever: they do not renew the guidance.
+        if self.alt.guidance && now.saturating_sub(self.segment_timestamp) > SEGMENT_TIMEOUT_NS {
+            self.end_alt_route(now);
         }
         let Some((timestamp, raw)) = input
             .alt
@@ -201,7 +200,7 @@ impl Navigation {
         }
     }
 
-    fn end_alt_route(&mut self, timestamp: u64) {
+    pub(super) fn end_alt_route(&mut self, timestamp: u64) {
         self.route_reset_timestamp = timestamp;
         self.route_state = 2;
         self.route_path = None;

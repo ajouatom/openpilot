@@ -257,7 +257,7 @@ impl Navigation {
         let total = self.total_distance;
         let now = input.last_update;
         let sections = &mut self.ev4_section;
-        let camera_ended = sections.camera && !camera;
+        let camera_ended = hda_fresh && sections.camera && !camera;
         let ended_speed = sections.camera_speed;
         sections.camera = camera;
         if !camera {

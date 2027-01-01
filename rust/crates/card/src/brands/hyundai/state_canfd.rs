@@ -1,6 +1,7 @@
 use super::{
     flags as f,
     jerk::CARROT_SPEED,
+    navigation::curve::hda_state,
     parser_inputs::{Channel, Inputs, GV80_PE},
     state::State,
     state_fields::{self, float32, int16},
@@ -307,6 +308,14 @@ fn update_road(
     ret.set_cluster_speed_limit(float32(super::lane_hold::cluster_speed_limit(
         state, latest, ccnc,
     ))?);
+    // The last limit and warning of a dead 0x4A3 / 0x364 must not meet the fresh frames of the
+    // other navigation inputs of these cars. The rest keep it, as in carrot.
+    let other_inputs =
+        state.navigation.ev4 || state.config.candidate == GV80_PE || state.navigation.alt.active();
+    let hda = hda.filter(|_| {
+        let stamp = state.inputs.captured_stamp("hda_info_4a3");
+        !other_inputs || hda_state(hda, stamp, state.inputs.pt.last_update).2
+    });
     let mut camera = false;
     if let Some(data) = hda {
         let mut limit = get(data, "SPEED_LIMIT")?;

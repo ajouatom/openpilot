@@ -211,6 +211,10 @@ impl Policy {
                 output.speed = navi_speed;
             }
         }
+        // A camera of an `alt_head_unit` needs its warning, and stays skipped by the driver.
+        if nav.alt.active() && output.speed_limit_distance <= 0. {
+            return;
+        }
         let other_camera = output.speed_limit > 0.
             && (output.speed_limit - speed).abs() >= 1.
             && output.speed_limit_distance > 0.;

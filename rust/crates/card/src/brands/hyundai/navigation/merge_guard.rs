@@ -77,11 +77,13 @@ impl MergeGuard {
                 self.warning_speed = speed;
             }
         } else if self.warning {
-            // A falling warning is where the camera was passed.
-            self.last_pass = Some((total, self.warning_speed, now));
+            // A falling warning is where the camera was passed, a lost signal is not.
+            if hda_fresh {
+                self.last_pass = Some((total, self.warning_speed, now));
+                self.pending = false;
+            }
             self.warning = false;
             self.warning_speed = 0.;
-            self.pending = false;
         }
     }
 

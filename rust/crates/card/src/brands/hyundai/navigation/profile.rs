@@ -182,7 +182,13 @@ impl Navigation {
                     .unwrap_or(0.)
                     == 255.
             });
-            self.alt.standard_seen |= input.segment_timestamp > 0 && !padding;
+            if input.segment_timestamp > 0 && !padding {
+                if self.alt.active() {
+                    // What was read as an `alt_head_unit` goes, not the rest of this packet.
+                    self.end_alt_route(input.segment_timestamp - 1);
+                }
+                self.alt.standard_seen = true;
+            }
             if input.segment_timestamp > self.segment_timestamp && !padding {
                 self.segment_timestamp = input.segment_timestamp;
                 let segment = Segment::decode(data)?;
