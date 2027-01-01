@@ -13,6 +13,12 @@ pub const BACKUP_EXCLUDED: &[&str] = &[
     "DriverMonitoringEnabled",
     "ModelVSignalDecel",
     RESEARCH_MODE,
+    // Keep the device's route sequence and updater progress across settings restores.
+    "RouteCount",
+    "LastUpdateRouteCount",
+    "UptimeOnroad",
+    "UptimeOffroad",
+    "LastUpdateUptimeOnroad",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,13 +115,16 @@ mod tests {
             (BackupKind::Text, "", None),
             (BackupKind::Text, "한글", Some("한글")),
         ] {
-            let field = BACKUP_FIELDS
-                .iter()
-                .find(|f| f.kind == kind && !f.excluded())
-                .unwrap();
+            // The registered float defaults are device counters: exercise the decoding
+            // without assuming the catalog exports a field of each kind.
+            let field = BackupField {
+                name: "TestSetting",
+                kind,
+                default: "0",
+            };
             fs::write(root.join(field.name), raw).unwrap();
             assert_eq!(
-                params.backup_value(field).unwrap(),
+                params.backup_value(&field).unwrap(),
                 expected.unwrap_or(field.default)
             );
         }

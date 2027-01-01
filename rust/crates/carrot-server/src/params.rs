@@ -16,8 +16,19 @@ pub fn internal_session(name: &str) -> bool {
 }
 
 pub fn backup_excluded(name: &str) -> bool {
-    // EngineSoundPreview is the listen button being pressed, not a setting.
-    internal_session(name) || matches!(name, "DriverMonitoringEnabled" | "EngineSoundPreview")
+    // EngineSoundPreview is the listen button being pressed, not a setting. The counters are the
+    // device's history: an older value would reuse route numbers and roll back updater progress.
+    internal_session(name)
+        || matches!(
+            name,
+            "DriverMonitoringEnabled"
+                | "EngineSoundPreview"
+                | "RouteCount"
+                | "LastUpdateRouteCount"
+                | "UptimeOnroad"
+                | "UptimeOffroad"
+                | "LastUpdateUptimeOnroad"
+        )
 }
 
 pub fn filter_backup(values: &Value) -> Result<Value, Error> {

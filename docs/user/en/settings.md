@@ -62,7 +62,7 @@ Carrot Web provides:
 - **Profiles** to save and restore named groups of values
 - **Compare** to inspect a profile or backup before applying it
 - **Reset** to restore the defaults of a fresh installation
-- **File and QR backups** from the tools screen
+- **File and QR backups** are available on the tools screen. Restoring an older backup preserves the route sequence. [Five counters stay on the device](carrot-web.md#settings-backup-and-restore).
 
 A full reset or a backup from another vehicle can change many values at once. Save the current settings as both a profile and a file first.
 

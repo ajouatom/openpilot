@@ -81,7 +81,7 @@ pub fn run(environment: Environment) -> Result<(), Error> {
         })
         .collect();
     let mut subscribers = MultiSubscriber::queued_for_runtime(&specifications)?;
-    let route = route_name(&params)?;
+    let route = route_name(&params, &environment.log_root)?;
     let mut logger = Logger::new(&environment.log_root, route, environment.init_data()?);
     let mut rotation = Rotation {
         test_mode: std::env::var_os("LOGGERD_TEST").is_some(),
