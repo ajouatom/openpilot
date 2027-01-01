@@ -31,7 +31,10 @@ def publish_display(record, *, path=DISPLAY_PATH):
   size = tuple(record.get('source_size', SIZE))
   if size not in (SIZE, C3_SIZE):
     raise ValueError('unsupported signal display geometry')
-  tracks = [dict(id=t['id'], box=t['box'], state=t['state'], age=t['age'], raw=t['evidence']['raw'])
+  # Use dim-lamp confirmation only on this display transport, never rewrite the detector's raw vote.
+  tracks = [dict(id=t['id'], box=t['box'], state=t['state'], age=t['age'],
+                 raw='green' if t.get('confirmation') == 'dim_green' and t['state'] == 'green' and t['age'] == 0
+                 and t['evidence']['raw'] == 'unknown' else t['evidence']['raw'])
             for t in record['tracks'][:20]]
   if size == C3_SIZE:
     for track in tracks:

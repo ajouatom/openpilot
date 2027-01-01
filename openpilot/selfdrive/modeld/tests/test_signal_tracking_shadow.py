@@ -206,6 +206,9 @@ def test_worker_modes_select_engines_and_bound_transport(monkeypatch, tmp_path, 
   from openpilot.selfdrive.carrot import signal_display
   from tools.signal_analysis import signal_tracker
   from openpilot.selfdrive.carrot import signal_mode
+  # This matrix exercises the Python reference and comparison paths on any host.
+  from tools.signal_analysis.rust_exact import runtime
+  monkeypatch.setattr(runtime, 'open_native', lambda: None)
   if single:
     monkeypatch.setattr(worker, 'DIRECTORY', tmp_path)
     monkeypatch.setattr(signal_mode, 'signal_mode', lambda: 2)

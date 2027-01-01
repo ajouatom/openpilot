@@ -52,10 +52,13 @@ def publish_control_observation(result, frame_id, timestamp, session, *, compari
     publisher(result, frame_id, timestamp, session)
 
 
-def next_delay(wall, cpu):
-  # At most 20 Hz and a target <=50% of one CPU, without catching up.
+def next_delay(wall, cpu, waiting=False):
+  # At most 20 Hz. Only confirmed D-stop signal waits may use 70% of a core.
   # Preemption / I/O already leaves the CPU idle. Count that time instead of
   # sleeping for a second full CPU duration after the thread resumes.
+  if waiting:
+    from tools.signal_analysis.rust_exact.runtime import WaitCadence  # noqa: TID251
+    return max(0., WaitCadence.period_ns(round(cpu * 1e9), True) / 1e9 - wall)
   return max(0., .05 - wall, 2 * cpu - wall)
 
 
@@ -157,13 +160,22 @@ def run(directory=DIRECTORY, duration=None, comparison_override=None):
       # Production consumes one selected tracker. Legacy A/B remains available
       # only in a separate experiment directory, never as extra onroad work.
       comparison, revalidated = True, True
+    from tools.signal_analysis.rust_exact.runtime import ARM_SHA256, Observer, control_record, stopped_in_drive  # noqa: TID251
+    observer = Observer(cloudlog)
+    previous_size = REFERENCE_SIZE
+
     def new_tracker():
+      observer.reset(single and previous_size == REFERENCE_SIZE)
+      if observer.tracker is not None:
+        return observer.tracker, None, f'{os.getpid()}:{time.monotonic_ns()}'
       return (*new_trackers(signal_tracker.SignalTracker, comparison, revalidated, single=single), f'{os.getpid()}:{time.monotonic_ns()}')
     tracker, daytime_tracker, session_id = new_tracker()
     client = VisionIpcClient('camerad', VisionStreamType.VISION_STREAM_ROAD, True)
     start = time.monotonic()
-    cloudlog.event('signalTrackingShadowLoaded', mode='tracking_observation', algorithm_sha256=source_sha,
+    cloudlog.event('signalTrackingShadowLoaded', mode='tracking_observation',
+                   algorithm_sha256=ARM_SHA256 if observer.tracker is not None else source_sha,
                    runtime=cv2.__version__, pid=os.getpid(), max_hz=20, target_cpu_duty=.5,
+                   rust_available=observer.tracker is not None, wait_cpu_duty=.7 if observer.tracker is not None else .5,
                    stream='road', supported_sizes=[REFERENCE_SIZE, C3_SIZE], control_permission=False,
                    assist_transport=not comparison, daytime_comparison=comparison, revalidated=revalidated,
                    single_tracker=single, verified_lamps=single)
@@ -174,7 +186,7 @@ def run(directory=DIRECTORY, duration=None, comparison_override=None):
       except Exception:
         cloudlog.event('signalParkPauseUnavailable')
     paused = False
-    previous_id = previous_size = None
+    previous_id = None
     last_file = 0.
     while (requested(directory) and tracking_requested(directory) and comparison_requested(directory) == comparison_selection
            and (single or revalidated_requested(directory) == revalidated)
@@ -189,10 +201,10 @@ def run(directory=DIRECTORY, duration=None, comparison_override=None):
         continue
       frame_id, eof = int(client.frame_id), int(client.timestamp_eof)
       size = (int(frame.width), int(frame.height))
-      if previous_size is not None and previous_size != size:
+      if previous_size != size:
+        previous_size = size
         tracker, daytime_tracker, session_id = new_tracker()
         previous_id = None
-      previous_size = size
       if frame_id == previous_id:
         time.sleep(.005)
         continue
@@ -208,8 +220,13 @@ def run(directory=DIRECTORY, duration=None, comparison_override=None):
                        reason='stale_input', input_age_ms=input_age)
         time.sleep(.05)
         continue
+      stopped = False
       try:
         resting = park is not None and park.update()
+        if observer.tracker is not None and park is not None:
+          sm = park.sm
+          stopped = stopped_in_drive(sm['carState'], sm.seen['carState'] and sm.valid['carState'],
+                                     time.monotonic_ns() - sm.logMonoTime['carState'])
       except Exception:
         # Lose only the optional idle optimization on a messaging failure.
         park, resting = None, False
@@ -246,9 +263,22 @@ def run(directory=DIRECTORY, duration=None, comparison_override=None):
       # Only native reference frames have validated control geometry.
       native = size == REFERENCE_SIZE
       view = REFERENCE_SIZE if native else C3_VIEW
-      result = tracker.process(rgb, eof / 1e9)
+      rust = observer.tracker is not None
+      if rust:
+        try:
+          result = tracker.process(rgb, eof / 1e9, stopped=stopped)
+        except Exception:
+          # Discard this frame and all temporal state. Never replay an old result.
+          observer.disable()
+          tracker, daytime_tracker, session_id = new_tracker()
+          continue
+      else:
+        result = tracker.process(rgb, eof / 1e9)
       age = (time.monotonic_ns() - eof) / 1e6
-      record = {'mode': 'tracking_observation', 'algorithm_sha256': source_sha, 'stream': 'road',
+      waiting = rust and observer.cadence.update(eof, stopped and 0 <= age <= MAX_RESULT_AGE_MS, result)
+      record = {'mode': 'tracking_observation', 'algorithm_sha256': ARM_SHA256 if rust else source_sha, 'stream': 'road',
+                'tracker_engine': 'rust' if rust else 'python', 'drive_stopped': stopped, 'signal_wait_boost': waiting,
+                'target_cpu_duty': .7 if waiting else .5,
                 'frame_id': frame_id, 'frame_gap': gap, 'timestamp_eof': eof,
                 'recorded_monotonic_ns': time.monotonic_ns(), 'reference_width': view[0], 'reference_height': view[1],
                 'source_size': size, 'input_age_ms': input_age, 'result_age_ms': age,
@@ -281,12 +311,13 @@ def run(directory=DIRECTORY, duration=None, comparison_override=None):
         cloudlog.event('signalTrackingDaytimeShadow', **comparison_record)
       selected = comparison_record if comparison_record is not None else record
       if native:
+        control = control_record(selected) if rust else selected
         try:
-          publish_start_observation(selected, directory)
+          publish_start_observation(control, directory)
         except (OSError, ValueError, TypeError, KeyError):
           cloudlog.exception('signalStartObservationPublishFailed')
         try:
-          publish_prepare_observation(selected, directory)
+          publish_prepare_observation(control, directory)
         except (OSError, ValueError, TypeError, KeyError):
           cloudlog.exception('signalPrepareObservationPublishFailed')
       if display_requested(directory / 'display_enabled'):
@@ -316,4 +347,5 @@ def run(directory=DIRECTORY, duration=None, comparison_override=None):
       # Do not erase object identity merely because computation ran late: the
       # next camera timestamp still has to pass the tracker's bounded gap and
       # geometric matching. Reconnects, bad input and reordered frames reset it.
-      time.sleep(next_delay(time.monotonic() - work_start, time.process_time() - cpu_start))
+      time.sleep(next_delay(time.monotonic() - work_start, time.process_time() - cpu_start, waiting))
+    observer.close()
