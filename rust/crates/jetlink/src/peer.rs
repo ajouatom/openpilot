@@ -21,7 +21,7 @@ pub fn classify(peer: &Value, path: &str) -> Option<Kind> {
         .expect("constant peer pattern")
     });
     static IOS: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r"(?i)\A(?:coreml|ane(?:-whole)?)-Apple[ _-][AM][1-9][0-9]*(?:[ _-](?:Pro|Max|Ultra))?\z").expect("constant peer pattern")
+        regex::Regex::new(r"(?i)\A(?:coreml|ane(?:-whole|-both)?)-Apple[ _-][AM][1-9][0-9]*(?:[ _-](?:Pro|Max|Ultra))?\z").expect("constant peer pattern")
     });
     static ANDROID: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(r"(?i)\A(?:htp(?:-whole)?|gpu|npu)-[A-Za-z0-9_.-]+\z")
