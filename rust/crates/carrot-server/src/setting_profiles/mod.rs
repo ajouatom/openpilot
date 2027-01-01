@@ -76,7 +76,7 @@ impl<'a> ProfileStore<'a> {
     pub fn snapshot(&self, backend: &Backend) -> Result<Value, Error> {
         let mut values = Vec::new();
         for (key, definition) in crate::json_fields::fields(&self.catalog.by_name)? {
-            if definition.get("search_only").truth() {
+            if definition.get("search_only").truth() || clean::excluded(key) {
                 continue;
             }
             let name = Value::Text(key.clone()).string()?;

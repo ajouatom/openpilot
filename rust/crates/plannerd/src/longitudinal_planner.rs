@@ -28,6 +28,10 @@ pub struct Vehicle {
     /// carrot `create_tesla_traffic_stop`: Tesla, openpilot longitudinal,
     /// not dashcam-only, CAN_TRAFFIC_STOP.
     pub tesla_traffic_stop: bool,
+    /// carrot-wip `CourseSession.for_vehicle`: openpilot longitudinal, not
+    /// passive, not notCar (`ModelVSignalDecel`).
+    #[serde(default)]
+    pub model_course: bool,
 }
 
 pub struct Input<'a> {
@@ -165,6 +169,9 @@ pub struct LongitudinalPlanner {
     queue_follow: crate::queue_follow::QueueFollow,
     gas: gas::GasOverride,
     signal_constraints: crate::signal::longitudinal::Constraints,
+    model_course: Option<crate::signal::course::Session>,
+    /// `ModelVSignalDecel` lowered the target this cycle.
+    pub model_course_active: bool,
     tesla_stop: Option<crate::tesla_traffic_stop::TeslaTrafficStop>,
     /// The stop-line decision the MPC and the stop hold follow: Tesla CAN, or
     /// the NOO model on other cars with NooSignalStop 1.
@@ -231,12 +238,18 @@ impl LongitudinalPlanner {
             queue_follow: crate::queue_follow::QueueFollow::default(),
             gas: gas::GasOverride::default(),
             signal_constraints: crate::signal::longitudinal::Constraints::default(),
+            model_course: crate::signal::course::Session::for_vehicle(vehicle.model_course),
+            model_course_active: false,
         })
     }
 
     /// Owner hook after MPC target selection and coasting. The runtime supplies
     /// current validated observer decisions and monotonic time on every update.
-    pub fn apply_signal_constraints(&mut self, input: &crate::signal::longitudinal::Input) {
+    pub fn apply_signal_constraints(
+        &mut self,
+        input: &crate::signal::longitudinal::Input,
+        course: impl FnOnce(f64, crate::signal::longitudinal::CourseStep) -> f64,
+    ) {
         let mut output = crate::signal::longitudinal::Output {
             should_stop: self.should_stop,
             speed: self.target_speed,
@@ -245,13 +258,23 @@ impl LongitudinalPlanner {
             a_desired: self.desired_acceleration,
             coasting: self.coasting_target,
         };
-        self.signal_constraints.apply(input, &mut output);
+        self.model_course_active = self
+            .signal_constraints
+            .apply_with(input, &mut output, course);
         self.should_stop = output.should_stop;
         self.target_speed = output.speed;
         self.target_acceleration = output.accel;
         self.target_jerk = output.jerk;
         self.desired_acceleration = output.a_desired;
         self.coasting_target = output.coasting;
+    }
+
+    /// `signalModelCourse` log events since the last call.
+    pub fn take_course_events(&mut self) -> Vec<serde_json::Value> {
+        self.model_course
+            .as_mut()
+            .map(crate::signal::course::Session::take_events)
+            .unwrap_or_default()
     }
 
     pub fn signal_constraint_snapshot(&self) -> serde_json::Value {

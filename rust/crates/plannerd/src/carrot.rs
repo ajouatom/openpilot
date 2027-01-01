@@ -101,7 +101,7 @@ pub struct CarrotPlanner {
     pub x_stop: f64,
     pub actual_stop_distance: f64,
     stopping_count: u32,
-    traffic_starting_count: u32,
+    pub(crate) traffic_starting_count: u32,
     /// The cruise is on (`selfdriveState.enabled`).
     pub engaged: bool,
     /// Set while the count above comes from a first pedal in a signal stop: the frames
@@ -159,6 +159,8 @@ pub struct CarrotPlanner {
     pub start_decision: Option<crate::signal::start::Decision>,
     pub prepare_decision: Option<crate::signal::prepare::Decision>,
     pub prepare_control_active: bool,
+    /// carrot `_prepare_runtime` course data (`ModelVSignalDecel`).
+    pub course_frame: Option<crate::signal::course::Frame>,
     start_guard: crate::signal::start::Guard,
     signal_stop_owned: bool,
     last_signal_tap: f64,
@@ -243,6 +245,7 @@ impl CarrotPlanner {
             start_decision: None,
             prepare_decision: None,
             prepare_control_active: false,
+            course_frame: None,
             start_guard: crate::signal::start::Guard::default(),
             signal_stop_owned: false,
             last_signal_tap: 0.,

@@ -15,9 +15,14 @@ pub fn internal_session(name: &str) -> bool {
     )
 }
 
+/// carrot-wip `BACKUP_EXCLUDED_PARAMS`: also kept out of setting profiles.
 pub fn backup_excluded(name: &str) -> bool {
     // EngineSoundPreview is the listen button being pressed, not a setting.
-    internal_session(name) || matches!(name, "DriverMonitoringEnabled" | "EngineSoundPreview")
+    internal_session(name)
+        || matches!(
+            name,
+            "DriverMonitoringEnabled" | "EngineSoundPreview" | "ModelVSignalDecel"
+        )
 }
 
 pub fn filter_backup(values: &Value) -> Result<Value, Error> {

@@ -1,6 +1,7 @@
 //! Final-source signal decisions; observations never grant acceleration authority.
 #[cfg(feature = "native-skip-miri")]
 pub mod context;
+pub mod course;
 #[cfg(feature = "native-skip-miri")]
 pub mod geometry;
 pub mod longitudinal;

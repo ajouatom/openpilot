@@ -27,6 +27,9 @@ impl Config {
                 longitudinal_control: cp.get_openpilot_longitudinal_control(),
                 volkswagen_meb: meb,
                 tesla_traffic_stop,
+                model_course: cp.get_openpilot_longitudinal_control()
+                    && !cp.get_passive()
+                    && !cp.get_not_car(),
             },
             lateral: lateral_planner::Vehicle {
                 wheelbase: f64::from(cp.get_wheelbase()),
