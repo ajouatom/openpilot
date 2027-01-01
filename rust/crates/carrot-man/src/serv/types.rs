@@ -222,6 +222,8 @@ pub struct CommandState {
     pub argument_text: bool,
     pub command_hashable: bool,
     pub handler_failed: bool,
+    /// Last zone the phone app sent.
+    pub timezone: Option<String>,
 }
 impl Default for CommandState {
     fn default() -> Self {
@@ -235,6 +237,7 @@ impl Default for CommandState {
             argument_text: true,
             command_hashable: true,
             handler_failed: false,
+            timezone: None,
         }
     }
 }
