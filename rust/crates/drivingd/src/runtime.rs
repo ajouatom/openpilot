@@ -170,6 +170,11 @@ impl<'a> DrivingRuntime<'a> {
         crate::internal_model::identify(self.bundle).id
     }
 
+    /// `prepare_turn_memory` can enter a request in the memory of the model that runs.
+    pub fn keeps_requests(&self) -> bool {
+        self.cd210_queue && !self.uses_usb()
+    }
+
     pub fn reset_internal(&mut self) -> Result<(), Error> {
         match &mut self.backend {
             Backend::Cpu(model) => model.reset_mutable()?,
@@ -347,7 +352,7 @@ impl<'a> DrivingRuntime<'a> {
         runs: bool,
         fresh: bool,
     ) -> Result<Option<openpilot_logging::Fields>, Error> {
-        if !self.cd210_queue || self.uses_usb() {
+        if !self.keeps_requests() {
             return Ok(None);
         }
         let side = helper.desire;

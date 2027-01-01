@@ -546,6 +546,8 @@ pub fn run(
             let now = process::timestamp()?;
             let desire_now = now as f64 * 1e-9;
             let previous_action = state.previous_action;
+            publication.desire.asked_once =
+                !physical_turn_memory || external_frame || !runtime.keeps_requests();
             let mut messages = publication.build(
                 &mut state,
                 Output {

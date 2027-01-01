@@ -159,6 +159,9 @@ pub struct DesireHelper {
     /// frame: drivingd tells it once more.
     #[serde(skip)]
     pub lane_change_again: bool,
+    /// Nobody can tell the model that runs once more, so nothing waits for it.
+    #[serde(skip)]
+    pub asked_once: bool,
     /// Frames since then, in the same change.
     #[serde(skip)]
     told_again: Option<u32>,
@@ -332,6 +335,7 @@ impl Default for DesireHelper {
             refusal: Refusal::default(),
             lane_change_refused: false,
             lane_change_again: false,
+            asked_once: false,
             told_again: None,
             blinker_hold_direction: 0,
             lever_turn: false,
@@ -1859,7 +1863,8 @@ impl DesireHelper {
                             // the request runs out (83/60). As if the lever were pressed
                             // again, but once and only where it would start at once. At
                             // less speed the lines tell too little of the way sideways.
-                            self.lane_change_again = self.told_again.is_none()
+                            self.lane_change_again = !self.asked_once
+                                && self.told_again.is_none()
                                 && since < 0.0
                                 && self.on_line.stuck()
                                 && driver_enabled
@@ -4600,6 +4605,16 @@ mod push_tests {
             assert!(!d.helper.lane_change_again);
         }
         d.road.lane_change_prob = 0.;
+    }
+
+    #[test]
+    fn a_model_that_cannot_be_told_again_is_not_waited_for() {
+        for side in [1, 2] {
+            let mut d = on_the_line(side);
+            d.helper.asked_once = true;
+            assert_eq!(d.push(0, 1), State::Finishing);
+            assert!(!d.helper.lane_change_again);
+        }
     }
 
     #[test]
