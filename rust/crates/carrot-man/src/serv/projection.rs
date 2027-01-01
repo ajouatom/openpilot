@@ -1,8 +1,5 @@
 use super::{CarrotServ, NavigationState};
-use crate::{
-    navigation::Projected,
-    sources::{Control, Source},
-};
+use crate::{navigation::Projected, sources::Source};
 use serde::Serialize;
 
 #[derive(Debug, Serialize)]
@@ -18,19 +15,6 @@ pub enum TrafficAction {
 }
 
 impl CarrotServ {
-    pub fn put_navi_fix(&mut self, control: &Control, stamp: f64) {
-        self.gps.sources.put(
-            super::gps_sources::Source::ExternalNavi,
-            super::gps_sources::Fix {
-                latitude: control.position_latitude,
-                longitude: control.position_longitude,
-                heading: Some(control.position_heading_deg),
-                speed: control.position_speed_kph / 3.6,
-                stamp,
-            },
-        );
-    }
-
     pub fn project(&mut self, projected: Projected) -> Option<TrafficAction> {
         let was_active = self.navi_active;
         self.nav.next_road_width = projected
@@ -148,25 +132,24 @@ impl CarrotServ {
             } else {
                 self.gps.navi_latitude = control.position_latitude;
                 self.gps.navi_longitude = control.position_longitude;
-                // Negative: the app sent none, and the last one stays.
-                if control.position_heading_deg >= 0. {
-                    self.gps.angle = control.position_heading_deg;
-                }
+                self.gps.angle = control.position_heading_deg;
                 self.gps.speed = control.position_speed_kph;
                 self.nav.road_name = control.position_road_name.clone();
                 self.gps.last_navi = control
                     .position_received_mono_s
                     .unwrap_or(snapshot.received_mono_s);
                 self.gps.last_calculate = self.gps.last_navi;
-                self.put_navi_fix(control, self.gps.last_navi);
+                self.gps.sources.put(
+                    super::gps_sources::Source::ExternalNavi,
+                    super::gps_sources::Fix {
+                        latitude: self.gps.navi_latitude,
+                        longitude: self.gps.navi_longitude,
+                        heading: Some(self.gps.angle),
+                        speed: self.gps.speed / 3.6,
+                        stamp: self.gps.last_navi,
+                    },
+                );
             }
-        }
-        // Legacy szPosRoadName belongs to the road packet, even without a GPS fix.
-        if snapshot.source == Source::TmapLegacy
-            && !control.position_present
-            && control.speed_present
-        {
-            self.nav.road_name.clone_from(&control.position_road_name);
         }
         if new_session || projected.sequences[5] != self.sequences[5] {
             self.sequences[5] = projected.sequences[5];
@@ -423,42 +406,5 @@ mod tests {
         assert_eq!((legacy.nav.speed_type, legacy.nav.road_category), (-1, 0));
         legacy.project(projected(Source::TmapLegacy, Some(5), 2));
         assert_eq!(legacy.nav.speed_type, 22);
-    }
-
-    #[test]
-    fn legacy_road_name_without_a_fix_tracks_each_fresh_road_packet() {
-        use crate::navigation::{parse_legacy, NavigationRuntime};
-        use serde_json::json;
-        let settings: Settings = serde_json::from_value(json!({
-            "bump_speed":35,"bump_time":1,"bump_end_distance":2,"control_end":0,
-            "rear_hold_distance":0,"control_mode":2,"vehicle_can_control":0,
-            "school_control":false,"camera_control_mode":0,"safety_factor":1,
-            "deceleration":1,"countdown_mode":0,"turn_speed_mode":0,"map_turn_factor":0,
-            "auto_turn_speed":0,"auto_turn_map_change":0,"auto_turn_control":0,
-            "auto_turn_end":0,"curve_lower_limit":0,"is_metric":true,
-            "road_limit_offset":0,"curve_factor":0,"language":"en"
-        }))
-        .unwrap();
-        let mut s = CarrotServ::new(settings);
-        let mut runtime = NavigationRuntime::default();
-        for (now, name, expected) in [(1., "A", "A"), (2., "B", "B"), (3., "null", "")] {
-            let packet = json!({"nRoadLimitSpeed": 50, "szPosRoadName": name});
-            assert!(runtime.accept_legacy(parse_legacy(&packet, now).unwrap(), "s", now));
-            s.project(runtime.select(now, None).unwrap());
-            assert_eq!(s.nav.road_name, expected);
-            assert_eq!(s.gps.last_navi, 0.);
-        }
-        for source in [Source::CarrotNaviV2, Source::NaverV1] {
-            let mut p = projected(source, None, 1);
-            p.selection
-                .snapshot
-                .as_mut()
-                .unwrap()
-                .control
-                .position_road_name = "C".into();
-            let mut other = CarrotServ::new(s.settings.clone());
-            other.project(p);
-            assert!(other.nav.road_name.is_empty());
-        }
     }
 }

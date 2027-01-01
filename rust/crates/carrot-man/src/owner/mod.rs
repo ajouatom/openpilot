@@ -75,12 +75,7 @@ impl Owner {
                 &lane.available,
             )
         });
-        let unowned = projected.selection.snapshot.is_none();
         let action = self.serv.project(projected);
-        if let Some(control) = self.navigation.store.idle_position().filter(|_| unowned) {
-            let stamp = control.position_received_mono_s.unwrap_or(0.);
-            self.serv.put_navi_fix(control, stamp);
-        }
         self.serv.nav.lane_guide = guide;
         // carrot_man _select_navigation_route: a connected carrotNavi (or pin's
         // Naver) sends its own route; legacy TMAP's comes from 7709 or 7706.

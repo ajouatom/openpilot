@@ -158,8 +158,7 @@ pub fn parse_legacy(data: &Value, now: f64) -> Option<LegacyFields> {
             position_received_mono_s: position.then_some(now),
             position_latitude: if position { latitude } else { 0. },
             position_longitude: if position { longitude } else { 0. },
-            // Missing or null: none. 0 is north.
-            position_heading_deg: number(data, "nPosAngle", -1.),
+            position_heading_deg: number(data, "nPosAngle", 0.),
             position_speed_kph: number(data, "nPosSpeed", 0.),
             position_road_name: if road_name == "null" {
                 String::new()

@@ -255,57 +255,6 @@ fn a_held_turn_does_not_renew_an_old_position() {
     assert_eq!(phone.owner.serv.gps.position_source, "none");
 }
 
-/// An app that sends its position only (it opens, or its map stays on
-/// without guidance): the position counts, and nothing else is taken over.
-#[test]
-fn a_position_without_guidance_is_a_position() {
-    let mut phone = Phone::new();
-    phone.owner.route.source.mapbox = vec![(36., 126.), (36.1, 126.1)];
-    let mut p = guiding(0);
-    drop_turn(&mut p);
-    drop_route(&mut p);
-    p.speed = Default::default();
-    p.navigation_status = Default::default();
-    phone.send(&p, 1.);
-    let serv = &phone.owner.serv;
-    assert_eq!(serv.gps.position_source, "external_navi");
-    assert_eq!((serv.gps.latitude, serv.gps.longitude), (37.5415, 126.9731));
-    assert_eq!((serv.navi_active, serv.nav.active_carrot), (false, 0));
-    assert_eq!(
-        phone.owner.route.source.route().len(),
-        2,
-        "Mapbox's own route"
-    );
-    // The same item again is not a new position.
-    p.vehicle.meta.received_mono_time_nanos = 100_500_000_000;
-    phone.send(&p, 3.);
-    assert_eq!(phone.owner.serv.gps.position_source, "none");
-}
-
-/// A legacy road packet without nPosAngle: the position stays where the app
-/// says, it is not driven north. 0 is north.
-#[test]
-fn a_position_without_a_heading_is_not_driven_north() {
-    for (heading, north) in [(None, false), (Some(0), true)] {
-        let mut phone = Phone::new();
-        phone.v_ego = 20.;
-        let mut packet = json!({"nRoadLimitSpeed":50,"vpPosPointLat":37.5,"vpPosPointLon":127.});
-        if let Some(heading) = heading {
-            packet["nPosAngle"] = heading.into();
-        }
-        let fields = crate::navigation::parse_legacy(&packet, phone.now).unwrap();
-        assert!(phone.owner.navigation.accept_legacy(fields, "s", phone.now));
-        for _ in 0..40 {
-            phone.tick(None);
-        }
-        let gps = &phone.owner.serv.gps;
-        assert_eq!(gps.position_source, "external_navi");
-        assert_eq!(gps.position_heading_valid, north);
-        assert_eq!(gps.latitude > 37.5003, north, "{}", gps.latitude);
-        assert_eq!(gps.longitude, 127.);
-    }
-}
-
 /// carrot test_turn_sequence.py test_partial_route: a route line missing from
 /// one message in the last 50 m does not publish an empty route.
 #[test]
