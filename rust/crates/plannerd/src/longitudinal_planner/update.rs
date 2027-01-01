@@ -176,6 +176,9 @@ impl LongitudinalPlanner {
             let ramped = soft * time + turn_limits[0] * (1. - time);
             turn_limits[0] = maximum(turn_limits[0], minimum(0., ramped));
         }
+        if self.reset_decel_timer > 0 {
+            turn_limits[1] = self.start.most(turn_limits[1], self.reset_decel_start);
+        }
         let filtered = self.desired_speed.update(speed);
         self.set_speed_filter(maximum(0., filtered));
         let reference = Self::parse_model(input.carrot.model)?;
