@@ -51,6 +51,9 @@ pub struct State {
     pub out: Builder<HeapAllocator>,
     pub metric: bool,
     pub main_enabled: bool,
+    /// ModeLimiterSync: MODE handing over to the stock limiter turns main off.
+    pub mode_limiter_sync: bool,
+    pub limiter_down: bool,
     pub manual_main_off: bool,
     pub gear_shifter: GearShifter,
     pub limits: TorqueLimits,
@@ -122,6 +125,9 @@ impl State {
             &settings,
         )?;
         let main_enabled = setting_int(&settings, "AutoEngage")? == 2;
+        let mode_limiter_sync = config.longitudinal
+            && config.flags & f::CANFD == 0
+            && setting_int(&settings, "ModeLimiterSync")? == 1;
         let (gear_message, gear_signal) = if config.flags & f::CANFD != 0 {
             (config.gear_message(), "GEAR")
         } else if config.flags & (f::HYBRID | f::EV) != 0 {
@@ -180,6 +186,8 @@ impl State {
             out,
             metric: false,
             main_enabled,
+            mode_limiter_sync,
+            limiter_down: false,
             manual_main_off: false,
             gear_shifter: GearShifter::Drive,
             limits,

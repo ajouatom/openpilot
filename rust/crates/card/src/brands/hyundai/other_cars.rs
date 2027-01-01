@@ -1220,3 +1220,67 @@ fn an_elantra_cn7_reads_its_buttons_on_clu11_and_a_casper_on_0x3ef() {
         assert_eq!(press("CRUISE_BUTTON_ALT", "CruiseSwState", 4., 7.), !clu11);
     }
 }
+
+/// carrot test_carstate_buttons.py: MODE goes cruise, limiter, off, cruise.
+#[test]
+fn a_mode_button_that_selects_the_limiter_turns_main_off() {
+    let clu11 = vec![(0, vec![(0x4f1, 4)])];
+    let alternate = vec![(0, vec![(0x4f1, 4), (0x3ef, 8)])];
+    // (CF_Clu_CruiseSwMain, CF_Clu_SldMainSW) of the frames of one cycle, and main after it.
+    type Cycle = (&'static [(f64, f64)], bool);
+    let run = |fingerprints: &Fingerprint, settings: &[(&str, &str)], cycles: &[Cycle]| {
+        let mut car = Car::new("HYUNDAI_KONA_EV", fingerprints, settings);
+        let mut alive = 0.;
+        let mut frames = |car: &mut Car, buttons: &[(f64, f64)]| {
+            let frames = buttons
+                .iter()
+                .map(|(main, limiter)| {
+                    alive = (alive + 1.) % 16.;
+                    car.frame(
+                        "CLU11",
+                        0,
+                        &[
+                            ("CF_Clu_CruiseSwMain", *main),
+                            ("CF_Clu_SldMainSW", *limiter),
+                            ("CF_Clu_AliveCnt1", alive),
+                        ],
+                    )
+                })
+                .collect();
+            car.step(20_000_000, frames, |_| ());
+        };
+        for _ in 0..3 {
+            frames(&mut car, &[(0., 0.)]);
+        }
+        car.hyundai.state.main_enabled = false;
+        for (index, (buttons, main)) in cycles.iter().enumerate() {
+            frames(&mut car, buttons);
+            assert_eq!(
+                car.hyundai.state.main_enabled, *main,
+                "{index} {settings:?}"
+            );
+        }
+    };
+    let long = ("HyundaiCameraSCC", "1");
+    let on = ("ModeLimiterSync", "1");
+    let cycle: &[Cycle] = &[
+        (&[(1., 0.)], true),
+        (&[(0., 0.)], true),
+        // A press and its release within one cycle count.
+        (&[(0., 1.), (0., 0.)], false),
+        (&[(0., 1.)], false),
+        (&[(0., 0.)], false),
+        (&[(1., 0.)], true),
+        (&[(0., 0.)], true),
+    ];
+    run(&clu11, &[long, on], cycle);
+    // Main wins over the limiter, and the held limiter does not cancel afterwards.
+    let held: &[Cycle] = &[(&[(1., 1.)], true), (&[(0., 1.)], true)];
+    run(&clu11, &[long, on], held);
+    let ignored: &[Cycle] = &[(&[(1., 0.)], true), (&[(0., 1.)], true)];
+    run(&clu11, &[long], ignored);
+    let stock_cruise = Car::new("HYUNDAI_KONA_EV", &clu11, &[("HyundaiCameraSCC", "3"), on]);
+    assert!(!stock_cruise.hyundai.state.mode_limiter_sync);
+    let other: &[Cycle] = &[(&[(0., 1.)], false)];
+    run(&alternate, &[long, on], other);
+}
