@@ -71,11 +71,7 @@ impl Delay {
             .get(origin..(origin + self.second).min(ncc.len()))
             .filter(|value| !value.is_empty())
             .ok_or(Error::Contract("empty threshold ROI"))?;
-        let start = if origin >= 5 {
-            origin - 5
-        } else {
-            ncc.len().saturating_sub(5 - origin)
-        };
+        let start = origin.saturating_sub(5);
         let confidence_roi = ncc
             .get(start..(origin + self.second + 5).min(ncc.len()))
             .ok_or(Error::Contract("confidence ROI"))?;
@@ -154,6 +150,13 @@ mod tests {
         let expected: Vec<_> = (0..1200).map(|i| wave(f64::from(i))).collect();
         let actual: Vec<_> = (0..1200).map(|i| wave(f64::from(i) - late)).collect();
         Delay::new(1200, 0.05, (0.15, 1.))?.estimate(&expected, &actual, &[true; 1200])
+    }
+
+    #[test]
+    fn a_window_of_a_few_samples_has_no_confidence() -> Result<(), Error> {
+        let e = Delay::new(5, 0.05, (0.15, 1.))?.estimate(&[0.; 5], &[0.; 5], &[true; 5])?;
+        assert_eq!((e.run, e.width, e.confidence), (Some(0), 25, 0.));
+        Ok(())
     }
 
     #[test]
