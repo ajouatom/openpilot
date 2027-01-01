@@ -70,7 +70,7 @@ pub fn usable(lead: &SideLead, v_ego: f64) -> Option<(f64, f64)> {
 }
 
 #[derive(Default)]
-struct Slot {
+pub struct Slot {
     seen: u32,
     missing: u32,
     shown: Option<(f64, f64)>,
@@ -146,6 +146,8 @@ impl SideRadar {
 
 /// (distance, lateral offset) of the tracked side car for LF and RF.
 pub type Corners = [Option<(f64, f64)>; 2];
+/// The car of LF and RF over time, and its radar track id.
+pub type CornerSlots = [(Slot, i32); 2];
 
 /// radarState does not name the sensor of a lead. Its id tells a tracked corner radar
 /// object (`radarcan` identity) only where no other provider can share the range.
@@ -182,11 +184,17 @@ fn fresh_template(state: &State, name: &str, address: u32, now: u64) -> bool {
 /// carrot `_cluster_corner_leads` (8f08b0551), display only: the cars the corner radar
 /// tracks ahead in the next lanes, for a side that the stock sender leaves empty in both
 /// 0x162 and 0x1EA. A missing frame is not an empty slot.
+///
+/// The lead flicks at the edge of the lane, where carrot draws it for 0.3 s (median of 36
+/// recorded minutes). `slots` shows and holds it as `CcncFrontRadarSide` does.
 pub fn corner_leads(
     state: &State,
     radar: Option<radar_state::Reader<'_>>,
     now: u64,
+    slots: &mut CornerSlots,
 ) -> Result<Corners, Error> {
+    // Any return before the end forgets the held cars.
+    let mut held = std::mem::take(slots);
     let Some(radar) = radar else {
         return Ok([None; 2]);
     };
@@ -235,16 +243,25 @@ pub fn corner_leads(
             && lead.get_v_lead().is_finite()
             && lead.get_v_lead() > 2.
             && !(center.get_status() && center.get_radar_track_id() == id);
+        let slot = &mut held[index];
+        if eligible {
+            slot.1 = id;
+        } else if center.get_status() && center.get_radar_track_id() == slot.1 {
+            // It cut in and is drawn as the lead car now.
+            slot.0 = Slot::default();
+        }
+        let shown = slot.0.update(eligible.then_some((d_rel, lateral)));
         let mut empty = true;
         for data in [&ccnc, &adrv] {
             for suffix in ["", "_DISTANCE", "_LATERAL"] {
                 empty &= get(data, &format!("{}_DETECT{suffix}", SLOTS[index]))? == 0.;
             }
         }
-        if eligible && empty {
-            corners[index] = Some((d_rel, lateral));
+        if empty {
+            corners[index] = shown;
         }
     }
+    *slots = held;
     Ok(corners)
 }
 
