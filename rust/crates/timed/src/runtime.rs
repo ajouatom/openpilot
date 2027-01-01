@@ -52,7 +52,9 @@ impl State {
                 }
             }
         }
-        if !usable {
+        // The lookup can take seconds, and a second that old would stay: a clock
+        // less than 10 s off is not set again. The next message sets it.
+        if !gps.usable(host.clock.monotonic()?) {
             return Ok(false);
         }
         let epoch = gps.epoch();
@@ -100,4 +102,88 @@ pub fn run(host: &mut Host<'_>, cycles: Option<u64>, stop: &AtomicBool) -> Resul
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{cell::Cell, ffi::OsString, os::unix::process::ExitStatusExt, process::ExitStatus};
+
+    /// Each look at the clock is `step` later than the one before.
+    struct Ticking {
+        now: Cell<u64>,
+        step: u64,
+    }
+    impl Clock for Ticking {
+        fn wall_nanos(&self) -> Result<u64, Error> {
+            Ok(1_799_999_000_000_000_000)
+        }
+        fn monotonic(&self) -> Result<u64, Error> {
+            Ok(self.now.replace(self.now.get() + self.step))
+        }
+        fn local(&self, epoch: f64) -> Result<chrono::NaiveDateTime, Error> {
+            Ok(clock::datetime(epoch)?.naive_utc())
+        }
+        fn sleep(&self, _: Duration, _: &AtomicBool) {}
+    }
+    struct Dates(Vec<OsString>);
+    impl crate::Commands for Dates {
+        fn run(&mut self, args: &[OsString]) -> Result<ExitStatus, std::io::Error> {
+            self.0.extend_from_slice(args);
+            Ok(ExitStatus::from_raw(0))
+        }
+    }
+
+    #[test]
+    fn a_gps_second_from_before_a_slow_internet_answer_is_not_set() {
+        // `step` looks at the clock four times until it sets it.
+        for (step, set) in [(0, true), (1_500_000_000, false)] {
+            let root = tempfile::tempdir().unwrap();
+            let params = openpilot_params::Params::open(root.path(), "d").unwrap();
+            // Of the priority below the internet, so that it is asked again.
+            params.put("TimezoneSource", b"gps").unwrap();
+            let clock = Ticking {
+                now: Cell::new(400_000_000_000),
+                step,
+            };
+            let mut commands = Dates(Vec::new());
+            let mut logger = openpilot_logging::producer::Factory::new("inproc://timed-old".into())
+                .unwrap()
+                .logger();
+            let paths = timezone::Paths {
+                systemd: root.path().join("systemd"),
+                localtime: root.path().join("localtime"),
+                zoneinfo: root.path().join("zoneinfo"),
+            };
+            let internet = Internet {
+                endpoint: String::new(),
+                timeout: Duration::from_millis(1),
+            };
+            let mut host = Host {
+                clock: &clock,
+                services: Services {
+                    params: &params,
+                    logger: &mut logger,
+                    commands: &mut commands,
+                    paths: &paths,
+                },
+                internet: &internet,
+            };
+            let gps = wire::Gps {
+                updated: true,
+                has_fix: true,
+                log_mono_time: 400_000_000_000,
+                unix_timestamp_millis: 1_800_000_000_600,
+                ..Default::default()
+            };
+            let result = State::default().step(gps, &mut host, &AtomicBool::new(false));
+            assert_eq!(result.unwrap(), set);
+            assert_eq!(
+                commands.0.contains(&OsString::from("@1800000000")),
+                set,
+                "{:?}",
+                commands.0
+            );
+        }
+    }
 }
