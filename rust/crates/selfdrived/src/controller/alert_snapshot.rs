@@ -164,6 +164,12 @@ impl Controller {
         {
             types.push(EventType::SoftDisable);
         }
+        // The same when the car refuses to steer for a while: controlsd lets go at once.
+        // 0.12 s as with cruise (`Events::create_alerts`).
+        let refused = !self.enabled && self.steering_refused.is_some_and(|ticks| ticks >= 12);
+        if refused {
+            types.extend([EventType::SoftDisable, EventType::Warning]);
+        }
         let mut alerts = self
             .events
             .create_alerts(
@@ -191,6 +197,25 @@ impl Controller {
                 CreateAlertError::UndefinedEvent(event) => Error::UndefinedEvent(event),
                 CreateAlertError::Callback(error) => error,
             })?;
+        if refused {
+            // Only that alert, and once: it stays up for its own time (`clear` must not end it).
+            alerts.retain_mut(|alert| {
+                if !matches!(
+                    alert.event_type,
+                    Some(EventType::SoftDisable | EventType::Warning)
+                ) {
+                    return true;
+                }
+                let ours = alert.alert_type.starts_with("steerTempUnavailable");
+                if ours {
+                    alert.event_type = None;
+                    // Between equals the later one wins, and BRAKE! must stay.
+                    alert.priority = alert.priority.min(crate::alerts::Priority::High);
+                    self.steering_refused = None;
+                }
+                ours
+            });
+        }
         if !self.enabled
             && self
                 .events

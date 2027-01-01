@@ -87,6 +87,9 @@ pub struct Controller {
     /// Ticks in a row the wheel stayed away from the sent angle.
     #[serde(skip)]
     steering_apart: u32,
+    /// Ticks since the car refused the steering that ran without cruise.
+    #[serde(skip)]
+    steering_refused: Option<u32>,
     pub(crate) initialized: bool,
     pub(crate) enabled: bool,
     pub(crate) active: bool,

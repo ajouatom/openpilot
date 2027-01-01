@@ -135,7 +135,7 @@ msgstr "뒤로"
 
 #: openpilot/selfdrive/selfdrived/events.py
 msgid "Be ready to take over at any time"
-msgstr "오픈파일럿 사용준비 완료"
+msgstr "언제든 직접 운전할 준비를 하세요"
 
 #: openpilot/selfdrive/ui/widgets/prime.py
 msgid "Become a comma prime member at connect.comma.ai"
@@ -208,7 +208,7 @@ msgstr "카메라 프레임 낮음"
 
 #: openpilot/selfdrive/selfdrived/events.py
 msgid "Camera Frame Rate Low: Reboot Your Device"
-msgstr "카메라 프레임 낮음"
+msgstr "카메라 프레임 낮음: 장치를 재부팅 하세요"
 
 #: openpilot/selfdrive/selfdrived/events.py
 msgid "Camera Malfunction"
@@ -303,7 +303,7 @@ msgstr "현재 버전"
 
 #: openpilot/selfdrive/selfdrived/events.py
 msgid "DISENGAGE IMMEDIATELY"
-msgstr "조향제어가 해제됩니다"
+msgstr "즉시 직접 운전하세요"
 
 #: openpilot/selfdrive/ui/layouts/settings/software.py
 msgid "DOWNLOAD"
@@ -780,7 +780,7 @@ msgstr "도로를 주시하세요"
 
 #: openpilot/selfdrive/selfdrived/events.py
 msgid "Pedal Pressed"
-msgstr "브레이크 감지됨"
+msgstr "페달을 밟고 있습니다"
 
 #: openpilot/selfdrive/ui/widgets/setup.py
 msgid "Please connect to Wi-Fi to complete initial pairing"
@@ -932,7 +932,7 @@ msgstr "캘리브레이션 재설정"
 
 #: openpilot/selfdrive/selfdrived/events.py
 msgid "Resume Driving Manually"
-msgstr "장치를 재부팅 하세요"
+msgstr "직접 출발하세요"
 
 #: openpilot/selfdrive/selfdrived/events.py
 msgid "Reverse"
@@ -1030,7 +1030,7 @@ msgstr "속도가 너무 높습니다"
 
 #: openpilot/selfdrive/selfdrived/events.py
 msgid "Speed too low"
-msgstr "속도를 높이고 활성화하세요"
+msgstr "속도가 너무 낮습니다"
 
 #: openpilot/selfdrive/ui/layouts/settings/toggles.py
 msgid "Standard"
@@ -1371,7 +1371,7 @@ msgstr "지금"
 
 #: openpilot/selfdrive/selfdrived/events.py
 msgid "openpilot Canceled"
-msgstr "오픈파일럿 사용불가"
+msgstr "오픈파일럿이 해제되었습니다"
 
 #: openpilot/selfdrive/ui/layouts/settings/developer.py
 msgid "openpilot Longitudinal Control (Alpha)"
@@ -1493,8 +1493,12 @@ msgid "✓ SUBSCRIBED"
 msgstr "✓ 구독됨"
 
 #: openpilot/selfdrive/selfdrived/events.py
+msgid "Auto Hold Active"
+msgstr "오토홀드 작동 중"
+
+#: openpilot/selfdrive/selfdrived/events.py
 msgid "신호가바뀌었어요."
-msgstr "신호가바뀌었어요."
+msgstr "신호가 바뀌었습니다"
 
 #: openpilot/selfdrive/ui/widgets/setup.py
 msgid "🔥 Firehose Mode 🔥"

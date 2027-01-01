@@ -1467,8 +1467,16 @@ msgid "✓ SUBSCRIBED"
 msgstr "✓ SUBSCRIBED"
 
 #: openpilot/selfdrive/selfdrived/events.py
+msgid "전방 물체 주의"
+msgstr "Object Ahead"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "전방을 확인하고 감속을 준비하세요"
+msgstr "Check ahead and be ready to slow down"
+
+#: openpilot/selfdrive/selfdrived/events.py
 msgid "신호가바뀌었어요."
-msgstr ""
+msgstr "Traffic Light Changed"
 
 #: openpilot/selfdrive/ui/widgets/setup.py
 msgid "🔥 Firehose Mode 🔥"

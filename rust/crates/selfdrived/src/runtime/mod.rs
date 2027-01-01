@@ -140,7 +140,7 @@ impl Runtime {
                 }
                 let car = match car {
                     Some(bytes) => CarFrame::from_event(&bytes)?,
-                    None => CarFrame::read(self.controller.previous.bytes.clone())?,
+                    None => self.controller.previous.repeated()?,
                 };
                 self.sockets.subscriber.update(Duration::ZERO)?;
                 if stop.load(Ordering::Relaxed) {

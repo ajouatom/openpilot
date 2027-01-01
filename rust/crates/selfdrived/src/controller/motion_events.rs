@@ -132,6 +132,13 @@ impl Controller {
         if cs.get_steering_pressed() {
             self.last_steering_pressed_frame = state.frame();
         }
+        self.steering_refused = if cs.get_steer_fault_temporary() {
+            self.steering_refused
+                .filter(|_| !self.enabled)
+                .map(|ticks| ticks.saturating_add(1))
+        } else {
+            views.control()?.get_lat_active().then_some(0)
+        };
         let recent = (state.frame() - self.last_steering_pressed_frame) as f64 * 0.01 < 2.0;
         let controls = views.controls()?;
         let (active, saturated) = lateral_flags(controls)?;
@@ -161,10 +168,13 @@ impl Controller {
         let stock_braking = self.enabled
             && !self.config.car.openpilot_longitudinal_control
             && cs.get_a_ego() < -1.25;
-        let model_fcw = views.model()?.get_meta()?.get_hard_brake_predicted()
+        // A program that stopped sending must not keep BRAKE! up with its last word.
+        let model_fcw = state.topic("modelV2")?.alive
+            && views.model()?.get_meta()?.get_hard_brake_predicted()
             && !cs.get_brake_pressed()
             && !stock_braking;
-        let planner_fcw = views.plan()?.get_fcw() && self.enabled;
+        let planner_fcw =
+            state.topic("longitudinalPlan")?.alive && views.plan()?.get_fcw() && self.enabled;
         if (planner_fcw || model_fcw) && !self.config.not_car {
             self.events.add(E::Fcw, false);
         }

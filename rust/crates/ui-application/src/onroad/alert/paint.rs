@@ -70,7 +70,7 @@ impl Alerts {
                 )?;
             }
             _ => {
-                let long = alert.text1.chars().count() > 15;
+                let long = long_title(draw, &alert.text1, rect.width);
                 self.title.size = if long { 132.0 } else { 177.0 };
                 self.title.text = alert.text1.clone().into();
                 self.title.set_rect(Rect {
@@ -103,6 +103,24 @@ impl Alerts {
         Ok(())
     }
 }
+/// Korean letters are twice as wide: 12 of them already ran into the second text.
+fn long_title(draw: &dyn Draw, text: &str, room: f32) -> bool {
+    text.chars().count() > 15 || wide(draw, Font::Bold, text, 177.0) > room
+}
+fn wide(draw: &dyn Draw, font: Font, text: &str, size: f64) -> f32 {
+    text_layout::measure(draw, font, text, size, 0.0).x
+}
+/// A line that is wider than its room gets smaller, and below 36 px it ends in dots.
+fn fitted(draw: &dyn Draw, font: Font, text: &str, size: f64, room: f32) -> (f64, String) {
+    let measured = wide(draw, font, text, size);
+    let size = if measured > room {
+        (size * f64::from(room / measured) * 0.99).max(36.0)
+    } else {
+        size
+    };
+    let text = text_layout::elide(draw, font, text, size, 0.0, room.into(), false);
+    (size, text)
+}
 fn centered(
     draw: &mut dyn Draw,
     text: &str,
@@ -111,6 +129,8 @@ fn centered(
     size: f64,
     vertical: bool,
 ) -> Result<(), Error> {
+    let (size, text) = fitted(draw, font, text, size, rect.width);
+    let text = text.as_str();
     let measured = text_layout::measure(draw, font, text, size, 0.0);
     text_layout::draw_text(
         draw,
@@ -131,4 +151,75 @@ fn centered(
         0.0,
         u32::MAX,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openpilot_ui_framework::{draw::TextDraw, text::Measure, ttf_parser::Face};
+
+    /// The advances of the font that Korean is drawn with, on a 2160 px screen.
+    struct Pen<'a>(Face<'a>);
+    impl Measure for Pen<'_> {
+        fn measure(&self, _: Font, text: &str, size: f32, _: f32) -> Point {
+            let advance = |c| {
+                let glyph = self.0.glyph_index(c).expect("glyph in the font");
+                f32::from(self.0.glyph_hor_advance(glyph).unwrap())
+            };
+            let units = text.chars().map(advance).sum::<f32>();
+            Point {
+                x: units * size / f32::from(self.0.units_per_em()),
+                y: size,
+            }
+        }
+    }
+    impl Draw for Pen<'_> {
+        fn font_scale(&self) -> f64 {
+            1.242
+        }
+        fn text(&mut self, _: TextDraw<'_>) -> Result<(), Error> {
+            Ok(())
+        }
+        fn rounded(&mut self, _: Rect, _: f32, _: u32) -> Result<(), Error> {
+            Ok(())
+        }
+        fn border(&mut self, _: Rect, _: f32, _: u32) -> Result<(), Error> {
+            Ok(())
+        }
+        fn texture(&mut self, _: bool, _: Rect, _: Point, _: f32) -> Result<(), Error> {
+            Ok(())
+        }
+        fn scissor(&mut self, _: Option<Rect>) -> Result<(), Error> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_wide_text_stays_inside_and_a_text_that_fits_is_unchanged() {
+        let font = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../openpilot/selfdrive/assets/fonts/KaiGenGothicKR-Bold.ttf"
+        );
+        let font = std::fs::read(font).unwrap();
+        let pen = Pen(Face::parse(&font, 0).unwrap());
+        // Full screen without and with the menu beside it.
+        let (full, menu) = (1980., 1680.);
+        assert!(long_title(&pen, "오픈파일럿이 해제됩니다", full));
+        assert!(!long_title(&pen, "즉시 수동 조작하세요", full));
+        assert!(long_title(&pen, "즉시 수동 조작하세요", menu));
+        assert!(!long_title(&pen, "BRAKE!", menu));
+
+        let short = "openpilot 사용 불가";
+        let same = fitted(&pen, Font::Bold, short, 88., menu);
+        assert_eq!(same, (88., short.into()));
+        let mut services = "liveCalibration, longitudinalPlan, driverMonitoringState, radarState";
+        let (size, text) = fitted(&pen, Font::Normal, services, 66., menu);
+        assert!((36.0..66.).contains(&size) && text == services, "{size}");
+        assert!(wide(&pen, Font::Normal, &text, size) <= menu);
+        let endless = services.repeat(4);
+        services = &endless;
+        let (size, text) = fitted(&pen, Font::Normal, services, 66., menu);
+        assert!(size == 36. && text.ends_with("..."));
+        assert!(wide(&pen, Font::Normal, &text, size) <= menu);
+    }
 }

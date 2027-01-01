@@ -86,6 +86,9 @@ pub(super) fn font_points(name: &str) -> Vec<i32> {
         points.extend(0x3130..0x3190);
         points.extend(0x4E00..0xA000);
         points.extend(0x3400..0x4DC0);
+        // Punctuation of the Chinese and Korean texts. Whole blocks hold glyphs taller
+        // than a row of the atlas (U+3031).
+        points.extend("、。「」“”…！（），：；？·".chars().map(|c| c as i32));
     }
     points.sort_unstable();
     points.dedup();
@@ -94,4 +97,28 @@ pub(super) fn font_points(name: &str) -> Vec<i32> {
 
 fn use_display(locale: bool, available: bool, text: &str) -> bool {
     available && (locale || text.chars().any(|c|matches!(c, '\u{1100}'..='\u{11ff}' | '\u{3130}'..='\u{318f}' | '\u{ac00}'..='\u{d7a3}')))
+}
+
+#[cfg(test)]
+#[test]
+fn every_letter_of_the_korean_and_chinese_texts_is_loaded() {
+    let points = font_points("KaiGenGothicKR-Bold");
+    for language in ["ko", "zh-CHS", "zh-CHT"] {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../openpilot/selfdrive/ui/translations/app_"
+        );
+        let texts = std::fs::read_to_string(format!("{path}{language}.po")).unwrap();
+        for text in texts
+            .lines()
+            .filter_map(|line| line.strip_prefix("msgstr "))
+        {
+            for c in text.chars().filter(|c| *c != '🔥') {
+                assert!(
+                    points.binary_search(&(c as i32)).is_ok(),
+                    "{language} {c} {text}"
+                );
+            }
+        }
+    }
 }
