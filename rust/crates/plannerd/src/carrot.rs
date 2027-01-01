@@ -144,6 +144,7 @@ pub struct CarrotPlanner {
     pub traffic_stop_model_lead_offset: f64,
     pub(crate) signal_gap: Option<f64>,
     last_event_time: f64,
+    last_arrow_time: f64,
     pub events: Vec<EventName>,
     pub cruise_speed: f64,
     pub stop_distance: f64,
@@ -229,6 +230,7 @@ impl CarrotPlanner {
             traffic_stop_model_lead_offset: 0.,
             signal_gap: None,
             last_event_time: 0.,
+            last_arrow_time: 0.,
             events: Vec::new(),
             cruise_speed: 0.,
             stop_distance: 0.,
@@ -313,7 +315,12 @@ impl CarrotPlanner {
 
     fn add_event(&mut self, event: EventName, clock: &mut impl FnMut() -> f64) {
         let now = clock();
-        if now - self.last_event_time > 5. {
+        let mut last = self.last_event_time;
+        if event == EventName::TrafficSignGreen {
+            // The arrow has the sound of the start, not that of a stop or a change.
+            last = last.max(self.last_arrow_time);
+        }
+        if now - last > 5. {
             self.insert_event(event);
             self.last_event_time = now;
         }
@@ -771,7 +778,11 @@ mod stop_release_tests {
             planner.add_signal_event(green[0], &mut || wall + 0.5);
             assert_eq!(planner.events == green, lead);
             planner.events.clear();
-            planner.add_signal_event(green[0], &mut || wall + 6.);
+            // Another notice right behind the arrow is not held back.
+            planner.add_signal_event(EventName::TrafficStopping, &mut || wall + 1.);
+            assert_eq!(planner.events == [EventName::TrafficStopping], !lead);
+            planner.events.clear();
+            planner.add_signal_event(green[0], &mut || wall + 7.);
             assert_eq!(planner.events, green);
         }
     }
