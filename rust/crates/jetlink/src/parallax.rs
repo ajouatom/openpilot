@@ -41,6 +41,8 @@ pub const PREFIX: usize = 2066;
 pub const ACTION_END: usize = PREFIX + 4;
 pub const SCENE: usize = 144;
 pub const REPLY: usize = ACTION_END + SCENE;
+/// carrot `READY_OBSERVATION`: a forecast for mode 3's gray standby, never an action.
+pub const READY: u8 = 6;
 
 /// Which signed Jetson package this boot runs. Both ends must name the same.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,8 +102,7 @@ pub fn validate(spec: &ModelSpec) -> Result<(), Error> {
 }
 
 pub struct Motion {
-    /// 0 history only, 1 speed, 2 speed and steering. V4.4.6 also answers 6
-    /// with a speed forecast for mode 3's gray standby, which we never ask.
+    /// 0 history only, 1 speed, 2 speed and steering, `READY` a speed forecast.
     pub mode: u8,
     pub speed: f64,
     pub curvature: f64,
@@ -271,6 +272,16 @@ pub fn compact(packed: &[f32], profile: Profile) -> Result<(&[f32], Vec<u8>), Er
     Ok((values, bytes))
 }
 
+/// `modelV2.nooReadout.readyForecast`, of the frame before.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ReadyForecast {
+    pub source_frame: u32,
+    pub source_eof: u64,
+    pub accel: f32,
+    pub speed3: f32,
+    pub speed5: f32,
+}
+
 /// What the Jetson's policy answered for one frame.
 #[derive(Clone, Debug)]
 pub struct Reply {
@@ -296,6 +307,33 @@ impl Reply {
             stop,
             scene,
             noo,
+        })
+    }
+
+    /// carrot `parallax/ready.py`: the forecast in a `READY` answer to this frame.
+    pub fn ready(&self, frame: u32, eof: u64) -> Option<ReadyForecast> {
+        let [accel, speed3, speed5, ref limbs @ ..] = self.scene;
+        let limbs = &limbs[..6];
+        if self.mode != f32::from(READY)
+            || !(-3.5..=2.).contains(&accel)
+            || !(0. ..=80.).contains(&speed3)
+            || !(0. ..=80.).contains(&speed5)
+            || !limbs
+                .iter()
+                .all(|v| (0. ..=65535.).contains(v) && v.fract() == 0.)
+        {
+            return None;
+        }
+        let join = |parts: &[f32]| parts.iter().fold(0, |all, &v| (all << 16) | v as u64);
+        let (source_frame, source_eof) = (join(&limbs[..2]) as u32, join(&limbs[2..]));
+        (source_frame.checked_add(1) == Some(frame)
+            && (1..100_000_000).contains(&eof.saturating_sub(source_eof)))
+        .then_some(ReadyForecast {
+            source_frame,
+            source_eof,
+            accel,
+            speed3,
+            speed5,
         })
     }
 }
@@ -451,6 +489,46 @@ mod tests {
         let other = open(n16, Version::V2, Some(Profile::NooV8)).unwrap();
         assert_eq!(other.parallax, None);
         assert_eq!(other.output_count(), other.spec.output_count().unwrap());
+    }
+
+    #[test]
+    fn a_ready_answer_is_the_forecast_of_the_frame_before() {
+        let mut row = vec![0.; REPLY];
+        row[PREFIX] = f32::from(READY);
+        // Frame 65536, timestamp 1.
+        row[ACTION_END..ACTION_END + 9].copy_from_slice(&[-3.5, 0., 80., 1., 0., 0., 0., 0., 1.]);
+        let ready = |row: &[f32], frame, eof| Reply::read(row, None).unwrap().ready(frame, eof);
+        let forecast = ready(&row, 65537, 50_000_001).unwrap();
+        assert_eq!((forecast.source_frame, forecast.source_eof), (65536, 1));
+        assert_eq!(
+            (forecast.accel, forecast.speed3, forecast.speed5),
+            (-3.5, 0., 80.)
+        );
+        for (frame, eof) in [
+            (65537, 1),
+            (65537, 0),
+            (65537, 100_000_001),
+            (65536, 2),
+            (65538, 2),
+        ] {
+            assert!(ready(&row, frame, eof).is_none(), "{frame} {eof}");
+        }
+        for (index, bad) in [
+            (0, 2.01),
+            (0, f32::NAN),
+            (1, -0.01),
+            (2, 80.01),
+            (3, 0.5),
+            (4, 65536.),
+            (5, -1.),
+            (8, f32::INFINITY),
+        ] {
+            let mut broken = row.clone();
+            broken[ACTION_END + index] = bad;
+            assert!(ready(&broken, 65537, 2).is_none(), "{index} {bad}");
+        }
+        row[PREFIX] = 2.;
+        assert!(ready(&row, 65537, 2).is_none());
     }
 
     #[test]

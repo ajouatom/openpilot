@@ -14,7 +14,9 @@ use openpilot_cereal::{
     car_capnp::car_state::{self, GearShifter},
     log_capnp::{event, model_data_v2},
 };
-use openpilot_jetlink::parallax::{Input, Motion, NooFrame, NooMap, Profile, Reply, HEAD, SCENE};
+use openpilot_jetlink::parallax::{
+    Input, Motion, NooFrame, NooMap, Profile, ReadyForecast, Reply, HEAD, READY, SCENE,
+};
 use openpilot_mapsd::output as map;
 use openpilot_messaging::{
     runtime::SubMaster,
@@ -101,6 +103,7 @@ pub struct Overlay {
 struct NooTrace {
     before: f32,
     active: bool,
+    ready: Option<ReadyForecast>,
 }
 impl Overlay {
     fn steers(&self) -> bool {
@@ -130,6 +133,15 @@ impl Overlay {
             trace.set_parallax_before(noo.before);
             trace.set_parallax_after(self.head_curvature);
             trace.set_parallax_active(noo.active);
+            if let Some(ready) = noo.ready {
+                let mut forecast = trace.init_ready_forecast();
+                forecast.set_present(true);
+                forecast.set_source_frame(ready.source_frame);
+                forecast.set_source_eof(ready.source_eof);
+                forecast.set_accel(ready.accel);
+                forecast.set_speed3(ready.speed3);
+                forecast.set_speed5(ready.speed5);
+            }
         }
         if self.mode != 0 {
             model.set_parallax_head(HEAD);
@@ -267,6 +279,11 @@ pub struct Parallax {
 }
 
 impl Parallax {
+    /// Mode 3 in its gray standby.
+    fn waits(&self, car: car_state::Reader<'_>) -> bool {
+        self.mode == 3 && car.get_parallax_auto_state() == READY
+    }
+
     fn valid(&self, frame: &Frame<'_>, now: f64) -> Option<f64> {
         let car = frame.car;
         let topic = |name| frame.state.topic(name).ok();
@@ -327,6 +344,8 @@ impl Parallax {
                     // Without a request the frame only keeps the history going.
                     mode: if engaged(car, self.mode) {
                         wire_mode(car, self.mode)
+                    } else if self.waits(car) {
+                        READY
                     } else {
                         0
                     },
@@ -380,10 +399,11 @@ impl Parallax {
         let mut overlay = Overlay::default();
         if let Some(reply) = &reply {
             let wire = wire_mode(car, self.mode);
-            if (0. ..FRAME_BUDGET_S).contains(&(now - started))
+            let usable = (0. ..FRAME_BUDGET_S).contains(&(now - started))
                 && (1..=3).contains(&self.mode)
+                && self.valid(frame, now).is_some();
+            if usable
                 && engaged(car, self.mode)
-                && self.valid(frame, now).is_some()
                 && reply.mode == f32::from(wire)
                 && (-3.5..=2.).contains(&reply.acceleration)
                 && reply.curvature.is_finite()
@@ -405,6 +425,9 @@ impl Parallax {
                 overlay.noo = Some(NooTrace {
                     before: overlay.curvature,
                     active: steering.is_some(),
+                    ready: (usable && self.waits(car))
+                        .then(|| reply.ready(frame.main.frame_id, frame.main.timestamp_eof))
+                        .flatten(),
                 });
                 if let Some(steering) = steering {
                     overlay.curvature = steering as f32;
@@ -593,7 +616,7 @@ mod tests {
     #[test]
     fn each_mode_asks_for_its_own_part_and_keeps_history_otherwise() {
         type Car = fn(car_state::Builder<'_>);
-        let cases: [(i32, Car, Option<f32>); 11] = [
+        let cases: [(i32, Car, Option<f32>); 13] = [
             (0, |_| {}, None),
             (1, |_| {}, Some(1.)),
             (2, |_| {}, Some(2.)),
@@ -605,6 +628,8 @@ mod tests {
             (3, |_| {}, Some(0.)),
             (3, |mut cs| cs.set_parallax_auto_state(CROSSING), Some(2.)),
             (3, |mut cs| cs.set_parallax_auto_state(CURVE), Some(1.)),
+            (3, |mut cs| cs.set_parallax_auto_state(READY), Some(6.)),
+            (3, |mut cs| cs.set_parallax_auto_state(2), Some(0.)),
             (2, |mut cs| cs.set_gear_shifter(GearShifter::Reverse), None),
         ];
         for (i, (mode, car, expected)) in cases.into_iter().enumerate() {
@@ -719,6 +744,57 @@ mod tests {
         let rejected = run(2, 1.);
         assert_eq!((rejected.base, rejected.curvature), (Some(0.01), 0.));
         assert!(rejected.noo.is_some_and(|noo| !noo.active));
+    }
+
+    #[test]
+    fn only_a_fresh_ready_answer_with_noo_publishes_a_forecast_and_never_an_action() {
+        let auto = state(|mut cs| cs.set_parallax_auto_state(READY));
+        let ready = frame(&auto);
+        let mut row = reply(6.);
+        (row.acceleration, row.curvature, row.stop) = (0., 0., 0.);
+        row.scene = [0.; SCENE];
+        let source = ready.main.timestamp_eof - 50_000_000;
+        row.scene[..3].copy_from_slice(&[-1.5, 10., 7.]);
+        row.scene[4] = (ready.main.frame_id - 1) as f32;
+        for (i, shift) in [48, 32, 16, 0].into_iter().enumerate() {
+            row.scene[5 + i] = ((source >> shift) & 65535) as f32;
+        }
+        let now = [NOW - 0.03, NOW];
+        // The standard graph has no second model to agree with.
+        assert!(overlay(3, &ready, row.clone(), now).noo.is_none());
+        row.noo = Some(Corrections {
+            base: None,
+            steering: None,
+        });
+        let out = overlay(3, &ready, row.clone(), now);
+        let mut message = capnp::message::Builder::new_default();
+        let mut model = message.init_root::<event::Builder>().init_model_v2();
+        out.write(model.reborrow(), 0.).unwrap();
+        let model = model.into_reader();
+        assert_eq!(model.get_action().unwrap().get_parallax_mode(), 0);
+        assert!(!model.has_parallax_scene());
+        let forecast = model
+            .get_noo_readout()
+            .unwrap()
+            .get_ready_forecast()
+            .unwrap();
+        assert!(forecast.get_present() && !forecast.get_parked_test());
+        assert_eq!(forecast.get_source_eof(), source);
+        assert_eq!(
+            (
+                forecast.get_accel(),
+                forecast.get_speed3(),
+                forecast.get_speed5()
+            ),
+            (-1.5, 10., 7.)
+        );
+        for none in [
+            overlay(3, &ready, row.clone(), [NOW - 0.051, NOW]),
+            overlay(2, &ready, row.clone(), now),
+            overlay(3, &frame(&state(|_| {})), row, now),
+        ] {
+            assert!(none.noo.unwrap().ready.is_none());
+        }
     }
 
     #[test]

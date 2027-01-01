@@ -163,23 +163,9 @@ impl ManeuverExit {
 fn predicts_braking(velocity: x_y_z_t_data::Reader<'_>, speed: f64) -> Result<bool, Error> {
     let times: Vec<f64> = velocity.get_t()?.iter().map(f64::from).collect();
     let values: Vec<f64> = velocity.get_x()?.iter().map(f64::from).collect();
-    if times.len() != values.len()
-        || times.len() < 3
-        || times[0] != 0.
-        || times[times.len() - 1] < 5.
-        || !times.iter().chain(&values).all(|v| v.is_finite())
-        || times.windows(2).any(|pair| pair[0] >= pair[1])
-        || (values[0] - speed).abs() >= 5. / 3.6
-    {
-        return Ok(false);
-    }
-    // The checks above keep 3 s and 5 s inside the forecast.
-    let loss = |t: f64| {
-        let i = times.partition_point(|&time| time < t);
-        let f = (t - times[i - 1]) / (times[i] - times[i - 1]);
-        values[0] - (values[i - 1] + f * (values[i] - values[i - 1]))
-    };
-    Ok(loss(3.) >= 4. / 3.6 && loss(5.) >= 8. / 3.6)
+    Ok(openpilot_control_policy::parallax::predicts_braking(
+        &times, &values, speed,
+    ))
 }
 
 /// Demands a sustained speed prediction AND an independent target, never a speed drop alone.

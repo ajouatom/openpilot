@@ -1100,6 +1100,20 @@ struct ModelDataV2 {
     parallaxBefore @4 :Float32;
     parallaxAfter @5 :Float32; # before highway lane assist
     parallaxActive @6 :Bool; # readout applied, not controls acceptance
+    # carrot-wip has this at ModelDataV2 @31, which is jetlink here. In this NOO-only
+    # record modelV2 of every other car keeps its bytes.
+    readyForecast @7 :ReadyForecast;
+  }
+
+  # What Parallax would do on the frame before this one while mode 3 only waits (READY).
+  struct ReadyForecast {
+    present @0 :Bool;
+    sourceFrame @1 :UInt32;
+    sourceEof @2 :UInt64;
+    accel @3 :Float32;
+    speed3 @4 :Float32;
+    speed5 @5 :Float32;
+    parkedTest @6 :Bool;
   }
 
   struct ModelRequests {

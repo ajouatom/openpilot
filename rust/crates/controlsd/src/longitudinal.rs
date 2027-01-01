@@ -3,6 +3,7 @@ use crate::{
     config::Config,
     inputs::{Inputs, Parallax},
     parameters::Parameters,
+    ready_follow::{ready_trim, ReadyFollow},
     Error,
 };
 use openpilot_control_policy::{
@@ -29,6 +30,9 @@ pub struct Longitudinal {
     pub correction: f64,
     /// Extra braking of a decel-only Parallax candidate.
     pub parallax_trim: f64,
+    ready: ReadyFollow,
+    /// Extra braking of `ready`.
+    pub ready_trim: f64,
     pub stopping_accel: f64,
     /// Seconds left of the second after the driver released the gas.
     pub recent_gas: f64,
@@ -94,6 +98,8 @@ impl Longitudinal {
             last: 0.,
             correction: 0.,
             parallax_trim: 0.,
+            ready: ReadyFollow::default(),
+            ready_trim: 0.,
             stopping_accel: 0.,
             recent_gas: 0.,
             reads: 0,
@@ -114,6 +120,7 @@ impl Longitudinal {
         self.pid.reset();
         self.correction = 0.;
         self.parallax_trim = 0.;
+        self.ready_trim = 0.;
     }
     fn transition(&mut self, config: &Config, active: bool, input: &Inputs, stop: bool) {
         let cs = &input.car;
@@ -159,6 +166,8 @@ impl Longitudinal {
         parallax: Option<&Parallax>,
         entry: Option<f64>,
     ) -> Result<[f64; 3], Error> {
+        let waits = active && parallax.is_none() && self.recent_gas == 0.;
+        let ready = self.ready.update(input, waits, params);
         self.recent_gas = if input.car.gas {
             1.
         } else {
@@ -263,7 +272,19 @@ impl Longitudinal {
             }
             _ => 0.,
         };
-        let accel = limit_accel(output - self.parallax_trim, limits, &mut self.last);
+        self.ready_trim = match ready {
+            Some(ready)
+                if self.state == State::Pid
+                    && !stop
+                    && entry.is_none()
+                    && (0. ..=0.2).contains(&input.plan_age) =>
+            {
+                ready_trim(self.ready_trim, ready, output, plan.acceleration)
+            }
+            _ => 0.,
+        };
+        let output = output - self.parallax_trim - self.ready_trim;
+        let accel = limit_accel(output, limits, &mut self.last);
         Ok([accel, acceleration, plan.jerk])
     }
 }
@@ -664,6 +685,42 @@ mod tests {
             None,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn a_ready_forecast_trims_the_pid_alone_and_never_a_stop() {
+        use crate::ready_follow::tests::{sample, Mode};
+        let config = hyundai();
+        let new = || Longitudinal::new(&config, &mut NoParams).unwrap();
+        let (mut stock, mut assisted) = (new(), new());
+        let run = |loc: &mut Longitudinal, i: &Inputs, entry, action: Option<&Parallax>| {
+            loc.update(&config, &mut Mode(3), true, i, [-3.5, 2.], action, entry)
+                .unwrap()
+        };
+        for tick in 0..150 {
+            let mut input = sample(1 + tick / 5);
+            input.model.ready.as_mut().unwrap().accel = -2.;
+            let [accel, target, jerk] = run(&mut assisted, &input, None, None);
+            input.model.ready = None;
+            let [plain, same_target, same_jerk] = run(&mut stock, &input, None, None);
+            let trim = ((f64::from(tick) - 49.) * 0.005).clamp(0., 0.35);
+            assert!((plain - trim - accel).abs() < 1e-12, "tick {tick}");
+            assert_eq!((target, jerk), (same_target, same_jerk));
+            assert_eq!(assisted.pid.i, stock.pid.i);
+        }
+        let input = sample(31);
+        run(&mut assisted, &input, Some(-0.3), None);
+        assert_eq!(assisted.ready_trim, 0.);
+        run(&mut assisted, &input, None, None);
+        assert!(assisted.ready_trim > 0.);
+        run(&mut assisted, &input, None, Some(&trimmed(4)));
+        assert_eq!(assisted.ready_trim, 0.);
+        for frame in 32..50 {
+            let mut input = sample(frame);
+            input.longitudinal.stop = true;
+            run(&mut assisted, &input, None, None);
+            assert_eq!(assisted.ready_trim, 0.);
+        }
     }
 
     // test_cruise_coasting.py test_parallax_brake_trim_is_bounded_and_preserves_pid_and_stop
