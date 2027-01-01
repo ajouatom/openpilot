@@ -232,7 +232,14 @@ impl CarrotPlanner {
             std::mem::take(&mut self.traffic_starting_count)
         };
         if count > 0 {
-            self.passed_line = Some(stop_raw);
+            // For 0.7 s after the plan turned into a stop the average still holds the way on
+            // from before, up to 50 m too far: then the nearer of the two. Frozen, the average
+            // is right on the drives, and a nearer line had this same red count again.
+            self.passed_line = Some(if hold_line {
+                stop_raw
+            } else {
+                minimum(stop_raw, self.stop_filter.median()?)
+            });
         }
         self.gas_by_hand =
             if !input.car.gas_pressed || (self.engaged && !input.car.engine_cruise_returns) {
