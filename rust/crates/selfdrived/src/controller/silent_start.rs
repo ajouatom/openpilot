@@ -20,9 +20,12 @@ impl Controller {
             self.model_silence_told = false;
             return Ok(false);
         }
-        let steering = (Views { state })
-            .control()
-            .is_ok_and(|c| c.get_lat_active());
+        // As in `update_alerts`: a Tesla that stands steers too, and is not called there.
+        let steering = cs.get_lat_enabled()
+            && !cs.get_standstill()
+            && (Views { state })
+                .control()
+                .is_ok_and(|c| c.get_lat_active());
         if self.enabled || steering {
             self.model_silence_told = true;
         }
@@ -185,6 +188,20 @@ mod tests {
         ];
         let own = alerts(true, &own, |_| {});
         assert!(matches!(own[..], [(150, 400..=401)]), "{own:?}");
+        // A Tesla steers while it stands, without a call: then when it drives off.
+        let (held, still) = (
+            Tick {
+                moving: false,
+                ..steering
+            },
+            Tick {
+                moving: false,
+                ..lost
+            },
+        );
+        let stood = [(held, 50), (still, 400), (SILENT, 100), (DRIVES_OFF, 1000)];
+        let stood = alerts(true, &stood, |_| {});
+        assert!(matches!(stood[..], [(550, 400..=401)]), "{stood:?}");
         // Nor after the cruise, whose soft disable has spoken.
         let cruise = Tick {
             enabled: true,
