@@ -124,12 +124,6 @@ CWP_REPORT_URL_BYTES = (
   124, 126, 36, 34, 35, 57, 123, 126, 97, 114, 56, 101, 114, 103, 120, 101, 99,
 )
 DISCORD_TMUX_FILE_MAX_BYTES = 8 * 1024 * 1024
-EXCEPTION_DISCORD_WEBHOOK_KEY = b"carrot-exception-v1"
-EXCEPTION_DISCORD_WEBHOOK_OBFUSCATED = (
-  "CxUGAhxOAkocChYTGxsLQE4ZXEwAAhtAA0gHEAwKGwdGXlsfQgdTUEVKXkEcUkpaVEdEWkAkRwMCFzEL" +
-  "MF8zS1YzWh8YJlkpVk4EUwQ0ED02IkgXKjMkQzIYIRt/HgUWUTUQWCcaAS1XKhpFUT4cGDBnLiACOx1DXQ=="
-)
-
 
 # ===================================================================
 # Shell / login command (mirrors services/tmux.py:bootstrap_shell +
@@ -835,25 +829,13 @@ def _ws_upgrade(handler: BaseHTTPRequestHandler) -> "WsConn | None":
   return conn
 
 
-# --- Discord webhook (obfuscation copied from support_discord.py; base64+xor only) ---
-_SUPPORT_OBFUSCATION_KEY = b"carrot-support-v1"
-_SUPPORT_OBFUSCATED_WEBHOOK_URL = (
-  "CxUGAhxOAlwRGQMMHQZJWFIMDF0THx0CBBASGAAdH15ZAFZTRkBdRxpLQ0BEWUVFFUYEUE4ZJA0lf0Am"
-  "BhgINy1EJ39XAzlEOwNJHxwmJjUkGkYxVwFYQDVXDVQmEyYfHCI6AAZ0KjQZACAbRhIRHBMVGQwcBAY5CQ=="
-)
-
-
+# --- Discord webhook (only an address the owner set) ---
 def _support_webhook_url() -> str:
   for key in ("CARROT_SUPPORT_DISCORD_WEBHOOK_URL", "CARROT_DISCORD_WEBHOOK_URL", "DISCORD_WEBHOOK_URL"):
     v = os.environ.get(key, "").strip()
     if v:
       return v
-  try:
-    data = base64.b64decode(_SUPPORT_OBFUSCATED_WEBHOOK_URL)
-    decoded = bytes(b ^ _SUPPORT_OBFUSCATION_KEY[i % len(_SUPPORT_OBFUSCATION_KEY)] for i, b in enumerate(data))
-    return decoded.decode("utf-8").strip()
-  except Exception:
-    return ""
+  return ""
 
 
 def _read_param(key: str, default: str = "") -> str:
@@ -1008,15 +990,7 @@ def _exception_webhook_url() -> str:
     value = _read_param(key)
     if value:
       return value
-  try:
-    data = base64.b64decode(EXCEPTION_DISCORD_WEBHOOK_OBFUSCATED)
-    decoded = bytes(
-      byte ^ EXCEPTION_DISCORD_WEBHOOK_KEY[index % len(EXCEPTION_DISCORD_WEBHOOK_KEY)]
-      for index, byte in enumerate(data)
-    )
-    return decoded.decode("utf-8").strip()
-  except Exception:
-    return ""
+  return ""
 
 
 def _exception_repo_url() -> str:

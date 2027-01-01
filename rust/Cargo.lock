@@ -2749,7 +2749,6 @@ dependencies = [
 name = "openpilot-dashcam-upload"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
  "chrono",
  "openpilot-logging",
  "openpilot-params",

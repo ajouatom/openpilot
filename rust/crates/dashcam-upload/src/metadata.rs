@@ -1,5 +1,4 @@
 use crate::{report, Error};
-use base64::Engine;
 use openpilot_logging::producer::Logger;
 use openpilot_params::Params;
 use openpilot_web_upload::{Environment, Fields, Value as WireValue};
@@ -12,8 +11,6 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-
-include!(concat!(env!("OUT_DIR"), "/source_defaults.rs"));
 
 pub(crate) fn strip(value: &str) -> &str {
     value.trim_matches(|character: char| {
@@ -120,69 +117,6 @@ pub fn upload_metadata(
 ) -> Value {
     json!({"carName":param_text(params,"CarName","none",logger),"dongleId":param_text(params,"DongleId","unknown",logger),"serial":device_serial(params,environment,serial,logger),"branch":git_text(repo,&["branch","--show-current"],"unknown"),"commit":git_text(repo,&["rev-parse","--short","HEAD"],"unknown"),"commitDate":git_text(repo,&["show","-s","--date=format:%Y-%m-%d %H:%M:%S","--format=%cd","HEAD"],"unknown")})
 }
-pub fn decode_obfuscated(value: &str, key: &str) -> String {
-    if key.is_empty() {
-        return String::new();
-    }
-    let value = strip(value);
-    if !value.is_ascii() {
-        return String::new();
-    }
-    let padded = format!("{value}{}", "=".repeat((4 - value.len() % 4) % 4));
-    let (mut clean, mut pads, mut complete) = (Vec::new(), 0usize, false);
-    for byte in padded.bytes() {
-        let position = clean.len() % 4;
-        if byte == b'=' {
-            pads += 1;
-            if position >= 2 && position + pads >= 4 {
-                complete = true;
-                break;
-            }
-        } else if byte.is_ascii_alphanumeric() || b"+/-_".contains(&byte) {
-            pads = 0;
-            clean.push(match byte {
-                b'-' => b'+',
-                b'_' => b'/',
-                byte => byte,
-            });
-        }
-    }
-    if !complete && clean.len() % 4 != 0 {
-        return String::new();
-    }
-    let config = base64::engine::GeneralPurposeConfig::new()
-        .with_decode_padding_mode(base64::engine::DecodePaddingMode::Indifferent)
-        .with_decode_allow_trailing_bits(true);
-    let engine = base64::engine::GeneralPurpose::new(&base64::alphabet::STANDARD, config);
-    let Ok(bytes) = engine.decode(clean) else {
-        return String::new();
-    };
-    let decoded = bytes
-        .iter()
-        .enumerate()
-        .map(|(i, byte)| byte ^ key.as_bytes()[i % key.len()])
-        .collect::<Vec<_>>();
-    let mut output = String::new();
-    let mut remaining = decoded.as_slice();
-    loop {
-        match std::str::from_utf8(remaining) {
-            Ok(text) => {
-                output.push_str(text);
-                break;
-            }
-            Err(error) => {
-                if let Ok(text) = std::str::from_utf8(&remaining[..error.valid_up_to()]) {
-                    output.push_str(text);
-                }
-                let Some(length) = error.error_len() else {
-                    break;
-                };
-                remaining = &remaining[error.valid_up_to() + length..];
-            }
-        }
-    }
-    strip(&output).into()
-}
 pub fn webhook_url(
     params: Option<&Params>,
     environment: &BTreeMap<String, String>,
@@ -208,15 +142,8 @@ pub fn webhook_url(
             return value;
         }
     }
-    if environment
-        .get("CARROT_DISCORD_WEBHOOK_DISABLE")
-        .is_some_and(|value| {
-            ["1", "true", "yes", "on"].contains(&strip(value).to_lowercase().as_str())
-        })
-    {
-        return String::new();
-    }
-    decode_obfuscated(DEFAULT_WEBHOOK, DEFAULT_KEY)
+    // No built-in destination: links leave only to an address the owner set.
+    String::new()
 }
 pub fn fields(value: &Value) -> Result<Fields, Error> {
     serde_json::from_value::<WireValue>(value.clone())
@@ -284,4 +211,26 @@ pub fn runtime_paths() -> (PathBuf, PathBuf) {
     let data =
         env::var_os("CARROT_DATA_DIR").map_or_else(|| PathBuf::from("/data/carrot"), PathBuf::from);
     (repo, data.join("state/web_settings.json"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn links_go_only_to_an_address_the_owner_set() {
+        let mut logger = openpilot_logging::producer::Factory::for_runtime()
+            .unwrap()
+            .logger();
+        let mut environment = BTreeMap::new();
+        assert_eq!(webhook_url(None, &environment, &mut logger), "");
+        environment.insert(
+            "DISCORD_WEBHOOK_URL".into(),
+            " https://example.invalid/x ".into(),
+        );
+        assert_eq!(
+            webhook_url(None, &environment, &mut logger),
+            "https://example.invalid/x"
+        );
+    }
 }

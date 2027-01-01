@@ -42,8 +42,8 @@ fn only_a_session_address_counts() {
 }
 
 #[test]
-fn the_previous_channel_is_still_a_usable_address() {
-    assert!(webhook::unmask(CHANNEL, MASK).is_some_and(|url| webhook::is_discord(&url)));
+fn a_device_without_a_set_address_announces_nothing() {
+    assert!(!Remote::device(&folder(), false).announces());
 }
 
 #[test]

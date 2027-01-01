@@ -39,7 +39,6 @@ impl Settings {
             "SERIAL",
             "CARROT_DISCORD_WEBHOOK_URL",
             "DISCORD_WEBHOOK_URL",
-            "CARROT_DISCORD_WEBHOOK_DISABLE",
             "CARROT_WEB_UPLOAD_CONCURRENCY",
         ]
         .into_iter()

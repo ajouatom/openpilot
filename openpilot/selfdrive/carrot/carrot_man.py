@@ -1,6 +1,5 @@
 import hashlib
 import errno
-import base64
 import json
 import math
 import os
@@ -76,12 +75,6 @@ CARROT_CAN_ERROR_TMUX_DELAY_SECONDS = float(os.environ.get("CARROT_CAN_ERROR_TMU
 CARROT_EXCEPTION_UPLOAD_RETRY_SECONDS = 60.0
 CARROT_EXCEPTION_TMUX_REASONS = ("exception", "log", "tmux_send", "can_error", "spi_error", "egpu_error")
 DISCORD_TMUX_FILE_MAX_BYTES = 8 * 1024 * 1024
-EXCEPTION_DISCORD_WEBHOOK_KEY = b"carrot-exception-v1"
-EXCEPTION_DISCORD_WEBHOOK_OBFUSCATED = (
-  "CxUGAhxOAkocChYTGxsLQE4ZXEwAAhtAA0gHEAwKGwdGXlsfQgdTUEVKXkEcUkpaVEdEWkAkRwMCFzEL"
-  "MF8zS1YzWh8YJlkpVk4EUwQ0ED02IkgXKjMkQzIYIRt/HgUWUTUQWCcaAS1XKhpFUT4cGDBnLiACOx1DXQ=="
-)
-
 
 def limit_route_points(points, max_points=NAVI_ROUTE_MAX_POINTS):
     if max_points <= 0:
@@ -926,17 +919,6 @@ class CarrotMan:
     except Exception:
       return default
 
-  def _decode_tmux_discord_webhook_url(self):
-    try:
-      data = base64.b64decode(EXCEPTION_DISCORD_WEBHOOK_OBFUSCATED)
-      decoded = bytes(
-        byte ^ EXCEPTION_DISCORD_WEBHOOK_KEY[index % len(EXCEPTION_DISCORD_WEBHOOK_KEY)]
-        for index, byte in enumerate(data)
-      )
-      return decoded.decode("utf-8").strip()
-    except Exception:
-      return ""
-
   def _tmux_discord_webhook_url(self):
     disabled = os.environ.get("CARROT_EXCEPTION_DISCORD_WEBHOOK_DISABLE", "").strip().lower()
     if disabled in ("1", "true", "yes", "on"):
@@ -957,7 +939,7 @@ class CarrotMan:
       value = self._param_text(key)
       if value:
         return value
-    return self._decode_tmux_discord_webhook_url()
+    return ""
 
   def _github_repo_url(self):
     remote = self._param_text("GitRemote")

@@ -14,7 +14,7 @@ from aiohttp import web, WSMsgType
 
 from ..config import WEB_DIR
 from ..terminal_commands import translate_meta_command
-from .support_discord import send_support_webhook, support_metadata
+from .support_discord import send_support_webhook, support_discord_webhook_url, support_metadata
 from .terminal_pty import PTY_SESSION
 from .support_tunnel import TunnelHandle, cloudflared_status, start_quick_tunnel
 
@@ -266,7 +266,8 @@ class SupportTerminalManager:
         return self.snapshot(None)
       if session.expires_at > 0:
         session.expiry_task = asyncio.create_task(self._expiry_loop(session))
-      await self._set_status(session, "Sending Carrot server notification")
+      if support_discord_webhook_url():
+        await self._set_status(session, "Sending Carrot server notification")
       metadata = await asyncio.to_thread(support_metadata)
       if await self._abort_if_not_current(session):
         return self.snapshot(None)

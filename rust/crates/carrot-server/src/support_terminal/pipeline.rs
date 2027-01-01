@@ -127,8 +127,10 @@ impl Context {
             return Ok(());
         }
         self.event(Event::Expiry(Rc::clone(session)))?;
-        self.detail(session, "Sending Carrot server notification")
-            .await;
+        if webhook::configured() {
+            self.detail(session, "Sending Carrot server notification")
+                .await;
+        }
         let metadata = metadata::collect(
             &self.config.repository,
             self.config.params.clone(),

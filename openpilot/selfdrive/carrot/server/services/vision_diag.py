@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import json
 import os
 import platform
@@ -15,7 +14,6 @@ from typing import Any
 
 from aiohttp import ClientSession, ClientTimeout, FormData
 
-from ..config import VISION_DIAG_DEFAULT_DISCORD_KEY, VISION_DIAG_DEFAULT_DISCORD_WEBHOOK
 from .params import HAS_PARAMS, Params
 from .vision_test import LOG_PATH as VISION_TEST_LOG_PATH
 from .vision_test import get_status as get_vision_test_status
@@ -61,19 +59,6 @@ _JOURNAL_TERMS = (
 def _trim_text(value: Any, limit: int = TEXT_LINE_LIMIT) -> str:
   text = str(value or "").replace("\x00", " ")
   return text if len(text) <= limit else f"{text[:limit]}..."
-
-
-def _decode_obfuscated(value: str, key: str) -> str:
-  try:
-    token = str(value or "").strip()
-    key_bytes = str(key or "").encode("utf-8")
-    if not token or not key_bytes:
-      return ""
-    raw = base64.urlsafe_b64decode(token + "=" * (-len(token) % 4))
-    decoded = bytes(raw[i] ^ key_bytes[i % len(key_bytes)] for i in range(len(raw)))
-    return decoded.decode("utf-8", errors="ignore").strip()
-  except Exception:
-    return ""
 
 
 def _param_text(params: Any, key: str, default: str = "") -> str:
@@ -157,9 +142,7 @@ def vision_diag_discord_webhook_url(params: Any | None = None) -> str:
     value = _param_text(params, key, "")
     if value:
       return value
-  if os.environ.get("CARROT_VISION_DIAG_DISCORD_WEBHOOK_DISABLE", "").strip().lower() in {"1", "true", "yes", "on"}:
-    return ""
-  return _decode_obfuscated(VISION_DIAG_DEFAULT_DISCORD_WEBHOOK, VISION_DIAG_DEFAULT_DISCORD_KEY)
+  return ""
 
 
 def record_stream_proxy_event(event: dict[str, Any]) -> None:

@@ -21,7 +21,6 @@ regex = "1"
 percent-encoding = "2"
 chrono = "0.4"
 uuid = { version = "1", features = ["v4"] }
-base64 = "0.22"
 rustix = { version = "1", features = ["time","process"] }
 
 [dev-dependencies]

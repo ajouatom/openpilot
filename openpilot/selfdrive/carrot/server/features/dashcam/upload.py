@@ -1,4 +1,3 @@
-import base64
 import os
 import subprocess
 from typing import Any
@@ -8,7 +7,6 @@ from aiohttp import ClientSession, ClientTimeout
 from openpilot.system.hardware import HARDWARE
 from openpilot.selfdrive.carrot.web_upload import web_upload_settings
 
-from ...config import DASHCAM_DEFAULT_DISCORD_KEY, DASHCAM_DEFAULT_DISCORD_WEBHOOK
 from ...services.dashcam_upload_report import (
   discord_content,
   upload_message_lines as upload_message_lines,
@@ -87,19 +85,6 @@ def current_upload_metadata() -> dict[str, str]:
   return upload_metadata(Params() if HAS_PARAMS else None)
 
 
-def decode_obfuscated(value: str, key: str) -> str:
-  try:
-    token = str(value or "").strip()
-    key_bytes = str(key or "").encode("utf-8")
-    if not token or not key_bytes:
-      return ""
-    raw = base64.urlsafe_b64decode(token + "=" * (-len(token) % 4))
-    decoded = bytes(raw[i] ^ key_bytes[i % len(key_bytes)] for i in range(len(raw)))
-    return decoded.decode("utf-8", errors="ignore").strip()
-  except Exception:
-    return ""
-
-
 def discord_webhook_url(params: Any) -> str:
   for key in ("CARROT_DISCORD_WEBHOOK_URL", "DISCORD_WEBHOOK_URL"):
     value = os.environ.get(key, "").strip()
@@ -109,9 +94,7 @@ def discord_webhook_url(params: Any) -> str:
     value = param_text(params, key, "")
     if value:
       return value
-  if os.environ.get("CARROT_DISCORD_WEBHOOK_DISABLE", "").strip().lower() in {"1", "true", "yes", "on"}:
-    return ""
-  return decode_obfuscated(DASHCAM_DEFAULT_DISCORD_WEBHOOK, DASHCAM_DEFAULT_DISCORD_KEY)
+  return ""
 
 
 async def send_discord_webhook(url: str, payload: dict[str, Any]) -> dict[str, Any]:

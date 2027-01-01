@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import base64
 import os
 import socket
 import subprocess
@@ -16,31 +15,12 @@ try:
 except Exception:
   HARDWARE = None
 
-_OBFUSCATION_KEY = b"carrot-support-v1"
-_OBFUSCATED_WEBHOOK_URL = (
-  "CxUGAhxOAlwRGQMMHQZJWFIMDF0THx0CBBASGAAdH15ZAFZTRkBdRxpLQ0BEWUVFFUYEUE4ZJA0lf0Am"
-  "BhgINy1EJ39XAzlEOwNJHxwmJjUkGkYxVwFYQDVXDVQmEyYfHCI6AAZ0KjQZACAbRhIRHBMVGQwcBAY5CQ=="
-)
-
-
-def _decode_obfuscated_webhook_url() -> str:
-  try:
-    data = base64.b64decode(_OBFUSCATED_WEBHOOK_URL)
-    decoded = bytes(
-      byte ^ _OBFUSCATION_KEY[index % len(_OBFUSCATION_KEY)]
-      for index, byte in enumerate(data)
-    )
-    return decoded.decode("utf-8").strip()
-  except Exception:
-    return ""
-
-
 def support_discord_webhook_url() -> str:
   for key in ("CARROT_SUPPORT_DISCORD_WEBHOOK_URL", "CARROT_DISCORD_WEBHOOK_URL", "DISCORD_WEBHOOK_URL"):
     value = os.environ.get(key, "").strip()
     if value:
       return value
-  return _decode_obfuscated_webhook_url()
+  return ""
 
 
 def _repo_dir() -> str:

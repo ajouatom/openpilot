@@ -7,8 +7,6 @@ use openpilot_dashcam_upload::metadata;
 use openpilot_params::Params;
 use std::time::Duration;
 
-include!(concat!(env!("OUT_DIR"), "/vision_diag_defaults.rs"));
-
 pub(super) struct Upload {
     pub bundle: String,
     pub filename: String,
@@ -70,17 +68,8 @@ fn url(params: Option<&Params>) -> Result<String, Error> {
             return Ok(value);
         }
     }
-    let disabled = std::env::var("CARROT_VISION_DIAG_DISCORD_WEBHOOK_DISABLE").unwrap_or_default();
-    if matches!(
-        disabled
-            .trim_matches(crate::tools::text::whitespace)
-            .to_lowercase()
-            .as_str(),
-        "1" | "true" | "yes" | "on"
-    ) {
-        return Ok(String::new());
-    }
-    Ok(metadata::decode_obfuscated(DEFAULT_WEBHOOK, DEFAULT_KEY))
+    // No built-in destination: reports leave only to an address the owner set.
+    Ok(String::new())
 }
 fn result(files: &Files, outcome: Result<u16, String>, source: &str) -> Value {
     let mut fields = vec![
@@ -148,6 +137,7 @@ pub(super) async fn send(config: Config, history: History, input: Upload) -> Res
             ("configured", Value::Bool(false)),
             ("ok", Value::Bool(false)),
             ("skipped", Value::Bool(true)),
+            ("error", Value::text("Discord webhook is not configured")),
         ]));
     }
     if !url.starts_with("http://") && !url.starts_with("https://") {
@@ -208,4 +198,12 @@ pub(super) async fn send(config: Config, history: History, input: Upload) -> Res
         }
         Err(error) => result(&files, Err(error.to_string()), &input.source),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn nothing_is_configured_until_the_owner_names_an_address() {
+        assert!(super::url(None).unwrap().is_empty());
+    }
 }

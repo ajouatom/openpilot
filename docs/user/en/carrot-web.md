@@ -266,7 +266,7 @@ Terminal commands run immediately on the device and can have a much wider impact
 1. Enter a short symptom note.
 2. Choose only the required duration—normally 15 minutes, 30 minutes, or one hour.
 3. Prefer `Approve each` for command permission.
-4. Send the support link and PIN only to the designated helper.
+4. The support link and PIN are not sent anywhere automatically. Pass what the screen shows to the designated helper only. They are also posted to Discord only if you set a webhook address yourself.
 5. Read every command shown on the device and approve only what is required.
 6. Select `Stop` as soon as support is complete.
 
