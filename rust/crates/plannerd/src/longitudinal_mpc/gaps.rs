@@ -44,7 +44,7 @@ fn danger_factors(
         return [LEAD_DANGER; 13];
     }
     let trust = minimum(input.track_frames[0] as f64 / trajectory::TRUST_FRAMES, 1.);
-    let closing = clip((-lead.v_rel - 0.5) / 1.5, 0., 1.) * trust;
+    let closing = clip((-lead.v_rel - 0.1) / 0.7, 0., 1.) * trust;
     std::array::from_fn(|i| {
         let ratio = trajectory::stopped_equivalence(trajectory[i][1]) / safe[i];
         let primary =
@@ -375,7 +375,7 @@ mod tests {
                     radar: true,
                     radar_track_id: 7,
                     v_lead: 15.,
-                    v_rel: -2.,
+                    v_rel: -1.,
                     ..Lead::default()
                 },
                 source: MpcSource::Lead0,
@@ -408,8 +408,8 @@ mod tests {
         near(factors(|s| s.input.track_frames[0] = 30), 0.85);
         near(factors(|s| s.input.track_frames[0] = 600), 0.9);
         near(factors(|s| s.lead.d_path = -1.), 0.9);
-        near(factors(|s| s.lead.v_rel = -1.25), 0.85);
-        near(factors(|s| s.lead.v_rel = -0.5), 0.8);
+        near(factors(|s| s.lead.v_rel = -0.45), 0.85);
+        near(factors(|s| s.lead.v_rel = -0.1), 0.8);
         near(factors(|s| (s.speed, s.safe) = (5., 50.)), 0.82);
         let unchanged: [fn(&mut Scene<'_>); 24] = [
             |s| s.input.moving_lead_enabled = false,
