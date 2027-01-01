@@ -50,7 +50,7 @@ mod tests {
     /// The short path of the merged warp kernel is only for this matrix, and the daemon sends no other one.
     #[test]
     fn merged_warp_kernel_compares_with_the_matrix_of_this_camera() -> Result<(), Error> {
-        let source = include_str!("../../../tools/model_export/merged/dm_fixed_y.cl");
+        let source = include_str!("../../../tools/model_export/merged/warp16.cl");
         for (index, value) in driver_transform([1344, 760])?.into_iter().enumerate() {
             let read = format!("as_uint(data1_9[{index}])");
             let expected = match value.to_bits() {

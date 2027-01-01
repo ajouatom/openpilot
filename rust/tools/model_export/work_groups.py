@@ -2,7 +2,7 @@
 
 tune() edits a graph just before it is written or installed. A size applies only to the exact kernel it was
 measured on (OpenCL source, compiled binary, total work items); any other kernel keeps the size it has. A merged
-kernel applies only to the exact graph it was proven on. work_group_proof.py holds the proof.
+or replaced kernel applies only to the exact graph it was proven on. work_group_proof.py holds the proof.
 Standard library only: device_build.sh runs this file on the comma to tune the unpacked model bundles.
 """
 from __future__ import annotations
@@ -25,6 +25,16 @@ MERGED = {
         "global": [3072, 2, 1], "local": [64, 1, 1]},
     "02c6d2484446e39237bd007ab62d96b12d1bd1c9e65a46f36b324f28ca91bf5a": {  # driver monitoring, 1344x760
         "name": "dm_fixed_y", "call": 1, "redundant": [], "views": [4, 5, 0], "global": [45, 480, 1], "local": [32, 2, 1]},
+}
+# sha256 of the graph.json that the steps above give -> kernel number, the kernel that takes its place in all its calls
+REPLACED = {
+    "492f870ff0d5a8f9c0687aab86e3800c5a1f28fb67796d404dfb6489256b4473": {  # driver monitoring, 1344x760
+        1: {"name": "pack16", "global": [3, 480, 1], "local": [30, 2, 1]},  # 16 pixels an item
+        29: {"name": "gm_driver_29", "global": [60, 1, 1], "local": [64, 1, 1]},  # four rows a group
+        31: {"name": "gm_driver_31", "global": [32, 1, 1], "local": [64, 1, 1]},
+        # same machine code; it declares the branch stack of 6 it needs, not 4, so items may share a group
+        49: {"name": "r_553_8_4_8_8_8_4_8_8_4_4_4_4_4_4_4_4_4_4", "global": [7, 1, 1], "local": [79, 1, 1]},
+        50: {"name": "warp16", "global": [3, 480, 1], "local": [32, 2, 1]}},  # instead of dm_fixed_y
 }
 
 
@@ -63,7 +73,18 @@ def tune(manifest: bytes, sources: list[str]) -> tuple[bytes, dict[str, bytes]]:
             entry["end"] -= sum(i < entry["end"] for i in merged["redundant"])
         graph["calls"] = [call for i, call in enumerate(graph["calls"]) if i not in merged["redundant"]]
         changed = True
-    return ((json.dumps(graph, indent=2) + "\n").encode() if changed else manifest), files
+    result = (json.dumps(graph, indent=2) + "\n").encode() if changed else manifest
+    replaced = REPLACED.get(sha256(result))
+    if replaced:
+        for index, new in replaced.items():
+            binary = (HERE / "merged" / f"{new['name']}.bin").read_bytes()
+            files |= {f"kernel-{index}.bin": binary, f"kernel-{index}.cl": (HERE / "merged" / f"{new['name']}.cl").read_bytes()}
+            graph["kernels"][index].update(name=new["name"], binary_sha256=sha256(binary), binary_bytes=len(binary))
+            for call in graph["calls"]:
+                if call.get("kernel") == index:
+                    call.update({"global": new["global"], "local": new["local"]})
+        result = (json.dumps(graph, indent=2) + "\n").encode()
+    return result, files
 
 
 def save(path: Path, data: bytes) -> None:
@@ -86,7 +107,8 @@ def install(root: Path) -> bool:
 
     The runtime trusts current.json -> index.json -> graph.json by hash, so the copy is complete on disk before
     current.json moves to it. A failure leaves the catalog on the bundles it had. tuned.json remembers the shipped
-    generation, so a later version of the tables starts from that one and can also take a change back.
+    generation, so a later version of the tables starts from that one and can also take a change back. It moves
+    before current.json and holds for the generation on both sides of that, so a power cut between them loses nothing.
     """
     def verified(path: Path, digest: str) -> bytes:
         data = path.read_bytes()
@@ -96,7 +118,7 @@ def install(root: Path) -> bool:
 
     current = before = json.loads((root / "current.json").read_bytes())["generation"]
     record = root / "tuned.json"
-    if record.exists() and (last := json.loads(record.read_bytes()))["to"] == current:
+    if record.exists() and current in ((last := json.loads(record.read_bytes()))["to"], last.get("was")):
         before = last["from"]
     source = root / before
     index = json.loads(verified(source / "index.json", before))
@@ -127,7 +149,7 @@ def install(root: Path) -> bool:
             if (root / after).exists():
                 (root / after).rename(Path(temporary) / "old")
             stage.rename(root / after)
-            save(Path(temporary) / "tuned.json", (json.dumps({"from": before, "to": after}, sort_keys=True) + "\n").encode())
+            save(Path(temporary) / "tuned.json", (json.dumps({"from": before, "to": after, "was": current}, sort_keys=True) + "\n").encode())
             os.replace(Path(temporary) / "tuned.json", record)
             sync(root)
         save(Path(temporary) / "current.json", (json.dumps({"version": 1, "generation": after}, sort_keys=True) + "\n").encode())
