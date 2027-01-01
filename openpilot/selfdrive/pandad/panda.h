@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <ctime>
 #include <functional>
@@ -37,9 +38,11 @@ struct __attribute__((packed)) can_header {
 };
 
 struct can_frame {
-  long address;
-  std::string dat;
-  long src;
+  uint32_t address;
+  uint8_t src;
+  uint8_t len;
+  // Own the payload across reads and buffer compaction without allocating per CAN FD frame.
+  std::array<uint8_t, 64> dat;
 };
 
 
