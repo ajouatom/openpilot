@@ -29,7 +29,7 @@ Change these values in **Carrot Web → Settings → Driving control → Buttons
 
 ### Restoring defaults
 
-`Default` and the full reset bring back the values of a fresh installation. A device that was reset by an earlier web may still store `0` for `CruiseButtonTest1`–`3`, which stops the buttons sent to stock cruise. Stored values never change by themselves, so press `Default` again.
+`Default` and the full reset bring back the values of a fresh installation. A device that was reset by an earlier web may still store `0` for `CruiseButtonTest1`–`3`, which stops the buttons sent to stock cruise. Stored values never change by themselves, so press `Default` at each of the three.
 
 <a id="button-modes"></a>
 ## 1. Button modes

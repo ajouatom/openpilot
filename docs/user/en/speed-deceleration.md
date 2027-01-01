@@ -386,7 +386,7 @@ This is not curve-only. It applies the driving model's `desiredVelocity` to crui
 | Negative | Directly overwrite set speed with the calculated ceiling |
 
 > [!WARNING]
-> A negative value is a strong continuous overwrite, not a “deceleration only” switch. Without a valid road limit, the ceiling can become zero. Leave it at `0` unless you fully understand the input path and behavior.
+> A negative value is a strong continuous overwrite, not a “deceleration only” switch. Without a known road limit, the model speed applies as it is. Leave it at `0` unless you fully understand the input path and behavior.
 
 For isolated tuning, start with mode 1 and `ApplyModelSpeed=0`; adjust the curve factor, then the floor, and then check route-turn control. Test `ApplyModelSpeed` separately because it changes cruise set speed.
 
