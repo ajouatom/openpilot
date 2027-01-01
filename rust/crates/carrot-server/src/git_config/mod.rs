@@ -5,7 +5,7 @@ mod shallow;
 mod text;
 mod upstream;
 
-pub use shallow::{fetch_all_commands, fetch_branch_commands, server_refs};
+pub use shallow::{branches_at, fetch_all_commands, fetch_branch_commands, server_refs};
 
 use crate::Error;
 use std::{os::fd::BorrowedFd, path::Path};

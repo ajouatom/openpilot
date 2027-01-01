@@ -48,6 +48,7 @@ pub struct Status {
     pub meta: Meta,
     pub off_route: bool,
     pub guidance_active: bool,
+    pub route_present: bool,
 }
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -378,6 +379,11 @@ impl NavigationRuntime {
             },
             off_route,
             guidance_active,
+            route_advertised: payload
+                .navigation_status
+                .meta
+                .present
+                .then_some(guidance_active && payload.navigation_status.route_present),
             status_present: payload.navigation_status.meta.present,
             status_received_mono_s: payload.navigation_status.meta.present.then_some(times[7]),
             position_present: position,

@@ -87,6 +87,7 @@ pub fn read(value: carrot_navi_state::Reader<'_>) -> Result<Payload, Error> {
             meta: meta(status.get_meta()?),
             off_route: status.get_off_route(),
             guidance_active: status.get_guidance_active(),
+            route_present: status.get_route_present(),
         },
         lane_current: Lane {
             meta: meta(lane.get_meta()?),

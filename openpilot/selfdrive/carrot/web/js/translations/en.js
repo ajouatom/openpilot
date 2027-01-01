@@ -1535,7 +1535,6 @@ window.CarrotTranslations.register("en", {
     update_ago_minutes: "{m}m {s}s ago",
     update_ago_seconds: "{s}s ago",
     update_ago_now: "just now",
-    git_reset_head_prompt: "Select reset mode based on HEAD.",
     carrot_vision_enabled_inactive: "Enable Carrot Vision in settings.",
     carrot_vision_enabled_check_failed: "Could not check the Carrot Vision setting.",
     waiting_model: "waiting modelV2...",

@@ -32,6 +32,10 @@ pub const HOLD_MAX_S: f64 = 300.;
 const SEEN: usize = 16;
 /// Only a turn this close is kept when the app drops it.
 pub const LATCH_M: f64 = 80.;
+/// How long the app must say that no route is guided before a turn is let go.
+/// It resends its items every second, one after the other, so a single odd
+/// message at a red light cannot cost the turn.
+const ROUTE_OVER_S: f64 = 1.;
 /// The app may move on this close to the turn (or once past it).
 pub const PASS_M: f64 = 10.;
 
@@ -43,6 +47,8 @@ pub struct GuidanceHold {
     /// The near turn being kept: the snapshot that last had it, the odometer
     /// when that turn was received, and its distance then.
     latch: Option<Latch>,
+    /// Since when the app says that no route is guided.
+    route_over: Option<f64>,
 }
 
 #[derive(Debug)]
@@ -80,8 +86,13 @@ impl GuidanceHold {
             return false;
         };
         let key = receipt.to_bits();
-        let at = match self.seen.iter().find(|(k, _)| *k == key) {
-            Some(&(_, at)) => at,
+        let known = self.seen.iter().position(|(k, _)| *k == key);
+        let at = match known.and_then(|index| self.seen.remove(index)) {
+            Some(entry) => {
+                // Keep a receipt still in use, preserving its original odometer.
+                self.seen.push_back(entry);
+                entry.1
+            }
             None => {
                 if self.seen.len() == SEEN {
                     self.seen.pop_front();
@@ -116,6 +127,16 @@ impl GuidanceHold {
         if candidate.control.off_route {
             self.latch = None;
             return;
+        }
+        // The driver ended the route, or arrived: the app goes on with limits
+        // and position only, and the turn is not one it lost by a phone jump.
+        if candidate.control.route_advertised == Some(false) && !candidate.control.route_present {
+            if now - *self.route_over.get_or_insert(now) >= ROUTE_OVER_S {
+                self.latch = None;
+                return;
+            }
+        } else {
+            self.route_over = None;
         }
         if self.latch.as_ref().is_some_and(|l| {
             l.kept.source != candidate.source
@@ -191,7 +212,8 @@ impl GuidanceHold {
         }
         if k.position_present {
             c.position_present = true;
-            c.position_received_mono_s = receipt;
+            // Holding a turn does not turn the old position into a new GPS fix.
+            c.position_received_mono_s = k.position_received_mono_s;
             c.position_latitude = k.position_latitude;
             c.position_longitude = k.position_longitude;
             c.position_heading_deg = k.position_heading_deg;
@@ -394,6 +416,19 @@ mod tests {
     }
 
     #[test]
+    fn other_updates_do_not_rearm_a_limit_that_was_passed() {
+        let mut hold = GuidanceHold::default();
+        for step in 0..50 {
+            hold.set_odometer(Some(f64::from(step) * 10.));
+            let now = 1. + f64::from(step);
+            // A moving guidance item, unchanged speed item, selection order.
+            assert!(hold.holds(now, Some(now)));
+            assert_eq!(hold.near(Some(1.)), step < 5, "step {step}");
+        }
+        assert!(hold.near(Some(51.)));
+    }
+
+    #[test]
     fn bounded_in_time_and_off_without_an_odometer() {
         let mut hold = GuidanceHold::default();
         hold.set_odometer(Some(5.));
@@ -403,6 +438,28 @@ mod tests {
         assert!(!hold.holds(20., Some(0.)), "no odometer");
         hold.set_odometer(Some(5.));
         assert!(!hold.holds(20., None), "never received");
+    }
+
+    #[test]
+    fn holding_a_turn_does_not_renew_the_position() {
+        let mut hold = GuidanceHold::default();
+        hold.set_odometer(Some(100.));
+        let mut before = snap(1, 10., Some((12, 29.)), f64::default());
+        before.control.position_received_mono_s = Some(9.);
+        assert!(hold.holds(10., Some(10.)));
+        let mut missing = snap(2, 11., None, f64::default());
+        missing.control.position_present = false;
+        missing.control.position_received_mono_s = None;
+        hold.keep_near_turn(11., Some(&before), &mut missing);
+        assert!(missing.control.current.present);
+        assert_eq!(missing.control.position_received_mono_s, Some(9.));
+        let mut again = snap(3, 15., None, f64::default());
+        hold.keep_near_turn(15., Some(&missing), &mut again);
+        assert!(again.control.current.present);
+        assert_eq!(again.control.position_received_mono_s, Some(9.));
+        let mut back = snap(4, 16., Some((12, 29.)), f64::default());
+        hold.keep_near_turn(16., Some(&again), &mut back);
+        assert_eq!(back.control.position_received_mono_s, Some(16.));
     }
 
     #[test]

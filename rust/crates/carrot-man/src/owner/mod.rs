@@ -1,11 +1,22 @@
+#[cfg(test)]
+mod app_tests;
 pub mod events;
 pub mod packet;
 mod route_payload;
 mod traffic_payload;
 use crate::{
-    ingress::peers::PeerState, navigation::NavigationRuntime, route::RouteState, serv::CarrotServ,
+    ingress::peers::PeerState,
+    navigation::{v2::Payload, NavigationRuntime},
+    route::RouteState,
+    serv::{CarrotServ, TrafficAction},
+    Error,
 };
+use openpilot_navd::geometry::Coordinate;
 pub use route_payload::route_points;
+
+/// What one tick of navigation publishes: a traffic light write, and navRoute
+/// with its carrotRouteId when it is due.
+type Published = (Option<TrafficAction>, Option<(Vec<Coordinate>, u64)>);
 
 pub struct Owner {
     pub navigation: NavigationRuntime,
@@ -36,6 +47,60 @@ impl Owner {
             nodelink_fetch: std::sync::Arc::default(),
         }
     }
+    /// One tick from the navigation messages to what the car follows. `v2`:
+    /// carrotNavi's new message; `id`: carrotRouteId of a new route.
+    pub fn navigate(
+        &mut self,
+        now: f64,
+        id: u64,
+        v2: Option<Payload>,
+        v2_alive: bool,
+        odometer: Option<f64>,
+    ) -> Result<Published, Error> {
+        if let Some(payload) = v2 {
+            self.navigation.accept_v2(payload, now);
+        } else if !v2_alive {
+            self.navigation.v2_transport_lost(now);
+        }
+        let projected = self
+            .navigation
+            .select(now, odometer)
+            .map_err(Error::Contract)?;
+        let guide = self.navigation.lane_for(&projected, now).and_then(|lane| {
+            crate::serv::types::LaneGuide::from_tmap(
+                lane.visible,
+                lane.count,
+                lane.current_lane,
+                lane.distance_m,
+                &lane.available,
+            )
+        });
+        let action = self.serv.project(projected);
+        self.serv.nav.lane_guide = guide;
+        // carrot_man _select_navigation_route: a connected carrotNavi (or pin's
+        // Naver) sends its own route; legacy TMAP's comes from 7709 or 7706.
+        let external_navi = self
+            .serv
+            .projected
+            .as_ref()
+            .and_then(|p| p.selection.snapshot.as_ref())
+            .filter(|s| s.source != crate::sources::Source::TmapLegacy);
+        let missing_line = self.route.source.missing_line(
+            now,
+            external_navi.map(|s| (s.session_id.as_str(), &s.control)),
+        );
+        let v2 = missing_line.as_deref().or(external_navi.map(|s| {
+            if s.control.route_present && !s.control.off_route {
+                s.control.route_points.as_slice()
+            } else {
+                &[]
+            }
+        }));
+        let external = crate::wire::external_route_connected(&self.serv);
+        let stock = self.serv.vehicle_tbt.active || self.serv.vehicle_tbt.guidance.is_some();
+        Ok((action, self.route.select(now, id, external, v2, stock)?))
+    }
+
     pub fn stale_rgdata(&mut self, timestamp: i64, session: &str) -> bool {
         if timestamp <= 0 {
             return false;

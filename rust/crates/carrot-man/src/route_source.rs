@@ -7,6 +7,7 @@
 //! carrotRouteId, and the same route goes out again every 2 s under that id
 //! for map, model and UI clients that start late.
 
+use crate::sources::Control;
 use serde::Serialize;
 
 /// navigation/source.py MAX_ROUTE_POINTS.
@@ -50,12 +51,68 @@ pub struct RouteSource {
     pub legacy: Vec<LatLon>,
     selected: Option<(Owner, Vec<LatLon>)>,
     external_was_active: bool,
+    #[serde(skip)]
+    last_line: Option<LastLine>,
     /// carrotRouteId of the selection (carrot_man nav_route_id).
     pub id: u64,
     next_send: f64,
 }
 
+/// carrotNavi's last route line shortly before a left or right turn.
+#[derive(Clone, Debug)]
+struct LastLine {
+    session: String,
+    turn_type: i64,
+    distance_m: f64,
+    at: f64,
+    points: Vec<LatLon>,
+}
+
 impl RouteSource {
+    /// source.py `select`, `_last_geometry`: the route line to go on with when
+    /// one carrotNavi message lacks it in the last 50 m before a turn. Only
+    /// while the app itself says that the route goes on, for the same turn,
+    /// at most 0.35 s and 6 m; an ended route or a reroute is never extended.
+    pub fn missing_line(
+        &mut self,
+        now: f64,
+        control: Option<(&str, &Control)>,
+    ) -> Option<Vec<LatLon>> {
+        let previous = self.last_line.take();
+        let (session, c) = control?;
+        let (turn_type, distance_m) = (c.current.turn_type, c.current.distance_m);
+        if c.off_route
+            || c.route_advertised != Some(true)
+            || !c.current.present
+            || !matches!(turn_type, 12 | 13)
+            || distance_m <= 0.
+            || distance_m > 50.
+        {
+            return None;
+        }
+        if c.route_present {
+            if c.route_points.len() >= 2 {
+                self.last_line = Some(LastLine {
+                    session: session.to_owned(),
+                    turn_type,
+                    distance_m,
+                    at: now,
+                    points: c.route_points.clone(),
+                });
+            }
+            return None;
+        }
+        let last = previous.filter(|p| {
+            p.session == session
+                && p.turn_type == turn_type
+                && (0. ..=0.35).contains(&(now - p.at))
+                && (0. ..=6.).contains(&(p.distance_m - distance_m))
+        })?;
+        let points = last.points.clone();
+        self.last_line = Some(last);
+        Some(points)
+    }
+
     /// source.py `select`: whether the owner or its route changed. `v2` is
     /// the connected carrotNavi's route, empty without one or off route.
     pub fn select(

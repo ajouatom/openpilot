@@ -273,12 +273,21 @@ fn current(app: &Application) -> Value {
         .unwrap_or(Value::Null)
 }
 
-fn clear(app: &Application) {
-    // navd reads a missing NavDestination as no destination.
-    if let Some(params) = params(app) {
-        let _ = params.remove("NavDestination");
-        let _ = params.remove("NavDestinationWaypoints");
-    }
+/// navd reads a missing NavDestination as no destination.
+const SAVED: [&str; 2] = ["NavDestination", "NavDestinationWaypoints"];
+
+/// Removes `keys` and says whether they are gone; a missing key is, a missing
+/// store is not.
+fn forget(store: Option<&openpilot_params::Params>, keys: &[&str]) -> bool {
+    store.is_some_and(|store| {
+        for key in keys {
+            let _ = store.remove(key);
+        }
+        store.directory().is_dir()
+            && keys
+                .iter()
+                .all(|key| matches!(store.directory().join(key).try_exists(), Ok(false)))
+    })
 }
 
 async fn read_body(request: Request<RequestBody>) -> Option<Vec<u8>> {
@@ -381,7 +390,7 @@ pub async fn handle(request: Request<RequestBody>, app: Arc<Application>) -> Res
                 };
                 // The active destination lives in RAM; manager clears it when
                 // the drive ends.
-                clear(&app);
+                forget(params(&app).as_ref(), &SAVED);
                 let stored = memory().and_then(|memory| {
                     memory
                         .put("NavDestinationTemporary", value.to_string().as_bytes())
@@ -397,9 +406,14 @@ pub async fn handle(request: Request<RequestBody>, app: Arc<Application>) -> Res
                 json_reply(StatusCode::OK, &json!({"destination": value}), head, true)
             }
             Method::DELETE => {
-                clear(&app);
-                if let Some(memory) = memory() {
-                    let _ = memory.remove("NavDestinationTemporary");
+                let saved = forget(params(&app).as_ref(), &SAVED);
+                let temporary = forget(memory().as_ref(), &["NavDestinationTemporary"]);
+                if !(saved && temporary) {
+                    return error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Could not clear the destination.",
+                        head,
+                    );
                 }
                 json_reply(StatusCode::OK, &json!({"destination": null}), head, false)
             }
@@ -423,6 +437,26 @@ pub async fn handle(request: Request<RequestBody>, app: Arc<Application>) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_destination_is_forgotten_only_when_its_values_are_gone() {
+        let root = tempfile::tempdir().unwrap();
+        let store = openpilot_params::Params::open(root.path(), "d").unwrap();
+        for key in SAVED {
+            store.put(key, b"{}").unwrap();
+        }
+        assert!(forget(Some(&store), &SAVED));
+        assert_eq!(store.get("NavDestination").unwrap(), None);
+        assert!(forget(Some(&store), &SAVED), "nothing to forget");
+        // A value that cannot be removed.
+        let stuck = store.directory().join("NavDestination");
+        std::fs::create_dir(&stuck).unwrap();
+        assert!(!forget(Some(&store), &SAVED));
+        std::fs::remove_dir(&stuck).unwrap();
+        std::fs::rename(store.directory(), root.path().join("gone")).unwrap();
+        assert!(!forget(Some(&store), &SAVED));
+        assert!(!forget(None, &SAVED));
+    }
 
     #[test]
     fn destination_checks_coordinates_and_trims_the_name() {

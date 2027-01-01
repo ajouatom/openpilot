@@ -10,11 +10,14 @@ pub(super) async fn checkout(context: &Context, body: &Value) -> Result<Reply, F
     if branch.is_empty() {
         return Ok(context.invalid("missing branch", ""));
     }
+    let local = branch.strip_prefix("origin/").unwrap_or(&branch);
+    if let Some(refused) = super::git_factory::configure(context, local).await? {
+        return Ok(refused);
+    }
     let fetched = context.native_fetch().await?;
     if fetched.code != 0 {
         return context.result(fetched, None);
     }
-    let local = branch.strip_prefix("origin/").unwrap_or(&branch);
     // origin/<branch> may be missing or stale (other branches are not fetched);
     // refresh it first.
     let refreshed = context.fetch_branch("origin", local, true).await?;

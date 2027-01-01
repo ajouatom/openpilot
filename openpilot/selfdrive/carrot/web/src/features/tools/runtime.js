@@ -1269,21 +1269,8 @@ function initToolsPage() {
     }
   }
 
-  bindOnce("btnGitReset", async () => {
-    const mode = await openAppDialog({
-      mode: "choice",
-      title: "git reset",
-      message: getUIText("git_reset_head_prompt", "Select reset mode based on HEAD."),
-      cancelLabel: UI_STRINGS[LANG].cancel || "Cancel",
-      choices: [
-        { label: "reset hard", value: "hard", danger: true },
-        { label: "reset mixed", value: "mixed" },
-        { label: "reset soft", value: "soft" },
-      ],
-    });
-    if (!mode) return;
-    await runGitResetMode(mode);
-  });
+  // The server refuses mixed and soft: they would leave the source without the programs built from it.
+  bindOnce("btnGitReset", () => runGitResetMode("hard"));
 
   bindOnce("btnGitBranch", async () => {
     await loadBranchesAndShow();

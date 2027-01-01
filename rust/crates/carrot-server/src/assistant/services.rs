@@ -561,8 +561,14 @@ impl Tools {
         action: &str,
         stationary: bool,
     ) -> Result<(), Fault> {
+        self.may_run(token, origin, stationary || job(action).is_none())
+    }
+
+    /// Still permitted, and the car still stands disengaged. Asked again when
+    /// a confirmed job is about to start.
+    pub fn may_run(&self, token: &str, origin: &str, stationary: bool) -> Result<(), Fault> {
         self.permissions.authorize(token, origin)?;
-        if job(action).is_some() && !stationary {
+        if !stationary {
             return Err(invalid(
                 "정차하고 주행 보조를 해제한 뒤 도구 작업을 요청하세요.",
             ));
