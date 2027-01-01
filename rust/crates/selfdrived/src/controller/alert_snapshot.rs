@@ -247,6 +247,7 @@ impl Controller {
                 }
             }
         }
+        self.tesla_blindspot_alert(cs, state, effects, &mut alerts)?;
         self.alerts.add_many(state.frame(), alerts);
         self.alerts.process_alerts(state.frame(), &clear);
         Ok(())

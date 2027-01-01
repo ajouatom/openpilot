@@ -21,6 +21,7 @@ pub mod snapshot;
 mod startup_events;
 mod steering_notice;
 mod subscriptions;
+mod tesla_blindspot;
 mod user_events;
 pub mod views;
 
@@ -84,6 +85,8 @@ pub struct Controller {
     pub(crate) radar_warning: crate::radar_only_warning::Warning,
     #[serde(skip)]
     steering_notice: steering_notice::Notice,
+    #[serde(skip)]
+    tesla_blindspot: Option<(tesla_blindspot::Mode, bool)>,
     /// Ticks in a row the wheel stayed away from the sent angle.
     #[serde(skip)]
     steering_apart: u32,

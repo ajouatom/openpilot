@@ -170,7 +170,9 @@
                 "TeslaWheelLeftHold",
                 "TeslaWheelRightHold",
                 "TeslaStalkHalfTap",
-                "TeslaStalkFullTap"
+                "TeslaStalkFullTap",
+                "TeslaBlindspotAlert",
+                "TeslaBlindspotMuteStopped"
               ]
             }
           ]
@@ -2900,6 +2902,61 @@
           "CarrotCruise"
         ]
       },
+      "cars": ["tesla"]
+    },
+    {
+      "group": "시작",
+      "name": "TeslaBlindspotAlert",
+      "egroup": "START",
+      "cgroup": "启动设置",
+      "title": "Tesla 방향지시등 사각지대 알림",
+      "descr": "D에서 방향지시등과 같은 쪽에 차량 감지 시 표시와 알림음. 차로변경 제어와 별개. 재시작 필요.\n0: 끔\n1: 조향 보조 중\n2: 수동 운전 포함",
+      "etitle": "Tesla Signal Blind Spot Alert",
+      "edescr": "Visual and audible advisory in Drive when the indicated side is occupied. Does not change lane control. Restart required.\n0: Off\n1: Lateral active\n2: Include manual driving",
+      "ctitle": "特斯拉打灯同侧盲区提醒",
+      "cdescr": "D 挡单侧打灯且同侧盲区有车时显示并提示音，不改变变道控制。重启生效。\n0: 关闭\n1: 仅辅助转向时\n2: 包括手动驾驶",
+      "related": ["TeslaBlindspotMuteStopped"],
+      "min": 0,
+      "max": 2,
+      "default": 0,
+      "unit": 1,
+      "control": "select",
+      "options": {
+        "ko": [
+          "끔",
+          "조향 보조 중",
+          "수동 운전 포함"
+        ],
+        "en": [
+          "Off",
+          "Lateral active",
+          "Include manual driving"
+        ],
+        "zh": [
+          "关闭",
+          "仅辅助转向时",
+          "包括手动驾驶"
+        ]
+      },
+      "cars": ["tesla"]
+    },
+    {
+      "group": "시작",
+      "name": "TeslaBlindspotMuteStopped",
+      "egroup": "START",
+      "cgroup": "启动设置",
+      "title": "Tesla 정차 중 사각지대 알림 끄기",
+      "descr": "정차 또는 0.5 m/s 미만에서 추가 알림만 끔. 기존 경고 유지. 재시작 필요.",
+      "etitle": "Tesla Mute Blind Spot Advisory at Rest",
+      "edescr": "Suppress only the extra advisory at standstill or below 0.5 m/s. Existing warnings remain. Restart required.",
+      "ctitle": "特斯拉停车时静默盲区提醒",
+      "cdescr": "停车或低于 0.5 m/s 时仅关闭附加提示，保留原有警告。重启生效。",
+      "related": ["TeslaBlindspotAlert"],
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle",
       "cars": ["tesla"]
     },
     {

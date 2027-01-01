@@ -79,7 +79,9 @@ impl Controller {
         } else if config.passive {
             events.add(EventName::DashcamMode, true);
         }
+        let tesla = matches!(config.car.brand, crate::car_specific::Brand::Tesla);
         Ok(Self {
+            tesla_blindspot: super::tesla_blindspot::settings(tesla, effects)?,
             car_events: CarSpecificEvents::new(config.car.clone()),
             config,
             mode,

@@ -478,6 +478,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"TeslaWheelRightHold", {PERSISTENT, INT, "0"}},
     {"TeslaStalkHalfTap", {PERSISTENT, INT, "0"}},
     {"TeslaStalkFullTap", {PERSISTENT, INT, "0"}},
+    {"TeslaBlindspotAlert", {PERSISTENT, INT, "0"}},
+    {"TeslaBlindspotMuteStopped", {PERSISTENT, BOOL, "0"}},
     {"TeslaStalkHoldAction", {PERSISTENT, INT, "0"}},
     {"TeslaCanTrafficStop", {PERSISTENT, BOOL, "0"}},
     {"TeslaManualLaneSignals", {PERSISTENT, BOOL, "0"}},
