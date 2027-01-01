@@ -439,7 +439,7 @@ Jetson HUD에는 `jetSON` 아래에 Jetson 내부 센서의 최고 온도가 표
 |---|---|---|
 | 정보 표시 | `ShowDebugUI`, `ShowTpms`, `ShowDateTime`, `ShowDeviceState`, `ShowLaneInfo`, `ShowRadarInfo`, `ShowPlotMode`, `ShowNavMap` | 주행 화면의 디버그, 타이어, 시간, 차선, 레이더와 경로 정보, 지도 |
 | 경로 표시 | `ShowPathMode`, `ShowPathColor`, `ShowPathColorCruiseOff`, `ShowPathModeLane`, `ShowPathColorLane` | 레인리스·레인모드·크루즈 OFF 상태의 경로 모양과 색상 |
-| 밝기·주행화면 | `ShowCustomBrightness`, `ShowModelView` | 주행 중 밝기와 카메라·모델 표시 조합 |
+| 밝기·주행화면 | `ShowCustomBrightness`, `CarrotUiRenderer`, `ShowModelView` | 주행 중 밝기, 주행 화면 선택과 카메라·모델 표시 조합 |
 | 외부 HUD·기본 | `ClusterHud`, `ClusterHudBrightness`, `ClusterHudOrientation`, `ClusterHudMirror`, `ClusterHudTheme`, `ClusterNaviMapTheme`, `ClusterNaviMapType`, `ClusterNaviMapFps`, `ShowCameraWithCluster` | TURZX 외부 HUD, 밝기, 화면 회전, 미러링과 지도 테마 |
 | 외부 HUD·화면·카메라 | `ClusterHudEncoder`, `ClusterHudScreenMode`, `ClusterHudPanelLayout`, `ClusterHudCameraViewMode` | 인코더와 화면·카메라·좌우 패널 구성 |
 | 외부 HUD·레이더 표시 | `ClusterHudRadarInfo`, `ClusterHudRadarDisplay`, `ClusterHudRadarSourceColor` | 외부 HUD의 레이더 정보와 색상 |
@@ -464,6 +464,8 @@ Onroad에서는 본체 UI가 CPU 6번, 외부 HUD가 CPU 7번을 일반 스케�
 | 주황 | 앞차와의 상대속도 `leadOne.vRel` (m/s) | 앞차 가속도 변화율 `leadOne.jLead` (m/s³) |
 
 상대속도는 음수일 때 앞차와 가까워지고 양수일 때 멀어집니다. 앞차가 검출되지 않으면 앞차 값은 0으로 표시되며, 이 설정은 진단 표시만 바꾸고 차량 제어에는 영향을 주지 않습니다.
+
+**온로드 그래픽**(`CarrotUiRenderer`)의 기본값은 레거시(`0`)입니다. `1`(모던)을 고르고 재부팅하면 콤마 3·3X의 주행 화면이 새 그림으로 바뀝니다. 속도, 앞차 거리, 차선, 회전 안내와 경고 표시의 배치가 다르고 홈과 설정은 그대로입니다. 설치된 버전에 모던 화면 실행 파일이 없거나 모던 화면이 실패하면 기존 화면이 나옵니다. 지도 화면(`ShowNavMap`)을 켠 동안에도 기존 화면입니다. **콤마 4 화면에는 영향이 없습니다.**
 
 **당근웹 선택**(`CarrotWebMode`)의 기본값은 지금 당근웹(`0`)입니다. `1`을 고르고 재부팅하면 새 당근웹이 열립니다. [접속과 복구 방법](carrot-web.md#web-version)을 확인하세요.
 

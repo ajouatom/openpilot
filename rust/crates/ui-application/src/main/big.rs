@@ -103,6 +103,12 @@ impl Big {
             self.sidebar.state.visible = true.into();
         }
     }
+    pub fn transition(&mut self, started: bool, frame: &Frame<'_>) {
+        if started != self.previous_onroad {
+            self.previous_onroad = started;
+            self.mode_for_state(started, frame);
+        }
+    }
     pub fn open_settings(&mut self, panel: Panel, frame: &Frame<'_>) -> Result<(), Error> {
         self.settings.set_current(panel, frame)?;
         self.set_mode(Mode::Settings, frame);
@@ -136,10 +142,7 @@ impl Big {
         draw: &mut dyn Draw,
     ) -> Result<RenderResult, Error> {
         let started = context.ui.borrow().started;
-        if started != self.previous_onroad {
-            self.previous_onroad = started;
-            self.mode_for_state(started, frame);
-        }
+        self.transition(started, frame);
         if started {
             self.road.set_cluster_hud_connected(
                 context.params.boolean("ClusterHudConnected")?,

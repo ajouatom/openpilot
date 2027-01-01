@@ -445,7 +445,7 @@ With `CarrotVisionEnabled` on, the external HUD and web camera view can be used 
 |---|---|---|
 | Information | `ShowDebugUI`, `ShowTpms`, `ShowDateTime`, `ShowDeviceState`, `ShowLaneInfo`, `ShowRadarInfo`, `ShowPlotMode`, `ShowNavMap` | Debug, tire, time, lane, radar, and route information, map |
 | Path | `ShowPathMode`, `ShowPathColor`, `ShowPathColorCruiseOff`, `ShowPathModeLane`, `ShowPathColorLane` | Path shape and color by driving state |
-| Brightness/on-road view | `ShowCustomBrightness`, `ShowModelView` | Brightness and camera/model composition |
+| Brightness/on-road view | `ShowCustomBrightness`, `CarrotUiRenderer`, `ShowModelView` | Brightness, driving view choice and camera/model composition |
 | External HUD | `ClusterHud`, `ClusterHudBrightness`, `ClusterHudOrientation`, related `ClusterHud*` settings and `ShowCameraWithCluster` | Supported TURZX HUD layout, live brightness, screen rotation, camera, radar, and encoder options |
 
 For RAV4 2022 with the ARS display stream, `ShowRadarInfo=3` on the standard device
@@ -468,6 +468,8 @@ Onroad, the main UI uses CPU 6 and the external HUD uses CPU 7 with low-priority
 | Orange | Relative lead speed `leadOne.vRel` (m/s) | Rate of change of lead acceleration `leadOne.jLead` (m/s³) |
 
 Negative relative speed means the gap is closing; positive relative speed means it is opening. Lead values display as zero when no lead is detected, and this setting changes only the diagnostic display, with no effect on vehicle control.
+
+**Onroad Graphics** (`CarrotUiRenderer`) defaults to Legacy (`0`). Select `1` (Modern) and reboot for the new driving view on comma 3 and 3X: speed, lead distance, lanes, turn guidance and alerts are laid out differently, Home and Settings stay the same. The previous screen shows if the installed version has no Modern library or Modern fails, and while the map panel (`ShowNavMap`) is on. **It has no effect on the comma 4 screen.**
 
 **Carrot Web Version** (`CarrotWebMode`) defaults to the current web (`0`). Select `1` and reboot for Modern. See [connection and recovery](carrot-web.md#web-version).
 

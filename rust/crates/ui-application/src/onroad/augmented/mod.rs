@@ -79,6 +79,8 @@ impl Alerts {
     }
 }
 pub struct Road {
+    /// The onroad library draws the road (comma 3/3X).
+    native: bool,
     overlay_state: crate::overlay_state::Shared,
     state: WidgetState,
     context: Context,
@@ -166,6 +168,7 @@ impl Road {
         label.horizontal = Horizontal::Center;
         label.vertical = Vertical::Middle;
         Ok(Self {
+            native: false,
             overlay_state,
             state: WidgetState::default(),
             calibration: Default::default(),
@@ -204,6 +207,38 @@ impl Road {
     }
     pub fn set_cluster_hud_connected(&mut self, connected: bool, show_camera: bool) {
         self.suppress_camera = connected && !show_camera;
+    }
+    pub fn use_native(&mut self) {
+        self.native = true;
+    }
+    /// What else painting the road does: the mounting angle, and uiDebug, from
+    /// which the web knows whether the screen is recorded.
+    pub fn native_tick(&mut self, recording: bool, draw_time: Option<f32>) -> Result<(), Error> {
+        self.calibration.update(&self.context)?;
+        self.publish_debug(|debug| {
+            debug.set_draw_time_millis(draw_time.unwrap_or(0.0));
+            debug.set_recording(recording);
+        })
+    }
+    fn publish_debug(
+        &mut self,
+        fill: impl FnOnce(&mut openpilot_cereal::log_capnp::u_i_debug::Builder<'_>),
+    ) -> Result<(), Error> {
+        let mut message = capnp::message::Builder::new_default();
+        let mut event = message.init_root::<openpilot_cereal::log_capnp::event::Builder>();
+        event.set_valid(true);
+        event.set_log_mono_time(
+            ((self.context.now_monotonic)() * 1e9)
+                .to_u64()
+                .ok_or(Error::Contract("invalid UI diagnostic timestamp"))?,
+        );
+        fill(&mut event.init_ui_debug());
+        self.publisher
+            .send(
+                "uiDebug",
+                &capnp::serialize::write_message_to_words(&message),
+            )
+            .map_err(|error| Error::Io(std::io::Error::other(error)))
     }
     pub fn is_swiping_left(&self) -> bool {
         false
@@ -346,6 +381,11 @@ impl Widget for Road {
         }
         let big = self.context.big;
         let started = self.context.ui.borrow().started;
+        if self.native {
+            // Black until the library takes over.
+            draw.rounded(self.state.rect, 0.0, color(0, 0, 0, 255))?;
+            return Ok(RenderResult::None);
+        }
         if big && !started {
             return Ok(RenderResult::None);
         }
@@ -579,32 +619,20 @@ impl Widget for Road {
             }
             Ok(())
         })?;
-        let mut message = capnp::message::Builder::new_default();
-        let mut event = message.init_root::<openpilot_cereal::log_capnp::event::Builder>();
-        event.set_valid(true);
-        event.set_log_mono_time(
-            (now * 1e9)
-                .to_u64()
-                .ok_or(Error::Contract("invalid UI diagnostic timestamp"))?,
-        );
-        let mut debug = event.init_ui_debug();
-        debug.set_draw_time_millis(float(elapsed.elapsed().as_secs_f64() * 1000.0));
-        debug.set_camera_time_millis(float(values[0]));
-        debug.set_model_time_millis(float(values[1]));
-        debug.set_driver_state_time_millis(float(values[2]));
-        debug.set_hud_time_millis(float(values[3]));
-        debug.set_alert_time_millis(float(values[4]));
-        debug.set_extras_time_millis(float(values[5]));
-        debug.set_plot_mode(
-            u8::try_from(self.plot_mode).map_err(|_| Error::Contract("uiDebug plot mode"))?,
-        );
-        debug.set_recording(self.recording.get());
-        self.publisher
-            .send(
-                "uiDebug",
-                &capnp::serialize::write_message_to_words(&message),
-            )
-            .map_err(|error| Error::Io(std::io::Error::other(error)))?;
+        let plot =
+            u8::try_from(self.plot_mode).map_err(|_| Error::Contract("uiDebug plot mode"))?;
+        let recording = self.recording.get();
+        self.publish_debug(|debug| {
+            debug.set_draw_time_millis(float(elapsed.elapsed().as_secs_f64() * 1000.0));
+            debug.set_camera_time_millis(float(values[0]));
+            debug.set_model_time_millis(float(values[1]));
+            debug.set_driver_state_time_millis(float(values[2]));
+            debug.set_hud_time_millis(float(values[3]));
+            debug.set_alert_time_millis(float(values[4]));
+            debug.set_extras_time_millis(float(values[5]));
+            debug.set_plot_mode(plot);
+            debug.set_recording(recording);
+        })?;
         if let Some(mut timing) = timing {
             timing.finish()?;
             self.diagnostics = Some(timing);

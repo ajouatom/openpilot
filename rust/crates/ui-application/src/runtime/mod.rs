@@ -1,6 +1,7 @@
 mod actions;
 pub mod hardware;
 mod native;
+mod road;
 use crate::{
     context::Context,
     device,
@@ -22,6 +23,8 @@ use std::{
     time::Duration,
 };
 pub struct Runtime {
+    /// Draws the road in place of raylib. Stops before raylib closes.
+    road: Option<openpilot_startup_ui::onroad::Host>,
     pub context: Context,
     pub root: WidgetHandle,
     pub onboarding: WidgetHandle,
@@ -90,6 +93,7 @@ impl Runtime {
         }
         let board = !context.pc;
         let mut runtime = Self {
+            road: None,
             context: context.clone(),
             impact: RefCell::new(crate::impact_prompt::Prompt::new(context.clone())),
             root,
@@ -121,7 +125,9 @@ impl Runtime {
         Ok(runtime)
     }
     pub fn step(&mut self) -> Result<bool, Error> {
+        let touched = self.lend_display()?;
         let Self {
+            road,
             app,
             context,
             root,
@@ -146,7 +152,14 @@ impl Runtime {
                     impact.borrow_mut().render(frame.monotonic, width, canvas)?;
                 }
                 effects.drain(root, frame, canvas, diagnostics, stack, hardware.as_mut())?;
-                recording.set(diagnostics.is_recording());
+                match road.as_mut().filter(|road| road.drawing()) {
+                    Some(road) => {
+                        root.get_mut::<Main>()?
+                            .update_without_render(root, onboarding, stack, frame, road)?;
+                        recording.set(road.is_recording());
+                    }
+                    None => recording.set(diagnostics.is_recording()),
+                }
                 if prime.is_none() {
                     let service = crate::services::prime::Prime::new(
                         context.prime.clone(),
@@ -181,7 +194,7 @@ impl Runtime {
                     &context.ui.borrow(),
                     device::Input {
                         now: (context.now_monotonic)(),
-                        left_down: frame.events.iter().any(|event| event.down),
+                        left_down: touched || frame.events.iter().any(|event| event.down),
                         brightness_worker_busy: hardware.brightness_busy(),
                         exposure_percent: input.exposure_percent,
                         alert_visible,
@@ -230,10 +243,17 @@ impl Runtime {
             }
             Ok(())
         })();
+        if let (Some(road), Err(error)) = (&mut self.road, &result) {
+            let error: &Error = error;
+            road.record_failure(&format!("UI error: {error}"));
+        }
         let close = self.close();
         result.and(close)
     }
     pub fn close(&mut self) -> Result<(), Error> {
+        if let Some(mut road) = self.road.take() {
+            road.close();
+        }
         self.context.poll_gate.update(true, false);
         self.prime.take();
         self.app.request_close();
