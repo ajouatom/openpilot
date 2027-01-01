@@ -2,7 +2,6 @@ import { createSignal } from 'solid-js';
 import type { EditSource, SettingsSnapshot } from '@carrot/protocol';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { copy } from './labels';
-import { limitsMonitoring } from './queries';
 import { validValue, type Value } from './ValueField';
 
 /** `replaced`: a newer value of the same setting took over, and that one is reported. */
@@ -46,7 +45,8 @@ export function createEdits(props: { snapshot: SettingsSnapshot; locale: Locale;
     clear: () => setProblems({}),
     editable: (name: string) => !!editableSetting(props.snapshot, name),
     change(change: Change) {
-      if (limitsMonitoring(change.name, change.value) && props.snapshot.values[change.name] !== change.value) {
+      // Research mode limits what the driver monitor does. Ask before turning it on.
+      if (change.name === 'DriverMonitoringMode' && change.value === 1 && props.snapshot.values[change.name] !== 1) {
         setConfirming(change);
       } else void commit(change);
     },

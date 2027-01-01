@@ -68,9 +68,6 @@ export function needsRestart(item: Pick<Item, 'description'>) {
   return /(?:reboot|restart) required|restart the vehicle/i.test(item.description.en);
 }
 
-/** Every mode but 0 limits what the driver monitor does. Ask before turning one on. */
-export const limitsMonitoring = (name: string, value: number | string) => name === 'DriverMonitoringMode' && value !== 0;
-
 export const usesModelSettings = (name: string) => name === 'ShareData' || name.startsWith('Onnx');
 
 export function relatedSettings(snapshot: SettingsSnapshot, name: string, locale: Locale): SettingLink[] {

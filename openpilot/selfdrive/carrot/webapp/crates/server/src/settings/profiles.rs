@@ -67,7 +67,6 @@ fn targets(data: &SettingsSnapshot, current: &Values, profile: Option<&store::Pr
         .filter_map(|key| {
             let spec = &data.items[key].spec;
             let value = match profile {
-                None if super::defaults::protected(key) => return None,
                 None => spec.default.clone(),
                 Some(p) => legacy_value(p.values.get(key)?, spec)?,
             };

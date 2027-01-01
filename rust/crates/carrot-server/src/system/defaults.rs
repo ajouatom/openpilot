@@ -40,13 +40,6 @@ const EXCLUDED: &[&str] = &[
     "UpdaterState",
     "UpdaterTargetBranch",
     "UpdaterCurrentDescription",
-    "UseWideCamera",
-    // The harness and the car, not a taste: without them a camera SCC harness
-    // loses openpilot longitudinal control at the next start.
-    "HyundaiCameraSCC",
-    "CanfdHDA2",
-    "EnableRadarTracks",
-    "SpeedFromPCM",
 ];
 const PREFIXES: &[&str] = &[
     "CarParams",
@@ -125,26 +118,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_reset_keeps_the_wiring_and_says_when_a_value_was_not_written() {
+    fn a_reset_says_when_a_value_was_not_written() {
         let root = tempfile::tempdir().unwrap();
         let store = openpilot_params::Params::for_runtime_at(root.path()).unwrap();
         let mut params = Backend::native(store.clone(), root.path().into());
         let data = r#"{"params": [{"group": "g", "name": "AlwaysLateral", "default": 1,
-            "min": 0, "max": 1, "unit": 1}, {"group": "g", "name": "HyundaiCameraSCC",
-            "default": 0, "min": 0, "max": 3, "unit": 1}], "menu": []}"#;
+            "min": 0, "max": 1, "unit": 1}], "menu": []}"#;
         let catalog = Catalog::from_data(Value::parse(data).unwrap()).unwrap();
         let history = History::new(crate::param_changes::Paths {
             log: root.path().join("log"),
             baseline: root.path().join("baseline"),
         });
         store.put("AlwaysLateral", b"0").unwrap();
-        store.put("HyundaiCameraSCC", b"1").unwrap();
         let result = reset(&mut params, &catalog, &history).unwrap();
         assert!(result.get("ok").truth());
         assert_eq!(store.get("AlwaysLateral").unwrap().unwrap(), b"1");
-
-        // The wiring of the car stays.
-        assert_eq!(store.get("HyundaiCameraSCC").unwrap().unwrap(), b"1");
 
         // A file that cannot be replaced is a failure, not a success.
         let path = store.directory().join("AlwaysLateral");

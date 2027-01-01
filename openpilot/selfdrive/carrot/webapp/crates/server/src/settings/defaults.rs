@@ -17,7 +17,7 @@ static NAMES: LazyLock<Option<BTreeSet<String>>> = LazyLock::new(|| {
 
 // api_set_default excludes whole families, including keys introduced later.
 // UseWideCamera is a stock Params key also exposed by the Carrot catalog.
-pub(super) fn protected(name: &str) -> bool {
+fn protected(name: &str) -> bool {
     matches!(
         name,
         "CarName"
@@ -41,12 +41,6 @@ pub(super) fn protected(name: &str) -> bool {
             | "RecordAudio"
             | "UseWideCamera"
             | "DriverMonitoringEnabled"
-            // The harness and the car, not a taste: without them a camera SCC
-            // harness loses openpilot longitudinal control at the next start.
-            | "HyundaiCameraSCC"
-            | "CanfdHDA2"
-            | "EnableRadarTracks"
-            | "SpeedFromPCM"
     ) || [
         "CarParams",
         "Calibration",
@@ -184,10 +178,6 @@ mod tests {
             ("LongTuningKpV", "50"),
             ("HardwareC3xLite", "1"),
             ("UseWideCamera", "0"),
-            ("HyundaiCameraSCC", "1"),
-            ("CanfdHDA2", "1"),
-            ("EnableRadarTracks", "1"),
-            ("SpeedFromPCM", "0"),
             ("GithubSshKeys", "fixture"),
             ("DriverMonitoringEnabled", "0"),
             ("MapboxSecretKey", "fixture"),

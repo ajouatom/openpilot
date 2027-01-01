@@ -250,20 +250,6 @@ async fn default_application_requires_a_profile_trial_and_current_vehicle() {
 }
 
 #[tokio::test]
-async fn the_default_profile_leaves_what_the_reset_leaves() {
-    let root = fixture();
-    for (key, value) in [("UseWideCamera", "0"), ("HardwareC3xLite", "1")] {
-        fs::write(root.join("d").join(key), value).unwrap();
-    }
-    let default = preview(&host(&root, trial(&root)), "__default").await;
-    assert_eq!(default["values"][LIGHT], 100);
-    for key in ["UseWideCamera", "HardwareC3xLite"] {
-        assert!(default["values"].get(key).is_none(), "{key}");
-    }
-    fs::remove_dir_all(root).unwrap();
-}
-
-#[tokio::test]
 async fn a_damaged_history_is_set_aside_and_the_profile_write_is_recorded() {
     let root = fixture();
     let app = host(&root, trial(&root));
