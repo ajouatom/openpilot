@@ -243,7 +243,8 @@ impl<T: Candidate> Task<T> {
         {
             return None;
         }
-        let model = state.candidate.take()?;
+        // The last look may be 20 ms old: another eGPU may be there by now.
+        let model = state.candidate.take_if(Candidate::alive)?;
         state.claimed = true;
         self.claimed.store(true, Ordering::Release);
         Some(model)
@@ -326,7 +327,14 @@ pub(crate) fn follow_frame_thread(worker: u32) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{follow_frame_thread, Candidate, Health, Task};
-    use std::{sync::Arc, thread, time::Duration};
+    use std::{
+        sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        },
+        thread,
+        time::Duration,
+    };
 
     #[test]
     fn a_handed_over_worker_runs_just_below_the_frame_thread() {
@@ -364,16 +372,35 @@ mod tests {
         worker.wait().unwrap();
     }
 
-    struct Worker;
+    struct Worker(Arc<AtomicBool>);
     impl Candidate for Worker {
         fn alive(&mut self) -> bool {
-            true
+            self.0.load(Ordering::Acquire)
         }
     }
 
     fn started(hold: bool) -> Task<Worker> {
         // Health::default() is not healthy: the internal model has published nothing.
-        Task::start_with_schedule(Arc::new(Health::default()), |_| Ok(Worker), || Ok(()), hold)
+        task(Arc::default(), Arc::new(AtomicBool::new(true)), hold)
+    }
+    fn task(health: Arc<Health>, alive: Arc<AtomicBool>, hold: bool) -> Task<Worker> {
+        Task::start_with_schedule(health, |_| Ok(Worker(alive)), || Ok(()), hold)
+    }
+
+    #[test]
+    fn a_worker_whose_egpu_was_just_replugged_is_not_handed_over() {
+        for plugged in [true, false] {
+            let (health, alive) = (Arc::new(Health::default()), Arc::new(AtomicBool::new(true)));
+            health.observe(true, true);
+            let task = task(Arc::clone(&health), Arc::clone(&alive), true);
+            while !task.ready() {
+                thread::sleep(Duration::from_millis(1));
+            }
+            // Between two looks of the preparer, 20 ms apart.
+            alive.store(plugged, Ordering::Release);
+            health.observe(true, true);
+            assert_eq!(task.claim().is_some(), plugged);
+        }
     }
 
     #[test]

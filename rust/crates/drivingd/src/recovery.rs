@@ -338,6 +338,12 @@ pub fn may_join_warm(
         && !blinker
         && desire == 0
 }
+/// Whether openpilot may be controlling the car (`Policy::tolerant`): an old
+/// "no" is none.
+#[must_use]
+pub fn may_control(now: f64, valid: bool, received: f64, active: bool) -> bool {
+    active || !valid || !(0. ..0.25).contains(&(now - received))
+}
 #[must_use]
 pub fn may_join(
     now: f64,
@@ -356,7 +362,15 @@ pub fn may_join(
 
 #[cfg(test)]
 mod warm_join_tests {
-    use super::may_join_warm;
+    use super::{may_control, may_join_warm};
+
+    #[test]
+    fn an_old_not_controlling_does_not_relax_the_first_load() {
+        assert!(!may_control(10., true, 9.9, false));
+        assert!(may_control(10., true, 9.9, true));
+        assert!(may_control(10., true, 9.5, false));
+        assert!(may_control(10., false, 9.9, false));
+    }
 
     #[test]
     fn joins_warm_only_driving_straight_with_the_setting() {

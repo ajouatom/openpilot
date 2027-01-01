@@ -698,8 +698,12 @@ pub fn run(
                 );
                 // carrot's handover rule (model_join.py), as for the Jetlink model.
                 let join = join && !external_frame;
-                let controlling =
-                    sources.control.get_lat_active() || sources.control.get_long_active();
+                let controlling = openpilot_driving_modeld::recovery::may_control(
+                    now,
+                    valid[2],
+                    received[2],
+                    sources.control.get_lat_active() || sources.control.get_long_active(),
+                );
                 let previous = active_recovery.policy.state;
                 let recovered = active_recovery
                     .observe(
