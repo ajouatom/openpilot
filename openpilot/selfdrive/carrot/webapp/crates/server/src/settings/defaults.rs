@@ -41,6 +41,12 @@ pub(super) fn protected(name: &str) -> bool {
             | "RecordAudio"
             | "UseWideCamera"
             | "DriverMonitoringEnabled"
+            // The harness and the car, not a taste: without them a camera SCC
+            // harness loses openpilot longitudinal control at the next start.
+            | "HyundaiCameraSCC"
+            | "CanfdHDA2"
+            | "EnableRadarTracks"
+            | "SpeedFromPCM"
     ) || [
         "CarParams",
         "Calibration",
@@ -185,6 +191,10 @@ mod tests {
             ("LongTuningKpV", "50"),
             ("HardwareC3xLite", "1"),
             ("UseWideCamera", "0"),
+            ("HyundaiCameraSCC", "1"),
+            ("CanfdHDA2", "1"),
+            ("EnableRadarTracks", "1"),
+            ("SpeedFromPCM", "0"),
             ("GithubSshKeys", "fixture"),
             ("DriverMonitoringEnabled", "0"),
             ("MapboxSecretKey", "fixture"),
