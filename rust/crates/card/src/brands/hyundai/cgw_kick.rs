@@ -281,6 +281,9 @@ impl CgwKick {
             == car_state::GearShifter::Drive;
         let lines = model.and_then(ModelLines::read);
         let active = self.pulse.update(&kick_pulse::Input {
+            // shortcut: panda ends a CGW1 trial after 5 s, too short for a
+            // turn; add it when that limit is lifted.
+            nav: 0,
             frame,
             enabled: true,
             model_mode: self.model_mode,

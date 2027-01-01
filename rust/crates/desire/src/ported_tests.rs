@@ -75,6 +75,56 @@ fn a_remote_start_owns_its_side_for_the_kick_model() {
     }
 }
 
+/// `test_navigation_turn_owns_its_lamp_once_when_announced`.
+#[test]
+fn a_navigation_turn_owns_its_lamp_when_it_is_announced() {
+    for (side, bit) in [("left", 1), ("right", 2)] {
+        let mut road = three_lanes();
+        road.lateral_active = false;
+        road.indicator.now = 100.;
+        let mut helper = settled(&road);
+        helper.indicator_config.kick_model = true;
+        for early in [
+            "none",
+            &format!("turn {side} prepare"),
+            &format!("atc {side}"),
+        ] {
+            road.navigation.atc_type = early.to_owned();
+            step(&mut helper, &road);
+            assert_eq!(helper.boundary_indicator.blocked, 0, "{early}");
+        }
+        road.navigation.atc_type = format!("turn {side}");
+        step(&mut helper, &road);
+        assert_eq!(helper.boundary_indicator.blocked, bit);
+        // our lamp for 60 s, past the 12 s isolation: never the driver's blinker
+        (road.car.left_blinker, road.car.right_blinker) = (bit == 1, bit == 2);
+        for _ in 0..1200 {
+            road.indicator.now += 0.05;
+            step(&mut helper, &road);
+            assert_eq!(helper.boundary_indicator.blocked, bit);
+            assert_eq!(helper.driver_blinker_state, 0);
+        }
+    }
+}
+
+/// `test_navigation_turn_leaves_a_driver_lamp_alone`, and with the key off.
+#[test]
+fn a_navigation_turn_leaves_the_drivers_lamp_alone() {
+    for kick_model in [true, false] {
+        let mut road = three_lanes();
+        road.lateral_active = false;
+        let mut helper = settled(&road);
+        helper.indicator_config.kick_model = kick_model;
+        for lamp in [kick_model, false] {
+            // nor is it taken later in the same turn
+            road.car.left_blinker = lamp;
+            road.navigation.atc_type = "turn left".to_owned();
+            step(&mut helper, &road);
+            assert_eq!(helper.boundary_indicator.blocked, 0);
+        }
+    }
+}
+
 /// `TestKickModelOwnership.test_driver_lamp_start_does_not_own`.
 #[test]
 fn a_start_from_the_drivers_lamp_owns_nothing() {

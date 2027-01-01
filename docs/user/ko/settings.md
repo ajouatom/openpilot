@@ -372,7 +372,7 @@ V4.4.6의 고속 차로 중앙 보정은 Parallax 조향이 허용될 때만 작
 
 설정 > 차량·하드웨어 > 깜박이 제어 > 출력 장치에는 일반 CAN 현대·기아 차에서 쓰는 `ClassicCgwBlinker`, `ClassicCgwBlinkerTest`가 있습니다. 자동 점등(`AutoBlinkerControl`, `ManualLaneChangeIndicator`, `ManualTurnIndicator`, `ModelDesireIndicator`, `ModelPathIndicator`), Kick(`CanfdBlinkerKick`과 그 세부 설정), 레버 동작(`BlinkerLatchedTurn`, `LeverTurnIntent`, `LaneChangeLeverWait`), 차선변경 보류(`TunnelLaneChangeHold`, `RoundaboutLaneChangeHold`)는 이 브랜치 전용 [Joongyu Lab](#joongyu-lab) 메뉴의 방향지시등 설정에 있습니다.
 
-**Turnlight 자동** (`CanfdBlinkerKick`)은 깜빡이 없이 핸들로 차선(노란 차선 제외)을 넘기 시작하면 그쪽 깜빡이를 약 1초 켭니다(D단). `CanfdBlinkerKickModelMode`가 1이 아니면 리모컨·앱·음성·내비 차로변경이 시작될 때도 켭니다. 깜빡이가 이미 켜져 있을 때, 터널·회전교차로 차로변경 보류 중, 크루즈 취소 래치 중, 레버 조작 중, 트레일러 연결 중에는 켜지 않습니다. 이 램프는 운전자 깜빡이처럼 읽히므로(joongyu01/carrot-wip-dev와 같음) 짧게 켭니다. ECAN의 SPAS 0x165(24바이트)·0x16A(32바이트)와 레버 0x3C1 또는 0x417(각 8바이트)가 확인된 카메라 SCC CAN-FD 차량에서 동작합니다.
+**Turnlight 자동** (`CanfdBlinkerKick`)은 깜빡이 없이 핸들로 차선(노란 차선 제외)을 넘기 시작하면 그쪽 깜빡이를 약 1초 켭니다(D단). `CanfdBlinkerKickModelMode`가 1이 아니면 리모컨·앱·음성·내비 차로변경이 시작될 때도 켜고, CAN-FD 차에서는 내비 좌·우회전 안내(약 43~60 m 전)부터 회전이 끝날 때까지 켜 둡니다(횡제어 사용 중, 신호 대기 중에도 유지, 레버·CANCEL·D단 이탈 때 그 회전은 끔). 깜빡이가 이미 켜져 있을 때, 터널·회전교차로 차로변경 보류 중, 크루즈 취소 래치 중, 레버 조작 중, 트레일러 연결 중에는 켜지 않습니다. 이 램프는 운전자 깜빡이처럼 읽히므로(joongyu01/carrot-wip-dev와 같음) 짧게 켭니다. ECAN의 SPAS 0x165(24바이트)·0x16A(32바이트)와 레버 0x3C1 또는 0x417(각 8바이트)가 확인된 카메라 SCC CAN-FD 차량에서 동작합니다.
 
 Panda/SPAS는 카니발 로그에서 확인한 ECAN 0x417(8바이트) 레버 입력도 지원합니다. 시작할 때 확인된 레버 규격 하나를 선택하고, 0x3C1과 0x417이 모두 있으면 0x3C1을 우선합니다. 선택된 신호의 체크섬·최신 수신·중립 상태를 확인하며, 램프 상태인 0x413을 레버 입력으로 대신 쓰지 않습니다. 적용 후 재시작이 필요하며 실제 점등은 차량에서 확인해야 합니다.
 

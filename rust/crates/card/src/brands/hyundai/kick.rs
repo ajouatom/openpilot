@@ -15,6 +15,7 @@
 use super::bluetooth_tap::{BluetoothTap, LaneState};
 use super::kick_pulse::{self, KickPulse};
 use super::lane_crossing;
+use super::nav_turn::NavTurn;
 use super::line_score::LineScore;
 use super::{
     bus::CanBus,
@@ -256,6 +257,9 @@ pub struct Kick {
     /// (the driver's lane crossing, a model lane change start), not from the
     /// policy worker.
     pub pulse: KickPulse,
+    /// The navigation's left and right turns, for `pulse`.
+    nav_turn: NavTurn,
+    always_lateral: bool,
     /// `CanfdBlinkerKickModelMode`: 0 hold, 1 off, 2/3/4 = 3/5/7 flashes.
     model_mode: i32,
     /// `CanfdBlinkerSpas2Only`: 0 SPAS1+SPAS2, 1 the ECU left on and SPAS2
@@ -341,6 +345,8 @@ impl Kick {
             burst_start: 0,
             last_spas2: None,
             pulse: KickPulse::default(),
+            nav_turn: NavTurn::default(),
+            always_lateral: false,
             model_mode: 0,
             spas2_only: 0,
             aprk_spas2_only: 0,
@@ -368,6 +374,14 @@ impl Kick {
             super::parameters::setting_int(settings, "CanfdBlinkerKickModelMode").unwrap_or(0);
         self.spas2_only =
             super::parameters::setting_int(settings, "CanfdBlinkerSpas2Only").unwrap_or(0);
+        self.always_lateral = settings.get_bool("AlwaysLateral").unwrap_or(false);
+    }
+
+    /// The navigation turn under way for `pulse_request`: 3 left, 4 right.
+    pub fn nav_turn(&mut self, cs: car_state::Reader<'_>, subs: &Subscribers, now: f64) -> u8 {
+        let enabled = self.enabled();
+        self.nav_turn
+            .update(cs, subs, now, enabled, self.always_lateral)
     }
 
     /// joongyu01/carrot-wip-dev `kick_pulse` as this cycle's request: the
@@ -375,13 +389,14 @@ impl Kick {
     /// in D, the other side's lamp on, the setting off) cuts its pulse.
     /// `remote`: a Bluetooth remote blinker press on this cycle (3 left,
     /// 4 right), the driver's own request like a lever tap: one stock
-    /// one-touch in any gear.
+    /// one-touch in any gear. `nav`: `nav_turn`.
     pub fn pulse_request(
         &mut self,
         cs: car_state::Reader<'_>,
         model: Option<model_data_v2::Reader<'_>>,
         frame: u32,
         remote: u8,
+        nav: u8,
     ) {
         if self.testing() {
             return;
@@ -417,6 +432,7 @@ impl Kick {
             // only on the Kick flag, and without the Kick's lease another
             // adapter may light the same press.
             remote: if self.enabled() { remote } else { 0 },
+            nav,
         });
         let opposite = if self.pulse.side == 3 {
             cs.get_right_blinker()
@@ -2107,12 +2123,12 @@ mod tests {
         let starting = starting
             .get_root_as_reader::<model_data_v2::Reader<'_>>()
             .unwrap();
-        kick.pulse_request(cs, Some(off), 1, 0);
+        kick.pulse_request(cs, Some(off), 1, 0, 0);
         assert_eq!(
             kick.direction, 0,
             "no pulse: the policy direction is dropped"
         );
-        kick.pulse_request(cs, Some(starting), 2, 0);
+        kick.pulse_request(cs, Some(starting), 2, 0, 0);
         assert_eq!(
             kick.direction, 3,
             "a model lane change start with its mask bit"
@@ -2123,13 +2139,13 @@ mod tests {
             .unwrap()
             .set_right_blinker(true);
         let lamp = lamp.get_root_as_reader::<car_state::Reader<'_>>().unwrap();
-        kick.pulse_request(lamp, Some(starting), 3, 0);
+        kick.pulse_request(lamp, Some(starting), 3, 0, 0);
         assert_eq!((kick.direction, kick.pulse.end), (0, 3));
         // KickModelMode 1: no kick on a model lane change.
         let (mut kick, _) = ready(0);
         kick.model_mode = 1;
-        kick.pulse_request(cs, Some(off), 1, 0);
-        kick.pulse_request(cs, Some(starting), 2, 0);
+        kick.pulse_request(cs, Some(off), 1, 0, 0);
+        kick.pulse_request(cs, Some(starting), 2, 0, 0);
         assert_eq!(kick.direction, 0);
     }
 
@@ -2155,7 +2171,7 @@ mod tests {
         let length = kick_pulse::REMOTE_FLASHES * kick_pulse::MODEL_FLASH_FRAMES;
         let mut lit = 0;
         for frame in 1..length + 50 {
-            kick.pulse_request(cs, None, frame, if frame == 1 { 3 } else { 0 });
+            kick.pulse_request(cs, None, frame, if frame == 1 { 3 } else { 0 }, 0);
             let out = kick.aprk_blinkers(&mut writer, cs, frame).unwrap();
             assert!(out
                 .iter()
@@ -2178,7 +2194,7 @@ mod tests {
         let cs = message
             .get_root_as_reader::<car_state::Reader<'_>>()
             .unwrap();
-        kick.pulse_request(cs, None, 1, 3);
+        kick.pulse_request(cs, None, 1, 3, 0);
         assert_eq!((kick.direction, kick.pulse.end), (0, 0));
         assert!(kick.aprk_blinkers(&mut writer, cs, 1).unwrap().is_empty());
     }
@@ -2197,13 +2213,13 @@ mod tests {
         let starting = starting
             .get_root_as_reader::<model_data_v2::Reader<'_>>()
             .unwrap();
-        kick.pulse_request(cs, Some(starting), 1, 0);
+        kick.pulse_request(cs, Some(starting), 1, 0, 0);
         assert_eq!(kick.direction, 3);
         let parked = parked_cs();
         let parked = parked
             .get_root_as_reader::<car_state::Reader<'_>>()
             .unwrap();
-        kick.pulse_request(parked, Some(starting), 2, 0);
+        kick.pulse_request(parked, Some(starting), 2, 0, 0);
         assert_eq!((kick.direction, kick.pulse.end), (0, 2));
     }
 }

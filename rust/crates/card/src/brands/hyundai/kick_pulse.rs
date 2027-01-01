@@ -14,7 +14,13 @@
 //!   to laneChangeStarting, only when that side's indicatorIsolationMask bit
 //!   rides in the same modelV2. Mode 0 holds the lamp through the change,
 //!   modes 2/3/4 run a fixed 3/5/7 flashes;
-//! - a Bluetooth remote blinker press: one stock one-touch in any gear.
+//! - a Bluetooth remote blinker press: one stock one-touch in any gear;
+//! - a navigation left/right turn (`nav_turn`, my branch's 3e3cf45e0; also
+//!   switched by `CanfdBlinkerKickModelMode`): held from its announcement until
+//!   the turn is done, whatever the flash count. It lights only once that
+//!   side's indicatorIsolationMask bit is there: desire owns the lamp for the
+//!   whole turn, so it never reads back as the driver's blinker. The lever,
+//!   leaving D, CANCEL or a request to the other side ends it for this turn.
 use super::blink_hold::BlinkHold;
 use super::lane_crossing::{LaneCrossing, Model};
 use openpilot_control_policy::over_line::{GONE, LAMP, REACH};
@@ -99,6 +105,8 @@ pub struct Input<'a> {
     pub model: Option<ModelView<'a>>,
     /// A remote blinker press on this frame: 3 left, 4 right.
     pub remote: u8,
+    /// The navigation turn under way: 3 left, 4 right, 0 none.
+    pub nav: u8,
 }
 
 /// The lane-crossing observer, replaceable in tests.
@@ -202,6 +210,19 @@ pub struct KickPulse<C = LaneCrossing> {
     model_hold: BlinkHold,
     /// The running pulse is a remote press: any gear, no `CanfdBlinkerKick`.
     pub remote_pulse: bool,
+    nav: Nav,
+}
+
+/// The navigation turn seen last, and what became of its lamp.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Nav {
+    #[default]
+    None,
+    /// Announced, its lamp not owned yet.
+    Wait(u8),
+    Lit(u8),
+    /// The driver or another request took over: dark until the turn is over.
+    Done(u8),
 }
 
 impl<C: Crossing + Default> Default for KickPulse<C> {
@@ -219,6 +240,7 @@ impl<C: Crossing + Default> Default for KickPulse<C> {
             model_pulse: false,
             model_hold: BlinkHold::default(),
             remote_pulse: false,
+            nav: Nav::None,
         }
     }
 }
@@ -241,8 +263,13 @@ impl<C: Crossing> KickPulse<C> {
             .is_some_and(|model| matches!(model.phase, Phase::Starting | Phase::Finishing));
         // `lane_crossing` is wrong too often to pass a pause.
         let paused = input.auto_paused && input.score.is_none();
-        let allowed =
-            input.enabled && drive && !paused && !input.lamp && !input.tunnel && !changing;
+        let allowed = input.enabled
+            && drive
+            && !paused
+            && !input.lamp
+            && !input.tunnel
+            && !changing
+            && !matches!(self.nav, Nav::Lit(_));
         if let Some(score) = input.score.filter(|_| self.worn != 0) {
             if score.over[usize::from(self.worn - 3)] < GONE {
                 self.worn = 0;
@@ -314,6 +341,40 @@ impl<C: Crossing> KickPulse<C> {
         // A remote press is the driver's own request, like a lever tap.
         if input.remote != 0 {
             side = input.remote;
+        }
+        let nav = if input.enabled && model_kick && !input.cgw {
+            input.nav
+        } else {
+            0
+        };
+        self.nav = match self.nav {
+            _ if nav == 0 => Nav::None,
+            Nav::Wait(seen) | Nav::Lit(seen) | Nav::Done(seen) if seen == nav => self.nav,
+            _ => Nav::Wait(nav),
+        };
+        if nav != 0 && (!drive || input.auto_paused || side != 0 && side != nav) {
+            self.nav = Nav::Done(nav);
+        } else if self.nav == Nav::Wait(nav)
+            && nav != 0
+            && !input.tunnel
+            && input
+                .model
+                .as_ref()
+                .is_some_and(|view| view.isolation_mask & (nav - 2) != 0)
+        {
+            self.nav = Nav::Lit(nav);
+            self.side = nav;
+            self.start = frame;
+        }
+        if let Nav::Lit(_) = self.nav {
+            // A lane change or a remote press the same way is part of this
+            // turn: it must not shorten the hold.
+            side = 0;
+            self.end = frame + MODEL_HOLD_GAP_FRAMES;
+            self.model_pulse = false;
+            self.remote_pulse = false;
+            self.own = false;
+            self.crossing_hold = None;
         }
         if side != 0 {
             let length = if input.remote != 0 {
@@ -504,6 +565,8 @@ mod tests {
         frame: u32,
         /// modelV2 stopped at this frame id.
         stuck: Option<u32>,
+        /// The navigation turn: 3 left, 4 right.
+        nav: u8,
     }
     impl Bench {
         /// The lit side (0: no pulse) on each of `frames` frames.
@@ -552,6 +615,7 @@ mod tests {
                         torque_min: 250.,
                         model,
                         remote: std::mem::take(&mut remote),
+                        nav: self.nav,
                     });
                     self.frame += 1;
                     if active {
@@ -572,6 +636,124 @@ mod tests {
     }
     fn dark(out: &[u8]) -> bool {
         lit(out) == 0
+    }
+
+    /// The turn to this side is announced and desire owns its lamp.
+    fn turn(car: Car, side: u8) -> (Bench, Car) {
+        let mut bench = Bench {
+            nav: side,
+            ..Bench::default()
+        };
+        let car = Car {
+            md: Some(md(Phase::Off, 0, side - 2)),
+            ..car
+        };
+        assert!(bench.run(20, car, 0, 0).iter().all(|&v| v == side));
+        (bench, car)
+    }
+
+    #[test]
+    fn a_navigation_turn_is_held_until_card_ends_it() {
+        for car in [CAR, OWN] {
+            for side in [3, 4] {
+                let mut bench = Bench {
+                    nav: side,
+                    ..Bench::default()
+                };
+                // the lamp could read back as the driver's until desire owns it
+                assert!(dark(&bench.run(
+                    100,
+                    Car {
+                        md: Some(OFF),
+                        ..car
+                    },
+                    0,
+                    0
+                )));
+                let (mut bench, car) = turn(car, side);
+                // a minute of red light; a lane line in the junction does not touch it
+                let out = bench.run(6000, Car { lamp: true, ..car }, 7 - side, 0);
+                assert!(out.iter().all(|&v| v == side));
+                bench.nav = 0;
+                let car = Car {
+                    score: car.score.map(|_| 0.),
+                    lamp: true,
+                    ..car
+                };
+                assert!(lit(&bench.run(200, car, 0, 0)) < MODEL_HOLD_GAP_FRAMES as usize);
+            }
+        }
+    }
+
+    #[test]
+    fn a_navigation_turn_yields_to_the_driver_and_stays_dark() {
+        let stops: [fn(Car) -> Car; 3] = [
+            |car| Car { lever: true, ..car },
+            |car| Car {
+                drive: false,
+                ..car
+            },
+            |car| Car {
+                paused: true,
+                ..car
+            },
+        ];
+        for stop in stops {
+            let (mut bench, car) = turn(CAR, 4);
+            assert!(dark(&bench.run(2, stop(car), 0, 0)));
+            assert!(dark(&bench.run(300, car, 0, 0)));
+            bench.nav = 0; // that turn is over: the next one lights
+            assert!(dark(&bench.run(5, car, 0, 0)));
+            bench.nav = 3;
+            let left = Car {
+                md: Some(md(Phase::Off, 0, 1)),
+                ..car
+            };
+            assert!(bench.run(50, left, 0, 0).iter().all(|&v| v == 3));
+        }
+    }
+
+    #[test]
+    fn a_navigation_turn_keeps_its_lamp_through_its_own_lane_change() {
+        let (mut bench, car) = turn(CAR, 4);
+        for phase in [Phase::Starting, Phase::Finishing, Phase::Off] {
+            let change = Car {
+                md: Some(md(phase, 2, 2)),
+                ..car
+            };
+            assert!(bench.run(300, change, 0, 0).iter().all(|&v| v == 4));
+        }
+        // a remote press to the other side takes the lamp, for good
+        let flashes = (REMOTE_FLASHES * MODEL_FLASH_FRAMES) as usize;
+        let out = bench.run(400, car, 0, 3);
+        assert!(only(&out, 3) && lit(&out) == flashes);
+        assert!(dark(&bench.run(300, car, 0, 0)));
+    }
+
+    #[test]
+    fn a_navigation_turn_has_the_switches_of_every_other_kick() {
+        let owned = with(md(Phase::Off, 0, 2));
+        for car in [
+            Car {
+                enabled: false,
+                ..owned
+            },
+            Car {
+                model_mode: 1,
+                ..owned
+            },
+            Car { cgw: true, ..owned },
+            Car {
+                tunnel: true,
+                ..owned
+            },
+        ] {
+            let mut bench = Bench {
+                nav: 4,
+                ..Bench::default()
+            };
+            assert!(dark(&bench.run(300, car, 0, 0)));
+        }
     }
 
     #[test]

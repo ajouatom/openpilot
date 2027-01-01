@@ -46,6 +46,7 @@ mod line_score;
 pub mod local_time;
 pub mod monitor;
 pub mod motorway;
+pub mod nav_turn;
 pub mod navigation;
 pub mod parameters;
 pub mod park_assist;

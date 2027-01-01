@@ -200,6 +200,9 @@ pub struct DesireHelper {
     /// The navigation is no longer sent and has no such turn: `atc_type` counts for nothing.
     #[serde(skip)]
     pub atc_silent: bool,
+    /// The navigation turn of the last frame (`own_kick_turn`): 1 left, 2 right.
+    #[serde(skip)]
+    kick_turn: u8,
     /// carrot 1aebc9dc4: latched at a maneuver start the ATC itself began;
     /// for its audio only, never steering or lamp admission.
     #[serde(skip)]
@@ -354,6 +357,7 @@ impl Default for DesireHelper {
             auto_turn_signal_lane_change: false,
             route_turn: 0,
             atc_silent: false,
+            kick_turn: 0,
             atc_lane_change: false,
             tbt_lane_signal: false,
             bluetooth_lane_signal: 0,
@@ -805,6 +809,35 @@ impl DesireHelper {
         } else {
             0
         }
+    }
+
+    /// card's `kick_pulse` lights a navigation turn only when this side's mask bit is set: taken
+    /// once as the turn is announced, so the lamp never reads back as the driver's blinker (a
+    /// lane change or a turn of its own). It stays until the lamp has been dark for 1 s, also
+    /// through a long red light. A lamp that the driver already lit stays the driver's: not
+    /// owned, no kick (joongyu01/carrot-wip-dev 3e3cf45e0).
+    fn own_kick_turn(
+        &mut self,
+        atc_type: &str,
+        car: &crate::types::Car,
+        driver_enabled: bool,
+        now: f64,
+    ) {
+        let side = match atc_type {
+            "turn left" if !self.atc_silent => 1,
+            "turn right" if !self.atc_silent => 2,
+            _ => 0,
+        };
+        let lamps = u8::from(car.left_blinker) | u8::from(car.right_blinker) << 1;
+        if side != self.kick_turn
+            && side != 0
+            && self.indicator_config.kick_model
+            && !driver_enabled
+            && lamps & !self.boundary_indicator.blocked == 0
+        {
+            self.boundary_indicator.own(now, side);
+        }
+        self.kick_turn = side;
     }
 
     fn atc_blinker(
@@ -1294,6 +1327,7 @@ impl DesireHelper {
             remote.as_deref(),
             input.indicator.navigation_stale,
         );
+        self.own_kick_turn(&input.navigation.atc_type, car, driver_enabled, now);
         let confirmed_driver = lever != 0
             || physical_stalk_press != 0
             || (car.turn_signal_driver_valid && car.turn_signal_driver_direction == driver);

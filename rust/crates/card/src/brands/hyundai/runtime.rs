@@ -220,8 +220,11 @@ impl Hyundai {
             if let Some(line) = &mut self.kick.line_score {
                 line.update(now, input.model, cs, input.control, input.subscribers);
             }
+            let nav = input
+                .subscribers
+                .map_or(0, |subs| self.kick.nav_turn(cs, subs, now));
             self.kick
-                .pulse_request(cs, input.model, self.controller.frame, press);
+                .pulse_request(cs, input.model, self.controller.frame, press, nav);
             // The SPAS lease path owns APRK when it is on; an idle state
             // still gives the ECU back after the Kick was switched off.
             if self.kick.test_status != self.kick_logged {
