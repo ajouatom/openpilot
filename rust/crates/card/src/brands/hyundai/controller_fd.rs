@@ -218,6 +218,7 @@ pub fn messages(
             metric: state.metric,
             front_radar_side: c.front_radar_side,
             side_leads: model.sides,
+            corners: model.corners,
             extras: &extras,
             lane_hold: [cs.get_navi_roundabout(), cs.get_navi_tunnel()],
             lane_change_double: model.lane_change_double,

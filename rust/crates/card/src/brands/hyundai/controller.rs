@@ -229,6 +229,10 @@ impl Controller {
         self.settings
             .lane_change(cc.get_hud_control()?.get_model_desire());
         let mut model = Model::read(input.model, input.radar)?;
+        // CcncFrontRadarSide draws the same leads in its own way: one of the two.
+        if self.frame.is_multiple_of(5) && self.settings.corner > 0 && self.front_radar_side == 0 {
+            model.corners = super::side_radar::corner_leads(state, input.radar, input.now_ns)?;
+        }
         if state.config.kick
             && !state.config.kick_no_lever
             && state.config.ext_flags & f::ext::CANFD_INDICATOR_HOLD != 0

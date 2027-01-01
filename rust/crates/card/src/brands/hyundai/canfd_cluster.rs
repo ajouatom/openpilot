@@ -57,6 +57,8 @@ pub struct ClusterInput<'a> {
     /// CcncFrontRadarSide and the radar side leads it draws.
     pub front_radar_side: super::side_radar::Mode,
     pub side_leads: [Option<super::side_radar::SideLead>; 2],
+    /// Tracked corner-radar cars for the sides that the stock sender left empty.
+    pub corners: super::side_radar::Corners,
     /// CcncClusterDisplay extras and the CanfdDebug probe.
     pub extras: &'a super::cluster_extras::ExtrasInput,
     /// carState.naviRoundabout, naviTunnel (lane_hold.rs).
@@ -233,6 +235,7 @@ pub fn messages(
                 (i.hud.steering_angle, i.hud.active, i.hud.desire),
             );
             cluster_fields::normalize_corner(&mut data, false)?;
+            super::side_radar::fill(&mut data, i.corners, 1.);
             super::cluster_lane_change::adrv1ea(
                 &mut data,
                 i.lane_change_double,
@@ -244,6 +247,7 @@ pub fn messages(
             let mut data = original.clone();
             let counter = remove_counter(&mut data)?;
             cluster_fields::normalize_corner(&mut data, true)?;
+            super::side_radar::fill(&mut data, i.corners, 3.);
             let front = get(&data, "FF_DETECT")?;
             if [1., 2.].contains(&front) {
                 data.insert("FF_DETECT".into(), front + 2.);

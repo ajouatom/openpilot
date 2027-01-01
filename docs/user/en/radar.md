@@ -78,6 +78,14 @@ Select inversion only after confirming a left/right mismatch between video and r
 
 Corner-radar objects are created only when the vehicle code recognizes a supported message group. The supported 0x430 message family is also classified as corner-radar input rather than front radar. It is used on Hyundai, Kia and Genesis only.
 
+### Front-side vehicles on the instrument cluster
+
+With `EnableCornerRadar` set to `1` or `2`, the cluster can show moving vehicles ahead on either side while in Drive. This experimental feature supports select Hyundai and Kia CAN-FD HDA2 vehicles with camera SCC, openpilot longitudinal control and 0x235-series corner radar. Direct cluster transmission mode is excluded.
+
+Both stock messages must be fresh and both must have an empty slot on that side. When stock data returns, the next display update uses the existing icon rules. The icon can move if the vehicle selects a different target. A blank display does not mean the lane is clear. Blind-spot alerts and lane-change decisions are unchanged.
+
+With `CcncFrontRadarSide` at `1` or `2`, only the display of that setting is used.
+
 ### Carrot Radar Mode
 
 | `CarrotRadarMode` | Meaning |
