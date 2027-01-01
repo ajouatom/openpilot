@@ -153,7 +153,12 @@ impl<T: Transport> Client<T> {
         }
         if let Some(pick) = &pick {
             // Inside `client`: the App reads the pick from the hello's client.
-            hello["client"]["pick"] = pick.hello(crate::now_ns() as f64 / 1e9);
+            // `at` is wall time, unlike the clock of the deadlines: with that
+            // one every pick was 0 s old and won over a later one in the App.
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0., |time| time.as_secs_f64());
+            hello["client"]["pick"] = pick.hello(now);
             NAMED_PICK_AT.store(pick.at.to_bits(), std::sync::atomic::Ordering::Release);
         }
         if let Some(app) = &mut self.app {
@@ -2323,6 +2328,8 @@ mod tests {
         let first: Value = serde_json::from_slice(&sent[0].1).unwrap();
         assert_eq!(first["client"]["pick"]["ref"], "n16");
         assert_eq!(first["client"]["pick"]["sha256"], spec.sha256);
+        // Picked in 2023.
+        assert!(first["client"]["pick"]["age_s"].as_f64().unwrap() > 1e7);
         let request: Value = serde_json::from_slice(&sent[1].1).unwrap();
         assert_eq!(sent[1].0.kind, 3);
         assert_eq!(request["sha256"], spec.sha256);
