@@ -531,6 +531,7 @@ class ClusterUiState:
     brake_lights: bool = False
     path_engaged: bool | None = None
     path_slowdown_kph: float | None = None
+    cpu_temp_current: bool = True
 
     @property
     def path_driving(self) -> bool:
