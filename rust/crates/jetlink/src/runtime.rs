@@ -151,12 +151,15 @@ impl SpeedGate {
         (self.recent.len() >= frames)
             .then(|| self.recent.iter().rev().take(frames).sum::<f64>() / frames as f64)
     }
-    /// Not while the longer average would make it leave again at once.
+    /// Not while the longer average would make it leave again at once: the
+    /// frames so far that still count when the first driving one is added.
     pub fn may_join(&self) -> bool {
-        self.too_slow().is_none()
+        let kept = self.recent.len().min(Self::LEAVE_FRAMES - 1);
+        self.mean(Self::JOIN_FRAMES)
+            .is_some_and(|mean| mean <= Self::JOIN_MEAN_MS)
             && self
-                .mean(Self::JOIN_FRAMES)
-                .is_some_and(|mean| mean <= Self::JOIN_MEAN_MS)
+                .mean(kept)
+                .is_some_and(|mean| mean <= Self::LEAVE_MEAN_MS)
     }
     /// The average that keeps a connected peer from ever joining.
     pub fn kept_out(&self) -> Option<f64> {
@@ -809,6 +812,15 @@ mod tests {
         let sources = published(&mut runtime, &[45; 100], false);
         let joined = sources.iter().position(|s| *s == Source::Jetlink).unwrap();
         assert!(sources[joined..].iter().all(|s| *s == Source::Jetlink));
+        // The same with the window of the longer average not full yet, or full
+        // and about to drop its one fast frame.
+        for before in [vec![60; 19], [vec![18], vec![58; 19]].concat()] {
+            let mut runtime = Runtime::new(Path::new("/nonexistent/carrot-jetlink.sock")).unwrap();
+            published(&mut runtime, &before, false);
+            let sources = published(&mut runtime, &[48; 100], false);
+            let joined = sources.iter().position(|s| *s == Source::Jetlink).unwrap();
+            assert!(sources[joined..].iter().all(|s| *s == Source::Jetlink));
+        }
     }
 
     #[test]
