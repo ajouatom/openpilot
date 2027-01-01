@@ -532,6 +532,8 @@ class ClusterUiState:
     path_engaged: bool | None = None
     path_slowdown_kph: float | None = None
     cpu_temp_current: bool = True
+    # C4's selected carrotMan maneuver and distance in metres, never the raw TMAP turn code.
+    turn_guide: tuple[int, int] | None = None
 
     @property
     def path_driving(self) -> bool:

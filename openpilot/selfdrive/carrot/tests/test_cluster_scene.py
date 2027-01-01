@@ -1253,3 +1253,24 @@ def test_usb_cpu_temperature_colors(temp, color):
   assert labels.get("CPU") == color
   renderer._draw_drive_status(_cluster_state(cpu_temp_c=61, cpu_temp_current=False))
   assert labels["CPU"] == usb.LINK_OFF
+
+
+@pytest.mark.parametrize("turn", range(1, 9))
+def test_usb_turn_guide_fits_between_signal_and_tpms(monkeypatch, turn):
+  import modern_usb as usb
+
+  renderer = usb.renderer_for(ClusterUiRenderer)()
+  points, labels = [], []
+  renderer._type = lambda text, x, y, *args, **kwargs: labels.append((text, x, y))
+  renderer._draw_navi_round_line = lambda a, b, *args: points.extend((a, b))
+  monkeypatch.setattr(usb.rl, "draw_triangle", lambda a, b, c, color: points.extend((a, b, c)))
+  monkeypatch.setattr(usb.rl, "draw_ring", lambda center, *args: points.append(center))
+  renderer.is_metric = True
+  renderer._draw_turn_guide(turn, 1400)
+  assert labels[-1] == ("1.4 km", 1008, 288)
+  assert all(950 < p.x < 1070 and 145 < p.y < 260 for p in points)
+  if turn in (1, 2, 3, 4):
+    assert (points[-3].x < 1008) == (turn in (1, 3))
+  renderer.is_metric = False
+  renderer._draw_turn_guide(turn, 30)
+  assert labels[-1][0] == "98 ft"
