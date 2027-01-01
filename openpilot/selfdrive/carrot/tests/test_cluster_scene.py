@@ -1206,3 +1206,47 @@ def test_usb_direction_uses_panel_edges_and_keeps_blindspot_priority(monkeypatch
   monkeypatch.setattr(usb, "time", SimpleNamespace(monotonic=lambda: 1.9))
   renderer._draw_side_warnings(replace(hazards, left_blindspot=True))
   assert seen == [(0, usb.GOLD, None)]
+
+
+@pytest.mark.parametrize("external, vehicle, active, nav, nav_color, kind, strength", [
+  (True, True, 2, "NAVI", (244, 172, 54), "Wi-Fi", 4),
+  (False, True, 1, "vNAVI", (255, 137, 213), "Wi-Fi", 0),
+  (False, False, 0, "NAVI", (126, 123, 118), "OFF", 0),
+  (False, False, 0, "NAVI", (126, 123, 118), "?", 0),
+])
+def test_usb_link_colors(monkeypatch, external, vehicle, active, nav, nav_color, kind, strength):
+  import modern_usb as usb
+
+  renderer = usb.renderer_for(ClusterUiRenderer)()
+  labels, dots = {}, []
+  renderer._type = lambda text, x, y, size, color, **kwargs: labels.update({text: color})
+  monkeypatch.setattr(usb, "rl_color", lambda color: color)
+  monkeypatch.setattr(usb.rl, "draw_circle", lambda x, y, r, color: dots.append(color))
+  renderer._draw_links(_cluster_state(gps_fix=bool(active), external_nav_active=external, vehicle_navi_available=vehicle,
+                                      active_carrot=active, external_route_active=bool(active),
+                                      network_type=kind, network_strength=strength))
+  connected = usb.GREEN if active else usb.LINK_OFF
+  assert labels == {"GPS": connected, nav: nav_color, "ROUTE": connected,
+                    "APM" if active == 1 else "APN": connected, kind: connected}
+  assert dots == ([usb.GREEN] * strength + [usb.LINK_OFF] * (5 - strength) if kind == "Wi-Fi" else [])
+
+
+@pytest.mark.parametrize("temp, color", [
+  (74.9, (82, 242, 154)), (75, (199, 125, 255)), (89.9, (199, 125, 255)),
+  (90, (222, 72, 64)), (float("nan"), (126, 123, 118)), (None, None),
+])
+def test_usb_cpu_temperature_colors(temp, color):
+  import modern_usb as usb
+
+  renderer = usb.renderer_for(ClusterUiRenderer)()
+  renderer._usb_drive = True
+  renderer._draw_lfa_status_icon = lambda *args: None
+  renderer._draw_links = lambda state: None
+  renderer._eye_sample = lambda: None
+  renderer._draw_eyes = lambda sample: None
+  labels = {}
+  renderer._type = lambda text, x, y, size, color=usb.WHITE, **kwargs: labels.update({text.split()[0]: color})
+  renderer._draw_drive_status(_cluster_state(cpu_temp_c=temp))
+  assert labels.get("CPU") == color
+  renderer._draw_drive_status(_cluster_state(cpu_temp_c=61, cpu_temp_current=False))
+  assert labels["CPU"] == usb.LINK_OFF

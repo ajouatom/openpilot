@@ -85,3 +85,28 @@ def test_freshness_and_vehicle_alert_precedence(monkeypatch, tmp_path):
   calls.clear()
   renderer._draw_alert_overlay(None)
   assert calls == ['strip', 'text', 'vehicle']
+
+
+@pytest.mark.parametrize("temp, expected", [
+  (93, (82, 242, 154)), (94, (199, 125, 255)), (98, (199, 125, 255)), (99, hud.ERROR),
+  (None, hud.UNKNOWN),
+])
+def test_usb_host_temperature_uses_sensor_trip_and_matches_dot(tmp_path, monkeypatch, temp, expected):
+  import modern_usb as usb
+  from cluster_live import standby_state
+
+  if temp is not None:
+    sensor(tmp_path, 0, temp, 99)
+  renderer = usb.renderer_for(hud.HealthRenderer)()
+  renderer.host_health = thermal_health(tmp_path)
+  renderer._usb_drive = True
+  renderer._draw_lfa_status_icon = lambda *args: None
+  renderer._draw_links = lambda state: None
+  renderer._eye_sample = lambda: None
+  renderer._draw_eyes = lambda sample: None
+  labels, dots = {}, []
+  renderer._type = lambda text, x, y, size, color=usb.WHITE, **kwargs: labels.update({text.split()[0]: color})
+  monkeypatch.setattr(usb, "rl_color", lambda color: color)
+  monkeypatch.setattr(usb.rl, "draw_circle", lambda x, y, r, color: dots.append(color))
+  renderer._draw_drive_status(standby_state())
+  assert dots == [expected] and labels["jetSON"] == expected
