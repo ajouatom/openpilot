@@ -53,6 +53,8 @@ pub struct Sources<'a> {
     pub live_lateral_delay: f64,
     /// Freshness-only observer inputs; `valid` is joined with modelV2 here.
     pub indicator: Indicator,
+    /// Only on a Springbock NOO v8 frame with an external route.
+    pub turn_navigation: Option<openpilot_desire::types::TurnNavigation>,
 }
 
 pub struct Output<'a> {
@@ -186,6 +188,7 @@ impl Publication {
             indicator,
         )?;
         input.navigation.noo_line_block = sources.noo_line_block;
+        input.turn_navigation = sources.turn_navigation;
         self.desire.update(&input, config, command)?;
         let event::ModelV2(data) = model.get_root::<event::Builder>()?.which()? else {
             return Err(Error::Contract("model output event"));

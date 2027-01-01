@@ -168,6 +168,7 @@ pub fn desire_input(
                 })
                 .collect(),
         },
+        turn_navigation: None,
     })
 }
 

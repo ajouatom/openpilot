@@ -66,10 +66,24 @@ pub struct Parallax {
     pub curvature: f64,
     pub stop: bool,
 }
+/// `modelV2.nooReadout.readyForecast` and the NOO model's own speed forecast.
+#[derive(Default)]
+pub struct ReadyForecast {
+    pub frame: u32,
+    pub source_frame: u32,
+    pub source_eof: u64,
+    pub accel: f64,
+    pub speed3: f64,
+    pub speed5: f64,
+    pub times: Vec<f64>,
+    pub speeds: Vec<f64>,
+}
 #[derive(Default)]
 pub struct Model {
     pub desired_curvature: f64,
     pub parallax: Parallax,
+    /// Only on a frame of Springbock NOO v8 in CarrotCruiseMode 3's standby.
+    pub ready: Option<ReadyForecast>,
     pub timestamp_eof: u64,
     /// `meta.desire`: -1 turnLeft, 1 turnRight.
     pub turn: i8,
@@ -209,6 +223,10 @@ pub struct Inputs {
     pub now: f64,
     /// modelV2, longitudinalPlan and carState are valid, alive and under 150 ms old.
     pub parallax_services: bool,
+    /// radarState likewise.
+    pub parallax_radar: bool,
+    /// No cancel button, and no warning or cut-out of leadOne.
+    pub ready_follow_clear: bool,
     pub long_time: u64,
     pub model_time: u64,
     pub calibration: Option<[f64; 3]>,

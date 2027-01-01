@@ -15,6 +15,7 @@ pub fn internal_session(name: &str) -> bool {
     )
 }
 
+/// carrot-wip `BACKUP_EXCLUDED_PARAMS`: also kept out of setting profiles.
 pub fn backup_excluded(name: &str) -> bool {
     // EngineSoundPreview is the listen button being pressed, not a setting. The counters are the
     // device's history: an older value would reuse route numbers and roll back updater progress.
@@ -23,6 +24,7 @@ pub fn backup_excluded(name: &str) -> bool {
             name,
             "DriverMonitoringEnabled"
                 | "EngineSoundPreview"
+                | "ModelVSignalDecel"
                 | "RouteCount"
                 | "LastUpdateRouteCount"
                 | "UptimeOnroad"

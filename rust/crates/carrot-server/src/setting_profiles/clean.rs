@@ -22,11 +22,17 @@ pub(super) fn name(value: &Value) -> Result<Value, Error> {
     output.truncate(40);
     Ok(Value::Text(output))
 }
+/// Not a setting to carry to another car or drive (`BACKUP_EXCLUDED_PARAMS`).
+pub(super) fn excluded(key: &[u32]) -> bool {
+    Value::Text(key.to_vec())
+        .string()
+        .is_ok_and(|name| crate::params::backup_excluded(&name))
+}
 pub(super) fn values(raw: &Value, catalog: &Catalog) -> Value {
     let Value::Object(fields) = raw else {
         return Value::Object(Vec::new());
     };
-    Value::Object(fields.iter().filter(|(key,_)|matches!(&catalog.by_name,Value::Object(allowed) if allowed.iter().any(|(name, definition)|name==key && !definition.get("search_only").truth()))).cloned().collect())
+    Value::Object(fields.iter().filter(|(key,_)|!excluded(key) && matches!(&catalog.by_name,Value::Object(allowed) if allowed.iter().any(|(name, definition)|name==key && !definition.get("search_only").truth()))).cloned().collect())
 }
 pub(super) fn profile(raw: &Value, catalog: &Catalog) -> Result<Option<Value>, Error> {
     if !matches!(raw, Value::Object(_)) {
@@ -109,4 +115,21 @@ pub(super) fn store(raw: &Value, catalog: &Catalog, writing: bool) -> Result<Val
         }
     }
     Ok(Value::object([("profiles", Value::Array(profiles))]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_profile_leaves_out_what_a_backup_leaves_out() {
+        let json = |text| Value::parse(text).unwrap();
+        let catalog = Catalog::from_data(json(
+            r#"{"params":[{"group":"g","name":"SignalAssistMode"},
+                {"group":"g","name":"ModelVSignalDecel"}]}"#,
+        ))
+        .unwrap();
+        let raw = json(r#"{"SignalAssistMode":2,"ModelVSignalDecel":1,"Unknown":1}"#);
+        assert!(json(r#"{"SignalAssistMode":2}"#) == values(&raw, &catalog));
+    }
 }

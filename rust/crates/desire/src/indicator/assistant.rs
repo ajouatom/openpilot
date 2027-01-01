@@ -35,6 +35,19 @@ fn read_json(path: &Path) -> Value {
         .unwrap_or(Value::Null)
 }
 
+/// Whether `root/cancel.json` revokes the request `id`. No file is the normal case; one
+/// that cannot be read never grants a request (carrot `assistant_publisher.py`).
+pub fn cancelled(root: &Path, id: &str) -> bool {
+    let value = match std::fs::read(root.join("cancel.json")) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return false,
+        Ok(bytes) if bytes.len() <= 4096 => serde_json::from_slice(&bytes).ok(),
+        _ => None,
+    };
+    value
+        .filter(Value::is_object)
+        .is_none_or(|value| value.get("id").and_then(Value::as_str) == Some(id))
+}
+
 fn atomic_json(path: &Path, value: &Value) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
@@ -229,8 +242,7 @@ impl AssistantLane {
         let Some(active) = &self.active else {
             return (None, false);
         };
-        let cancelled = read_json(&self.root.join("cancel.json"));
-        if cancelled.get("id").and_then(Value::as_str) == Some(active.id.as_str()) {
+        if cancelled(&self.root, &active.id) {
             let cancel = !active.began;
             self.publish(
                 now,
@@ -383,7 +395,34 @@ impl AssistantLane {
 
 #[cfg(test)]
 mod tests {
-    use super::{atomic_json, json, read_json, AssistantLane, SideState, State};
+    use super::{atomic_json, cancelled, json, read_json, AssistantLane, SideState, State};
+
+    #[test]
+    fn a_revocation_that_cannot_be_read_cancels() {
+        let root = std::env::temp_dir().join(format!("assistant-cancel-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("cancel.json");
+        assert!(!cancelled(&root, "mine"));
+        let long = format!("{{}}{}", " ".repeat(4095));
+        for (text, expected) in [
+            (r#"{"id":"mine"}"#, true),
+            (r#"{"id":"other"}"#, false),
+            ("{}", false),
+            (&long[..4096], false),
+            (&long, true),
+            ("", true),
+            ("{\"id\":\"oth", true),
+            ("null", true),
+            ("[]", true),
+        ] {
+            std::fs::write(&path, text).unwrap();
+            assert_eq!(cancelled(&root, "mine"), expected, "{text:.20}");
+        }
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(cancelled(&root, "mine"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn a_discontinuous_clock_cancels_only_preparation() {
@@ -416,6 +455,10 @@ mod tests {
         lane.after(10., "laneChangeStarting", "left", false);
         assert_eq!(lane.before(9.9, &state), (None, false));
         assert_eq!(read_json(&root.join("result.json"))["status"], "unverified");
+        std::fs::write(root.join("cancel.json"), "{").unwrap();
+        let mut lane = AssistantLane::new(&root, "", false);
+        assert_eq!(lane.before(10., &state), (None, true));
+        assert_eq!(read_json(&root.join("result.json"))["status"], "cancelled");
         std::fs::remove_dir_all(root).unwrap();
     }
 }

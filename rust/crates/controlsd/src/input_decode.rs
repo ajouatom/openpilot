@@ -1,6 +1,6 @@
 use crate::{config::text, inputs::*, Error};
 use openpilot_cereal::{
-    car_capnp::car_state::GearShifter,
+    car_capnp::car_state::{button_event::Type as ButtonType, GearShifter},
     log_capnp::{self, event},
 };
 use openpilot_control_policy::lead_entry;
@@ -85,6 +85,21 @@ pub fn decode_model(state: &State, centering: bool) -> Result<Model, Error> {
         acceleration_y: floats(model.get_acceleration()?.get_y()?),
         ..Model::default()
     };
+    let noo = model.get_noo_readout()?;
+    let ready = noo.get_ready_forecast()?;
+    if noo.get_present() && ready.get_present() && !ready.get_parked_test() {
+        let velocity = model.get_velocity()?;
+        value.ready = Some(ReadyForecast {
+            frame: model.get_frame_id(),
+            source_frame: ready.get_source_frame(),
+            source_eof: ready.get_source_eof(),
+            accel: f64::from(ready.get_accel()),
+            speed3: f64::from(ready.get_speed3()),
+            speed5: f64::from(ready.get_speed5()),
+            times: floats(velocity.get_t()?),
+            speeds: floats(velocity.get_x()?),
+        });
+    }
     if centering {
         let lines = model.get_lane_lines()?;
         if lines.len() > 1 {
@@ -133,6 +148,11 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
     let car = service!(state, "carState", CarState);
     let cruise = car.get_cruise_state()?;
     let gear = car.get_gear_shifter();
+    let cancel = model.ready.is_some()
+        && car
+            .get_button_events()?
+            .iter()
+            .any(|event| event.get_type() == Ok(ButtonType::Cancel));
     let entry = lead_entry::Sample::read(state, car, now).unwrap_or_default();
     let car = CarState {
         speed: f64::from(car.get_v_ego()),
@@ -362,6 +382,8 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
         frame: state.frame(),
         now,
         parallax_services,
+        parallax_radar: current(radar_topic),
+        ready_follow_clear: !cancel && !lead.get_fcw() && lead.get_cut_out_confidence() == 0.,
         plan_age: (state.frame() - plan_topic.receive_frame) as f64 * 0.01,
         long_time: plan_topic.log_mono_time,
         model_time: model_topic.log_mono_time,
@@ -399,6 +421,47 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_ready_forecast_is_read_from_a_noo_frame_only() {
+        for (noo, present, parked, expected) in [
+            (true, true, false, true),
+            (false, true, false, false),
+            (true, false, false, false),
+            (true, true, true, false),
+        ] {
+            let mut state = State::new(&crate::SERVICES, Default::default()).unwrap();
+            let mut message = capnp::message::Builder::new_default();
+            let mut event = message.init_root::<event::Builder>();
+            event.set_valid(true);
+            let mut model = event.init_model_v2();
+            model.set_frame_id(42);
+            let mut readout = model.reborrow().init_noo_readout();
+            readout.set_present(noo);
+            let mut ready = readout.init_ready_forecast();
+            ready.set_present(present);
+            ready.set_parked_test(parked);
+            ready.set_source_frame(41);
+            ready.set_source_eof(500_000_000);
+            ready.set_accel(-1.5);
+            ready.set_speed3(13.);
+            ready.set_speed5(11.);
+            let mut velocity = model.init_velocity();
+            velocity.set_x(&[15., 13., 11.]).unwrap();
+            velocity.set_t(&[0., 3., 5.]).unwrap();
+            let bytes = capnp::serialize::write_message_to_words(&message);
+            state.update(1., &[bytes]).unwrap();
+            let ready = decode_model(&state, false).unwrap().ready;
+            assert_eq!(ready.is_some(), expected);
+            if let Some(ready) = ready {
+                assert_eq!((ready.frame, ready.source_frame), (42, 41));
+                assert_eq!(ready.source_eof, 500_000_000);
+                assert_eq!((ready.accel, ready.speed3, ready.speed5), (-1.5, 13., 11.));
+                assert_eq!(ready.speeds, [15., 13., 11.]);
+                assert_eq!(ready.times, [0., 3., 5.]);
+            }
+        }
+    }
 
     #[test]
     fn expired_lane_departure_is_not_replayed_on_the_hud() {

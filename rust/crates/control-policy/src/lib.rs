@@ -13,6 +13,7 @@ pub mod nano;
 pub mod numerics;
 pub mod numpy_exp;
 pub mod over_line;
+pub mod parallax;
 pub mod pid;
 pub mod similarity;
 pub mod stopping;

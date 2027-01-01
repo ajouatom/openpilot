@@ -414,6 +414,19 @@ After a red-light stop with cruise engaged, a short accelerator tap from standst
 
 A renewed red light or a missing observation stream prevents this release. Lead, brake, independent hold and model stop decisions still apply. An unrecognized signal does not mean green. The driver must check the signal and path.
 
+<a id="model-v-signal-decel"></a>
+
+### Model Speed Deceleration Assist (Trial) `ModelVSignalDecel`
+
+**For closed-course trials on any vehicle with openpilot longitudinal control.** Stock cruise alone and passive mode do not support this feature. Valid forward signal tracking and camera calibration are required. Existing Tesla traffic stop control and its warnings take priority. Under Driving → Speed & Decel → Traffic Light, select Signal Assistance Mode 2 and traffic light detection 1 or 2, then enable the separate switch. It defaults to off and remembers your choice across drives and restarts. It cannot detect the boundary of a closed course, so switch it off before entering public roads. Backups and profiles exclude this switch.
+
+- In D with normal ACC at 25 to under 82 km/h, a forward red light, a bend and predicted slowing must coincide for at least 0.5 seconds. Relative to its current speed estimate, the model must predict a drop of at least 4 km/h at three seconds and 8 km/h at five seconds.
+- A bend requires a predicted path endpoint at least 5 m off center or an absolute yaw rate above 1.5 degrees per second. The trial cannot start on a straight approach. A steering angle of 50 degrees or more in either direction or a lead within 50 m prevents assistance.
+- The acceleration cap moves toward −0.5 m/s² at 0.25 m/s² per second. The extra reduction is limited to 0.5 m/s² below the original target. Stronger braking, the cruise setting and stop or departure decisions are preserved.
+- Assistance ends after at most three seconds, or earlier on pedal input, turn indication, lost red evidence, conflicting green or normal red-light preparation. A green observation at least ten seconds after release is required before a new red approach can qualify.
+
+A red light for another lane can trigger unwanted slowing, or the system may miss a light. Normal control may accelerate again after release. Brake whenever needed without waiting for assistance.
+
 ### `TrafficStopGap`
 
 This is the margin to the predicted stop point when approaching a light with no lead. The default 0 uses `StopDistanceCarrot`. Values 100–1000 set a separate 1–10 m margin. The planner subtracts this margin after applying `TrafficStopDistanceAdjust`. A smaller positive margin moves the target forward.
