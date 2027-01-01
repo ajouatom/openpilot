@@ -47,6 +47,7 @@ pub(super) async fn run(context: &Context, action: Action) -> Result<Reply, Fail
                 }));
             }
             let target = path.clone();
+            let repository = context.config.paths.repository.clone();
             tokio::task::spawn_blocking(move || -> Result<(), Error> {
                 if let Some(parent) = target.parent() {
                     fs::create_dir_all(parent)
@@ -54,6 +55,7 @@ pub(super) async fn run(context: &Context, action: Action) -> Result<Reply, Fail
                 }
                 fs::write(&target, &stdout)
                     .map_err(|error| crate::state::io_error(error, &target))?;
+                openpilot_web_upload::egpu_diagnostics::append_report(&target, &repository);
                 Ok(())
             })
             .await

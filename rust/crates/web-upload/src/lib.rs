@@ -7,6 +7,7 @@ mod api;
 mod compatibility;
 mod connection;
 mod drive;
+pub mod egpu_diagnostics;
 mod folder;
 mod http;
 mod multipart;

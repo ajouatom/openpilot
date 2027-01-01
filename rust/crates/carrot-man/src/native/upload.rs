@@ -54,6 +54,7 @@ impl Upload<'_> {
                     let _ = file.write_all(summary.as_bytes());
                 }
             }
+            openpilot_web_upload::egpu_diagnostics::append_report(&path, &self.config.repo_root);
             let _ = snapshot::backup(&self.config.data_root);
             Ok::<_, Error>(())
         })();
