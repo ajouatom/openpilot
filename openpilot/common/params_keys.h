@@ -272,6 +272,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"NooLaneLineGuard", {PERSISTENT, INT, "0"}},
     {"JetlinkJoinDriving", {PERSISTENT, INT, "1"}},
     {"JetlinkJoinDrivingDefaulted", {PERSISTENT, BOOL}},  // migration marker
+    {"JetlinkTransport", {PERSISTENT, INT, "0"}},
 
     {"AutoNaviSpeedCtrlEnd", {PERSISTENT, INT, "7"}},
     {"VehicleNaviSpeedCtrlEnd", {PERSISTENT, INT, "7"}},
