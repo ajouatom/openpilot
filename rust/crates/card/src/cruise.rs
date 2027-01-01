@@ -49,6 +49,7 @@ pub struct CruiseCarrot {
     /// `TeslaSpeedSync`: speed presses go to the car's own cruise.
     speed_sync: bool,
     speed_press: Option<Press>,
+    vehicle_remote: Option<&'static str>,
 }
 impl CruiseCarrot {
     pub fn new(
@@ -81,6 +82,7 @@ impl CruiseCarrot {
             prints: Vec::new(),
             speed_sync: speed_sync::selected(cp),
             speed_press: None,
+            vehicle_remote: None,
         })
     }
     pub fn set_speedcam_gas_tok_consumed(&mut self, consumed: bool) {
@@ -564,6 +566,9 @@ impl StateTail for CruiseCarrot {
     }
     fn set_stock_adopt_kph(&mut self, kph: f64) {
         self.s.stock_adopt_kph = kph;
+    }
+    fn set_vehicle_remote(&mut self, command: Option<&'static str>) {
+        self.vehicle_remote = command;
     }
     fn take_speed_press(&mut self) -> Option<Press> {
         self.speed_press.take()

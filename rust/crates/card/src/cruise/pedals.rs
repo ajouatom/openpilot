@@ -554,6 +554,7 @@ pub(super) mod tests {
             prints: Vec::new(),
             speed_sync: false,
             speed_press: None,
+            vehicle_remote: None,
         }
     }
 

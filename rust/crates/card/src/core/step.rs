@@ -58,6 +58,13 @@ impl Card {
             io.put_nonblocking("CanParserResult", can_result.as_bytes())?;
             self.can_parser_result = can_result;
         }
+        match vehicle.gesture(state.reborrow(), packets, io.subscribers(), subscribed)? {
+            Some(key @ ("AlwaysLateral" | "ExperimentalMode")) => {
+                let on = self.settings.get_bool(key)?;
+                io.put_nonblocking(key, if on { b"0" } else { b"1" })?;
+            }
+            command => tail.set_vehicle_remote(command),
+        }
         self.vision_sources =
             xiaoge::record_sources(state.reborrow(), self.vision.as_ref(), subscribed);
         xiaoge::apply(state.reborrow(), self.vision.as_ref(), subscribed);

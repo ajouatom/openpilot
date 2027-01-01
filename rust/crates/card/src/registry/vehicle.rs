@@ -55,6 +55,19 @@ impl Vehicle for Interface {
             Vec::new()
         }
     }
+    fn gesture(
+        &mut self,
+        state: car_state::Builder<'_>,
+        packets: &[Packet],
+        subscribers: &openpilot_messaging::state::State,
+        now_ns: u64,
+    ) -> Result<Option<&'static str>, Error> {
+        if let Self::Tesla(vehicle) = self {
+            Ok(vehicle.gesture(state, packets, subscribers, now_ns)?)
+        } else {
+            Ok(None)
+        }
+    }
     fn sync_speed(
         &mut self,
         state: car_state::Builder<'_>,

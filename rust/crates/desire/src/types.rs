@@ -106,6 +106,8 @@ pub struct Car {
     pub auto_turn_signal_ready_request_id: u64,
     pub vehicle_sensors_invalid: bool,
     pub standstill: bool,
+    /// carState.teslaWheelLaneEvent: when the wheel asked for a lane, negative left, 0 never.
+    pub wheel_lane_event: i64,
 }
 
 impl Default for Car {
@@ -144,6 +146,7 @@ impl Default for Car {
             auto_turn_signal_ready_request_id: 0,
             vehicle_sensors_invalid: false,
             standstill: false,
+            wheel_lane_event: 0,
         }
     }
 }

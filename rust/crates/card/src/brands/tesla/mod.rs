@@ -1,4 +1,5 @@
 mod controller;
+mod gestures;
 pub mod lane_signals;
 mod parameters;
 mod runtime;

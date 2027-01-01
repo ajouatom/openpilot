@@ -348,6 +348,7 @@ struct CarState {
   virtualShiftRange @162 :UInt8; # VirtualShiftRange, the revs D uses: 0 eco, 1 normal, 2 sport.
 
   cancelButtonCount @163 :UInt8; # +1 (wrapping) on every CANCEL press, also while cruiseCancelState is already set
+  teslaWheelLaneEvent @164 :Int64; # signed boot ns: negative left, positive right; 0 absent. carrot-wip has it as @151
 
   struct VehicleNaviExitPoint {
     source @0 :UInt8; # 1 stub (0x09A/0x4B5 branch point), 2 taper (0x094 ptype 16 lane zone start)

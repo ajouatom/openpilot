@@ -197,6 +197,17 @@ pub trait Vehicle {
     fn take_urgent(&mut self) -> Vec<Frame> {
         Vec::new()
     }
+    /// Tesla: the function a wheel or lever gesture of this cycle is for, a remote command
+    /// of the cruise or the name of a switch. A lane request goes into `state`.
+    fn gesture(
+        &mut self,
+        _state: car_state::Builder<'_>,
+        _packets: &[Packet],
+        _subscribers: &State,
+        _now_ns: u64,
+    ) -> Result<Option<&'static str>, Error> {
+        Ok(None)
+    }
     /// Tesla `TeslaSpeedSync`: a press of the ring, and the status for `logCarrot`.
     fn sync_speed(
         &mut self,
@@ -218,6 +229,8 @@ pub trait StateTail {
     }
     fn set_speedcam_gas_tok_consumed(&mut self, _consumed: bool) {}
     fn set_stock_adopt_kph(&mut self, _kph: f64) {}
+    /// A remote command of this cycle that came from the car itself.
+    fn set_vehicle_remote(&mut self, _command: Option<&'static str>) {}
     /// A speed press that the car's own cruise has to answer.
     fn take_speed_press(&mut self) -> Option<Press> {
         None
