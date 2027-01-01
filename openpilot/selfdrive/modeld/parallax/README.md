@@ -1,8 +1,8 @@
-# Parallax V4.4.6 for Carrot Cruise
+# Parallax V4.4.7 for Carrot Cruise
 
-[Upstream V4.4.6](https://github.com/commaai/openpilot/commit/b03bf962101742ba4d19ad0115b2515abc9989cd) adds 500 training steps to V4.4.5 using the same data. The model can start early at red lights, miss pedestrians, fail at exits or U-turns, or fail to change lanes even with the blinker on. The model may keep a blinker prediction active for up to three seconds longer. Carrot does not issue blinker or reverse requests from this head.
+[Upstream V4.4.7](https://github.com/commaai/openpilot/commit/01ad2b26eec70b99085376cbe336d64f5cfec8c5) uses two new rounds of simulator practice starting from the fine-tuned V4.4.5 base, including larger deviations in turns. The network and inputs are unchanged. The model can start early at red lights, miss pedestrians, fail at exits or U-turns, or fail to change lanes even with the blinker on. The model may keep a blinker prediction active for up to three seconds longer. Carrot does not issue blinker or reverse requests from this head.
 
-Update both devices together. The standard and NOO v8 packages require `carrot_parallax_v446_ready1` and `carrot_springbock_noo_v8_px446_ready1`, respectively. The vision ONNX, feature layout, 2,214-float reply and cruise modes are unchanged. In Mode 3 READY, a fresh NOO v8 readout and a separate Parallax forecast can supplement braking by up to 0.35 m/s² after both models and the same moving radar lead agree for 0.5 s. The forecast alone never selects steering or starts a stop. Carrot runs Parallax without a map. NOO v8 retains its separate route input.
+Update both devices together. The standard and NOO v8 packages require `carrot_parallax_v447_ready1` and `carrot_springbock_noo_v8_px447_ready1`, respectively. The vision ONNX, feature layout, 2,214-float reply and cruise modes are unchanged. In Mode 3 READY, a fresh NOO v8 readout and a separate Parallax forecast can supplement braking by up to 0.35 m/s² after both models and the same moving radar lead agree for 0.5 s. The forecast alone never selects steering or starts a stop. Carrot runs Parallax without a map. NOO v8 retains its separate route input.
 
 ## Map input
 
