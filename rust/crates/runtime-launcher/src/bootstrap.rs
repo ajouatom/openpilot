@@ -102,9 +102,7 @@ fn ready(
         .args(["capture-pane", "-pq", "-S-1500"])
         .stdout(Stdio::from(capture))
         .status();
-    if let Err(error) = model_update(paths) {
-        eprintln!("external model update: {error}");
-    }
+    model_update(paths, Duration::from_secs(5));
     let mut manager = if paths.system.join("AGNOS").is_file() {
         let mut command = Command::new("taskset");
         command
