@@ -451,6 +451,8 @@ production daemon selection or first-device-test request has been made.
   and two MEB identities take separate paths. The native port must preserve
   the failure phase and preceding effects; seeded controller tests cannot
   establish working normal MQB operation. The original Python is unchanged.
+  Resolved 2027-01-01: carrot-wip averages the wheels itself now, and the port
+  follows it (`volkswagen/state_mqb.rs`, `volkswagen/tests.rs`).
 - [#156](https://github.com/bin9208/openpilot-rust/issues/156): PSA CarParams
   construction lacks a torque-data key. Do not invent policy values.
 - [#185](https://github.com/bin9208/openpilot-rust/issues/185): six catalog

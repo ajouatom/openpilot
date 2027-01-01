@@ -554,7 +554,7 @@ mod tests {
     fn menu_and_search_share_one_vehicle_filtered_catalog() {
         for (brand, ray, hidden) in [
             ("hyundai", false, true),
-            ("toyota", false, false),
+            ("toyota", false, true),
             ("hyundai", true, false),
             ("", false, false),
         ] {

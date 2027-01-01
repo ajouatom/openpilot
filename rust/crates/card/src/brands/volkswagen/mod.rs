@@ -22,6 +22,8 @@ mod state_meb_controls;
 mod state_mqb;
 mod state_pq;
 mod state_update;
+#[cfg(test)]
+mod tests;
 pub use parameters::{parameters, ParamsInput};
 pub use runtime::{Setup, Volkswagen};
 pub const STOCK_HCA_PRESENT: u32 = 1;
@@ -60,6 +62,4 @@ pub enum Error {
     },
     #[error("missing Volkswagen copied signal or definition: {0}")]
     Signal(String),
-    #[error("inherited Volkswagen MQB first-update failure: name 'np' is not defined")]
-    InheritedMqbNumpy,
 }

@@ -40,6 +40,17 @@ pub fn ray_pedal_control(config: &Config) -> bool {
         && config.flags & REQUIRED == REQUIRED
 }
 
+/// Brands whose gains no setting may change (carrot `_refresh_longitudinal_tuning`).
+fn fixed_gains(config: &Config) -> Option<Gains> {
+    match config.brand.as_str() {
+        "hyundai" if !ray_pedal_control(config) => Some(Gains::constants(1., 0., 1.)),
+        // Toyota's own controller closes the acceleration loop at the PCM send
+        // rate; a second one here would correct the same error twice.
+        "toyota" => Some(Gains::constants(0., 0., 1.)),
+        _ => None,
+    }
+}
+
 fn apply_tuning(gains: &mut Gains, kp: f64, ki: f64, kf: f64) {
     // strtof accepts NaN and infinity. Keep the previous tuning as a set.
     if [kp, ki, kf].into_iter().all(f64::is_finite) {
@@ -57,7 +68,7 @@ impl Longitudinal {
         config: &Config,
         params: &mut impl Parameters,
     ) -> Result<(), Error> {
-        if config.brand == "hyundai" && !ray_pedal_control(config) {
+        if fixed_gains(config).is_some() {
             return Ok(());
         }
         if config.long_gains.p.x.len() == 1 && config.long_gains.i.x.len() == 1 {
@@ -71,11 +82,7 @@ impl Longitudinal {
 
     pub fn new(config: &Config, params: &mut impl Parameters) -> Result<Self, Error> {
         let ray = ray_pedal_control(config);
-        let gains = if config.brand == "hyundai" && !ray {
-            Gains::constants(1., 0., 1.)
-        } else {
-            config.long_gains.clone()
-        };
+        let gains = fixed_gains(config).unwrap_or_else(|| config.long_gains.clone());
         let mut out = Self {
             state: State::Off,
             pid: Pid::new(gains, [-1e308, 1e308]),
@@ -409,6 +416,32 @@ mod tests {
         assert!(frame(&mut loc, &input) > 0.);
         assert_eq!(loc.state, State::Pid);
         assert!(!active(false, &input.car), "never on without longActive");
+    }
+
+    #[test]
+    fn toyota_passes_the_plan_through_whatever_the_stored_gains() {
+        let (mut config, mut params) = (hyundai(), NoParams);
+        let mut input = Inputs::default();
+        input.car.speed = 20.;
+        input.car.accel = 0.1;
+        input.longitudinal.speed = 20.;
+        input.longitudinal.acceleration = -0.2;
+        let mut last = |config: &Config| {
+            let mut loc = Longitudinal::new(config, &mut params).unwrap();
+            // Past the first two reads of the settings (all 0 here).
+            (0..120)
+                .map(|_| {
+                    loc.update(config, &mut params, true, &input, [-3.5, 2.], None, None)
+                        .unwrap()[0]
+                })
+                .collect::<Vec<_>>()
+        };
+        config.long_gains = Gains::constants(1., 0., 1.);
+        config.brand = "toyota".into();
+        assert_eq!(last(&config), [-0.2; 120]);
+        // Another brand takes the stored gains at its 10th frame.
+        config.brand = "ford".into();
+        assert_eq!(last(&config)[8..10], [-0.2, 0.]);
     }
 
     fn near_lead(speed: f64, target: f64, closing: f64) -> Inputs {

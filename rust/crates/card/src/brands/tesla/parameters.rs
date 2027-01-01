@@ -88,12 +88,14 @@ pub fn parameters(input: ParamsInput<'_>) -> Result<Message, Error> {
         flags |= FSD_14;
         safety |= 2;
     }
-    if matches!(input.candidate, "TESLA_MODEL_3" | "TESLA_MODEL_Y")
+    if input.alpha_long
+        && matches!(input.candidate, "TESLA_MODEL_3" | "TESLA_MODEL_Y")
         && input.settings.get_bool("TeslaCanTrafficStop")?
     {
         flags |= super::CAN_TRAFFIC_STOP;
     }
-    if matches!(input.candidate, "TESLA_MODEL_3" | "TESLA_MODEL_Y")
+    if vehicle
+        && matches!(input.candidate, "TESLA_MODEL_3" | "TESLA_MODEL_Y")
         && input.settings.get_bool("TeslaAutoTurnSignals")?
     {
         flags |= super::AUTO_TURN_SIGNALS;
@@ -117,6 +119,36 @@ pub fn parameters(input: ParamsInput<'_>) -> Result<Message, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::brands::tesla::{AUTO_TURN_SIGNALS, CAN_TRAFFIC_STOP};
+
+    /// opendbc test_auto_turn_signals.py and test_traffic_control.py: the lamps
+    /// need the vehicle bus, the signal stop openpilot longitudinal.
+    #[test]
+    fn a_switch_alone_sets_no_flag_without_its_bus_or_longitudinal() {
+        let temp = tempfile::tempdir().unwrap();
+        let settings = Params::open(temp.path(), "d").unwrap();
+        for switch in [false, true] {
+            settings.put_bool("TeslaAutoTurnSignals", switch).unwrap();
+            settings.put_bool("TeslaCanTrafficStop", switch).unwrap();
+            for (bus, alpha_long) in [(false, false), (false, true), (true, false), (true, true)] {
+                let fingerprints = [(1, if bus { vec![(0x3df, 8)] } else { Vec::new() })];
+                let message = parameters(ParamsInput {
+                    candidate: "TESLA_MODEL_3",
+                    fingerprints: &fingerprints,
+                    firmware: &[],
+                    alpha_long,
+                    settings: &settings,
+                })
+                .unwrap();
+                let cp = message.get_root_as_reader::<car_params::Reader>().unwrap();
+                let (lamps, stop) = (switch && bus, switch && alpha_long);
+                assert_eq!(cp.get_flags() & AUTO_TURN_SIGNALS != 0, lamps);
+                assert_eq!(cp.get_flags() & CAN_TRAFFIC_STOP != 0, stop);
+                let safety = cp.get_safety_configs().unwrap().get(0).get_safety_param();
+                assert_eq!(safety, u16::from(alpha_long) | if lamps { 8 } else { 0 });
+            }
+        }
+    }
 
     /// opendbc test_auto_turn_signals.py: the wheel needs the switch, the vehicle bus and alpha long.
     #[test]
