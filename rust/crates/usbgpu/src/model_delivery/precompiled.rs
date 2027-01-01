@@ -290,20 +290,19 @@ pub(super) mod tests {
         }
     }
 
-    #[test]
-    fn a_damaged_install_is_not_loaded_while_there_is_no_network() {
-        let root = tempfile::tempdir().unwrap();
-        let cache = root.path().join("cache");
-        fs::create_dir(&cache).unwrap();
+    /// An installed five-byte model with its real hashes; nobody answers at its
+    /// addresses.
+    pub fn small(cache: &Path) -> (Manifest, PathBuf) {
+        fs::create_dir_all(cache).unwrap();
         let digest = |bytes: &str| {
-            let path = root.path().join("bytes");
+            let path = cache.join("bytes");
             fs::write(&path, bytes).unwrap();
             sha256(&path).unwrap()
         };
         let (pickle, runtime) = (digest("model"), digest("archive"));
         let model: Manifest = serde_json::from_value(serde_json::json!({
             "model_id": "test", "filename": "test.pkl", "size": 5, "sha256": pickle,
-            "url": "https://example.com/test/test.pkl",
+            "url": "https://127.0.0.1:1/test/test.pkl",
         }))
         .unwrap();
         let directory = cache.join("precompiled").join(&pickle);
@@ -320,12 +319,20 @@ pub(super) mod tests {
             "catalog_url": catalog_url(&model).unwrap(), "runtime_directory": folder,
         });
         fs::write(directory.join("installed.json"), value.to_string()).unwrap();
+        (model, directory.join("model.pkl"))
+    }
+
+    #[test]
+    fn a_damaged_install_is_not_loaded_while_there_is_no_network() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = root.path().join("cache");
+        let (model, path) = small(&cache);
         let ready = |check: fn(&Manifest, &Path, &Path) -> Result<Option<PathBuf>, Error>| {
             check(&model, &cache, root.path()).unwrap().is_some()
         };
         assert!(ready(verified) && ready(installed));
         // The same size with other bytes, as after a power cut.
-        fs::write(directory.join("model.pkl"), "mXdel").unwrap();
+        fs::write(path, "mXdel").unwrap();
         assert!(ready(installed), "the size alone shows nothing");
         assert!(!ready(verified));
         assert!(!ready(installed), "modeld would load it");

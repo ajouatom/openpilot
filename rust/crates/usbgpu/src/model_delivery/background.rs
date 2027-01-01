@@ -161,7 +161,8 @@ fn update(
         detail: None,
     };
     if active.precompiled_only() {
-        if super::precompiled::installed(&active, &config.paths.cache, &config.paths.assets)?
+        // By its hashes: the check before the manager may have run out of time.
+        if super::precompiled::verified(&active, &config.paths.cache, &config.paths.assets)?
             .is_some()
         {
             reporter.update(
@@ -408,5 +409,54 @@ mod tests {
             std::fs::write(usb.join("2-1").join(name), value).unwrap();
         }
         assert!(update());
+    }
+
+    /// The check before the manager has a time limit: what it did not finish,
+    /// the updater does.
+    #[test]
+    fn the_updater_finds_a_damaged_install_of_the_right_size() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            models: root.path().join("models"),
+            cache: root.path().join("cache"),
+            assets: root.path().join("assets"),
+        };
+        let (model, path) = super::super::precompiled::tests::small(&paths.cache);
+        std::fs::write(paths.cache.join(model.cache_filename()), "model").unwrap();
+        let state = serde_json::json!({ "active": model }).to_string();
+        std::fs::write(paths.cache.join("state.json"), state).unwrap();
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/manifest.json", server.local_addr().unwrap());
+        let body = serde_json::to_string(&model).unwrap();
+        std::thread::spawn(move || {
+            for stream in server.incoming() {
+                let mut stream = stream.unwrap();
+                let _ = std::io::Read::read(&mut stream, &mut [0; 4096]);
+                let size = body.len();
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n{body}"
+                )
+                .unwrap();
+            }
+        });
+        let config = DeliveryConfig {
+            paths: &paths,
+            manifest_url: &url,
+            network_wait_seconds: 0.,
+        };
+        let check = || {
+            let mut reporter = Reporter::new(&paths.cache, 0.);
+            update(&config, &mut reporter, true, &AtomicBool::new(false))
+        };
+        assert!(check().unwrap());
+        std::fs::write(path, "mXdel").unwrap();
+        // It is fetched again; here the server of the model does not answer.
+        assert!(check().is_err());
+        assert!(
+            super::super::precompiled::installed(&model, &paths.cache, &paths.assets)
+                .unwrap()
+                .is_none()
+        );
     }
 }

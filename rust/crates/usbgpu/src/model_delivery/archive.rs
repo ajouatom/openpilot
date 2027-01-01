@@ -84,6 +84,9 @@ pub fn install(path: &Path, destination: &Path) -> Result<(), Error> {
             fs::set_permissions(&target, Permissions::from_mode(mode))?;
         }
     }
+    // `installed.json` is synchronized after this and the folder is not checked
+    // again: a power cut must not leave empty files in it.
+    rustix::fs::syncfs(File::open(parent)?).map_err(io::Error::from)?;
     std::fs::rename(staging.path(), destination)?;
     // TempDir cleanup sees the old staging name is absent after a successful rename.
     Ok(())
