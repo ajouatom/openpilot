@@ -1211,6 +1211,8 @@ def test_usb_direction_uses_panel_edges_and_keeps_blindspot_priority(monkeypatch
 @pytest.mark.parametrize("external, vehicle, active, nav, nav_color, kind, strength", [
   (True, True, 2, "NAVI", (244, 172, 54), "Wi-Fi", 4),
   (False, True, 1, "vNAVI", (255, 137, 213), "Wi-Fi", 0),
+  (True, False, 2, "NAVI", (244, 172, 54), "5G", 3),
+  (True, False, 2, "NAVI", (244, 172, 54), "LAN", 0),
   (False, False, 0, "NAVI", (126, 123, 118), "OFF", 0),
   (False, False, 0, "NAVI", (126, 123, 118), "?", 0),
 ])
@@ -1225,10 +1227,11 @@ def test_usb_link_colors(monkeypatch, external, vehicle, active, nav, nav_color,
   renderer._draw_links(_cluster_state(gps_fix=bool(active), external_nav_active=external, vehicle_navi_available=vehicle,
                                       active_carrot=active, external_route_active=bool(active),
                                       network_type=kind, network_strength=strength))
-  connected = usb.GREEN if active else usb.LINK_OFF
-  assert labels == {"GPS": connected, nav: nav_color, "ROUTE": connected,
-                    "APM" if active == 1 else "APN": connected, kind: connected}
-  assert dots == ([usb.GREEN] * strength + [usb.LINK_OFF] * (5 - strength) if kind == "Wi-Fi" else [])
+  sky = (131, 214, 255) if active else usb.LINK_OFF
+  mint = (101, 225, 204) if active else usb.LINK_OFF
+  assert labels == {"GPS": sky, nav: nav_color, "ROUTE": mint,
+                    "APM" if active == 1 else "APN": mint, kind: sky}
+  assert dots == ([sky] * strength + [usb.LINK_OFF] * (5 - strength) if kind in ("Wi-Fi", "5G") else [])
 
 
 @pytest.mark.parametrize("temp, color", [
