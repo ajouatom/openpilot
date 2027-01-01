@@ -232,7 +232,14 @@ fn route_number(name: &str) -> Option<u32> {
 }
 
 pub fn route_name(params: &Params, root: &Path) -> Result<String, Error> {
-    let key = "RouteCount";
+    numbered(params, "RouteCount", |saved| next_route_count(root, saved))
+}
+
+pub fn identifier(params: &Params, key: &str) -> Result<String, Error> {
+    numbered(params, key, |saved| saved)
+}
+
+fn numbered(params: &Params, key: &str, next: impl FnOnce(u32) -> u32) -> Result<String, Error> {
     let value = match params.get(key) {
         Ok(value) => value.unwrap_or_default(),
         Err(openpilot_params::Error::Io(_)) => Vec::new(),
@@ -243,12 +250,12 @@ pub fn route_name(params: &Params, root: &Path) -> Result<String, Error> {
         .filter(|text| text.bytes().all(|b| b.is_ascii_digit()))
         .and_then(|text| text.parse::<u32>().ok())
         .unwrap_or(0);
-    let counter = next_route_count(root, saved);
+    let counter = next(saved);
     if counter != saved {
         diagnostics::emit(
             log_site!(),
             Level::Warning,
-            format!("Recovering RouteCount from {saved} to {counter}"),
+            format!("Recovering {key} from {saved} to {counter}"),
         );
     }
     // A counter that cannot be saved does not stop the recording; the next start scans again.
