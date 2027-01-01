@@ -474,6 +474,15 @@ class OpenpilotLiveSource:
 
         carrot_man = self._service_data("carrotMan")
         link = carrot_man if self._service_alive("carrotMan") and self._service_valid("carrotMan") else None
+        # Use the same selected maneuver as C4. A live transport may still hold an old event.
+        turn_guide = None
+        received = self._service_receive_time("carrotMan")
+        if (link is not None and received is not None and 0 <= now - received < 1.0
+                and 0 <= now - self._service_time("carrotMan") < 1.0):
+            turn = safe_get(link, "xTurnInfo", -1)
+            distance = safe_get(link, "xDistToTurn", 0)
+            if turn in range(1, 9) and distance > 0:
+                turn_guide = (turn, distance)
         desired_source = str(safe_get(carrot_man, "desiredSource", "") or "").strip()
         navi_live = self._current_carrot_navi(time.monotonic())
         navi_dashboard = (
@@ -541,7 +550,6 @@ class OpenpilotLiveSource:
                     maneuver = maneuver_presentation(
                         desired_source, safe_get(carrot_man, "xTurnInfo"), safe_get(carrot_man, "atcType", ""),
                     )
-                    received = self._service_receive_time("carrotMan")
                     if maneuver is None or received is None or 0 <= now - received < 1.0:
                         cruise_override_kph = desired_speed
                         cruise_override_label, cruise_override_color_mode = maneuver or deceleration_source_presentation(
@@ -578,6 +586,7 @@ class OpenpilotLiveSource:
             speed_limit_kph=speed_limit_kph,
             speed_limit_source=speed_limit_source,
             speed_camera=speed_camera,
+            turn_guide=turn_guide,
             navi_live=navi_live,
             navi_dashboard=navi_dashboard,
             steering_output=steering_output,
