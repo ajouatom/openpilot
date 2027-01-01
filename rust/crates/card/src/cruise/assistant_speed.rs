@@ -124,8 +124,7 @@ impl AssistantSpeed {
             target: None,
             time: stamp.unwrap_or(now),
         });
-        let cancelled = read_json(&self.root.join("cancel.json"));
-        if cancelled.get("id").and_then(Value::as_str) == Some(id) {
+        if openpilot_desire::indicator::assistant::cancelled(&self.root, id) {
             self.publish(now, "cancelled", "permission_revoked", None);
         } else if !stamp.is_some_and(|s| self.started <= s && s <= now && now - s <= 1.) {
             self.publish(now, "expired", "request_expired", None);
@@ -309,6 +308,10 @@ mod tests {
         request(&s, 'd', "gap_min", None);
         assert!(s.read(10.6, true, 80., 30., 160., None).is_none());
         assert_eq!(result(&s)["reason"], "gap_unavailable");
+        request(&s, 'e', "gap_set", Some(3));
+        std::fs::write(s.root.join("cancel.json"), "{").unwrap();
+        assert!(s.read(10.7, true, 80., 30., 160., Some((1, 4))).is_none());
+        assert_eq!(result(&s)["reason"], "permission_revoked");
         let _ = std::fs::remove_dir_all(&s.root);
     }
 
