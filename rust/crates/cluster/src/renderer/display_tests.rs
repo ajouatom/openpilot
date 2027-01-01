@@ -18,8 +18,12 @@ fn source_distance_boundaries_units_and_rounding() {
     assert_eq!(format_navi_distance(160.0, false), "525 ft");
     assert_eq!(format_navi_distance(1609.344, false), "1.0 mi");
     assert_eq!(format_trip_distance(1050.0, true), "1.05 km");
-    assert_eq!(format_radar_distance(2.5, true), "2 m");
-    assert_eq!(format_radar_distance(-1.0, true), "0 m");
+    assert_eq!(format_radar_distance(2.5, true), "2.5 m");
+    assert_eq!(format_radar_distance(7.25, true), "7.3 m");
+    assert_eq!(format_radar_distance(9.99, true), "10.0 m");
+    assert_eq!(format_radar_distance(10.5, true), "11 m");
+    assert_eq!(format_radar_distance(-1.0, true), "0.0 m");
+    assert_eq!(format_radar_distance(f64::INFINITY, true), "--");
     assert_eq!(
         display_speed(f64::INFINITY, false).to_bits(),
         0.0_f64.to_bits()
