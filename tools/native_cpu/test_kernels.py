@@ -18,7 +18,7 @@ except ModuleNotFoundError as exc:
     raise
   sys.modules['openpilot.common.params'] = SimpleNamespace(Params=type('UnusedParams', (), {}))
 
-from opendbc.can import native as can_backend
+from opendbc.can import _can_native, _parser_update, native as can_backend
 from opendbc.can._can_native import raw_values, set_value as native_set_value
 from opendbc.can.dbc import DBC, Signal
 from opendbc.can.packer import CANPacker, set_value
@@ -43,6 +43,7 @@ def exact(actual, expected):
 def test_native_loaded():
   assert radar_backend.BACKEND == can_backend.BACKEND == 'cython'
   assert can_backend.prepare is not None
+  assert can_backend.update_frames is _can_native.update_frames
 
 
 def test_explicit_python_comparison_mode(monkeypatch):
@@ -52,6 +53,7 @@ def test_explicit_python_comparison_mode(monkeypatch):
       importlib.reload(radar_backend)
       importlib.reload(can_backend)
       assert radar_backend.BACKEND == can_backend.BACKEND == 'python'
+      assert can_backend.update_frames is _parser_update.update_frames
       assert radar_backend.motion is radar_backend.nearest_segment is None
       assert can_backend.pack is can_backend.raw_values is can_backend.Decoder is can_backend.prepare is None
   finally:

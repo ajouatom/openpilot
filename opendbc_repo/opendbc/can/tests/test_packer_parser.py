@@ -476,3 +476,39 @@ def test_cached_counter_and_checksum_do_not_share_sender_state():
     assert data == reference.pack_python(msg.address, {'COUNTER': counter})
     assert data[2] == counter
     assert int.from_bytes(data[:2], 'little') == msg.checksum.calc_checksum(msg.address, msg.checksum, bytearray(data))
+
+
+def test_hyundai_canfd_crc_matches_table():
+  from opendbc.car.crc import CRC16_XMODEM
+  from opendbc.car.hyundai.hyundaicanfd import hkg_can_fd_checksum
+
+  rng = random.Random(42)
+  xor_out = {8: 0x5F29, 16: 0x041D, 24: 0x819D, 32: 0x9F5B}
+  for size in range(65):
+    for addr in (0, 0x161, 0x7FF, 0x1FFFFFFF, rng.getrandbits(29)):
+      payload = rng.randbytes(size)
+      crc = 0
+      for byte in (*payload[2:], addr & 0xFF, (addr >> 8) & 0xFF):
+        crc = ((crc << 8) ^ CRC16_XMODEM[(crc >> 8) ^ byte]) & 0xFFFF
+      data = bytearray(payload)
+      assert hkg_can_fd_checksum(addr, None, data) == crc ^ xor_out.get(size, 0)
+      assert data == payload
+
+
+def test_mixed_bus_batch_keeps_seen_and_accepted_frames_separate():
+  parser = CANParser(TEST_DBC, [('CAN_FD_MESSAGE', 10)], 2)
+  parser.controls_ready = True
+  packer = CANPacker(TEST_DBC)
+  t = 2**54 + 1
+  first, second = (packer.make_can_msg('CAN_FD_MESSAGE', 2, {}) for _ in range(2))
+  assert parser.update([(t, [first, (123, b'', 0)]), (t + 1, [second, (246, bytes(65), 2)]),
+                        (t + 2, [(247, b'', 2)]), (t + 3, [(245, first[1], 0)])]) == {245}
+  assert parser.seen_addresses == {245, 246, 247}
+  assert parser.dat == {245: bytes(second[1])}
+  assert parser.vl_all[245]['COUNTER'] == [0, 1]
+  assert parser.ts_nanos[245]['COUNTER'] == t + 1
+  assert parser.last_nonempty_nanos == t + 2
+  assert parser._last_update_nanos == t + 3
+  assert parser.update([t + 4, [(245, bytes(65), 2)]]) == set()
+  assert not parser.vl_all[245]['COUNTER']
+  assert parser.dat[245] == bytes(second[1])

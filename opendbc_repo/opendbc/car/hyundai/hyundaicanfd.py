@@ -1,3 +1,4 @@
+import binascii
 import copy
 import math
 from typing import NamedTuple
@@ -6,7 +7,6 @@ from opendbc.car.hyundai.radar_group3 import GROUP3_TRACK_ID_START
 from opendbc.car.hyundai.scalar import clip_float
 from opendbc.car import CanBusBase, DT_CTRL
 from opendbc.car.carlog import carlog
-from opendbc.car.crc import CRC16_XMODEM
 from opendbc.car.hyundai.values import CAR, CORNER_OBJECT_STABLE_TRACK_ID_START, HyundaiFlags, HyundaiExtFlags
 from opendbc.car.hyundai.stopping import MOVING_SPEED, STOP_LOWER_BAND
 from opendbc.car.hyundai.stop_object import apply_signal_stop_object
@@ -784,11 +784,10 @@ def alt_cruise_buttons(packer, CP, CAN, buttons, cruise_btns_msg, cnt):
   return packer.make_can_msg("CRUISE_BUTTONS_ALT", bus, cruise_btns_msg)
 
 def hkg_can_fd_checksum(address: int, sig, d: bytearray) -> int:
-  crc = 0
-  for i in range(2, len(d)):
-    crc = ((crc << 8) ^ CRC16_XMODEM[(crc >> 8) ^ d[i]]) & 0xFFFF
-  crc = ((crc << 8) ^ CRC16_XMODEM[(crc >> 8) ^ ((address >> 0) & 0xFF)]) & 0xFFFF
-  crc = ((crc << 8) ^ CRC16_XMODEM[(crc >> 8) ^ ((address >> 8) & 0xFF)]) & 0xFFFF
+  # XMODEM (0x1021, initial value 0) covers the payload after the CRC,
+  # then the low 16 bits of the CAN address, least significant byte first.
+  crc = binascii.crc_hqx(d[2:], 0)
+  crc = binascii.crc_hqx((address & 0xFFFF).to_bytes(2, "little"), crc)
   if len(d) == 8:
     crc ^= 0x5F29
   elif len(d) == 16:
