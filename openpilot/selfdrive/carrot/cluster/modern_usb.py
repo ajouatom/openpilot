@@ -15,6 +15,8 @@ ENGAGED = (240, 130, 62)
 DIM = (154, 148, 138)
 MUTED = (170, 182, 198)
 LINK_OFF = (126, 123, 118)
+LINK_SKY = (131, 214, 255)
+ROUTE_MINT = (101, 225, 204)
 VEHICLE_NAV_PINK = (255, 137, 213)
 TEMP_WARNING = (199, 125, 255)
 INK = (6, 10, 14)
@@ -278,15 +280,15 @@ def renderer_for(base, *, live=False):
             nav = cr.navigation_status_presentation(state.vehicle_navi_available,
                     state.external_nav_active or bool(state.navi_dashboard and state.navi_dashboard.connected))
             # Keep the four C3 indicators in fixed slots, even when inactive.
-            self._type("GPS", 326, 41, 31, GREEN if state.gps_fix else LINK_OFF, align=.5)
+            self._type("GPS", 326, 41, 31, LINK_SKY if state.gps_fix else LINK_OFF, align=.5)
             label, mode = nav or ("NAVI", None)
             nav_color = LINK_OFF if not nav else VEHICLE_NAV_PINK if mode == 3 else cr.AMBER
             self._type(label, 414, 41, 31, nav_color, align=.5)
-            self._type("ROUTE", 522, 41, 31, GREEN if state.external_route_active else LINK_OFF, align=.5)
+            self._type("ROUTE", 522, 41, 31, ROUTE_MINT if state.external_route_active else LINK_OFF, align=.5)
             self._type("APM" if state.active_carrot == 1 else "APN", 623, 41, 31,
-                       GREEN if state.active_carrot > 0 else LINK_OFF, align=.5)
+                       ROUTE_MINT if state.active_carrot > 0 else LINK_OFF, align=.5)
             kind = state.network_type
-            network_color = LINK_OFF if kind in ("OFF", "?") else GREEN if kind == "Wi-Fi" else WHITE
+            network_color = LINK_OFF if kind in ("OFF", "?") else LINK_SKY
             self._type(kind, 733, 39, 29, network_color, align=.5)
             if kind in ("Wi-Fi", "2G", "3G", "4G", "5G"):
                 for i in range(5):
