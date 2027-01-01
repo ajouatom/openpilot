@@ -510,3 +510,84 @@ def test_usb_camera_pairs_are_not_mixed_between_sources():
   assert cluster_live.speed_camera_info(car, None, replace(nav, speed=replace(speed, section_active=True)), True) is None
   expired, _ = fresh_carrot_navi(nav, 18.)
   assert cluster_live.speed_camera_info(car, None, expired, True) is None
+
+def test_path_slowdown_needs_fresh_active_longitudinal_control_and_the_2_5_second_sample():
+  source = OpenpilotLiveSource.__new__(OpenpilotLiveSource)
+  class SM(dict):
+    pass
+
+  car = SimpleNamespace(vEgo=20.)
+  plan = SimpleNamespace(speeds=[20.] * 16 + [15., 1.])
+  source.sm = sm = SM(carControl=SimpleNamespace(longActive=True), carState=car, longitudinalPlan=plan)
+  sm.recv_time = dict.fromkeys(sm, 9.95)
+  sm.valid = dict.fromkeys(sm, True)
+  sm.alive = dict.fromkeys(sm, True)
+  assert source._path_slowdown(car, 10.) == 18.
+  for name in sm:
+    for values, bad in ((sm.valid, False), (sm.alive, False), (sm.recv_time, 9.), (sm.recv_time, 11.)):
+      old, values[name] = values[name], bad
+      assert source._path_slowdown(car, 10.) is None
+      values[name] = old
+  sm["carControl"].longActive = False
+  assert source._path_slowdown(car, 10.) is None
+  sm["carControl"].longActive = True
+  car.vEgo = 2.5
+  assert source._path_slowdown(car, 10.) is None
+  car.vEgo = 20.
+  for speeds in ([], [1.] * 16, [float("nan")] * 17):
+    plan.speeds = speeds
+    assert source._path_slowdown(car, 10.) is None
+
+
+def test_usb_temperature_color_requires_a_current_device_sample():
+  source = object.__new__(OpenpilotLiveSource)
+  source.parser = live_route_parser()
+  source._energy_gauge_label = "fuel"
+  source._carrot_navi_media = None
+  source._current_carrot_navi = lambda now: None
+  data = {"deviceState": SimpleNamespace(started=True, networkType="none")}
+  source._service_data = data.get
+  source.sm = SimpleNamespace(alive={"deviceState": True}, valid={"deviceState": True})
+  for temps, current in (([56, 61], True), ([], False), ([float("nan")], False), ([61], True)):
+    data["deviceState"].cpuTempC = temps
+    source.parser._update_device_state(data["deviceState"])
+    state = replace(standby_state(), cpu_temp_c=source.parser.cpu_temp_c)
+    hud = source._with_live_hud_state(state)
+    assert hud.cpu_temp_c == 61 and hud.cpu_temp_current is current
+  for flags in (source.sm.valid, source.sm.alive):
+    flags["deviceState"] = False
+    assert not source._with_live_hud_state(state).cpu_temp_current
+    flags["deviceState"] = True
+
+
+def test_usb_guidance_follows_selected_carrot_maneuver_and_clears(monkeypatch):
+  source = object.__new__(OpenpilotLiveSource)
+  source._energy_gauge_label = "fuel"
+  source._carrot_navi_media = None
+  source._current_carrot_navi = lambda now: None
+  man = SimpleNamespace(xTurnInfo=2, xDistToTurn=320, remote="192.0.2.1", activeCarrot=2)
+  source._service_data = {"carrotMan": man}.get
+  sm = source.sm = SimpleNamespace(alive={"carrotMan": True}, valid={"carrotMan": True},
+                                  recv_time={"carrotMan": 10.0}, logMonoTime={"carrotMan": 10_000_000_000})
+  monkeypatch.setattr(cluster_live, "time", SimpleNamespace(monotonic=lambda: 10.5))
+
+  def guide():
+    return source._with_live_hud_state(standby_state()).turn_guide
+
+  assert guide() == (2, 320)
+  man.remote, man.vehicleNaviAtcActive, man.activeCarrot = "", True, 0
+  man.xDistToTurn = 1400
+  for turn in range(1, 9):
+    man.xTurnInfo = turn
+    assert guide() == (turn, 1400)
+  for turn, distance in ((-1, 320), (0, 320), (99, 320), (1, 0), (2, -1)):
+    man.xTurnInfo, man.xDistToTurn = turn, distance
+    assert guide() is None
+  man.xTurnInfo, man.xDistToTurn = 1, 90
+  for field, bad in ((sm.alive, False), (sm.valid, False), (sm.recv_time, 9.5),
+                     (sm.recv_time, 11.0), (sm.logMonoTime, 9_000_000_000)):
+    old = field["carrotMan"]
+    field["carrotMan"] = bad
+    assert guide() is None
+    field["carrotMan"] = old
+    assert guide() == (1, 90)

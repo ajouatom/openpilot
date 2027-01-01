@@ -74,6 +74,19 @@ fn record(dir: &Path, name: &str, end: u64) {
 }
 
 #[test]
+fn recovered_counter_precedes_both_older_routes_even_with_an_earlier_timestamp() {
+    let root = Fixture::new();
+    let duplicate = "0000000f--aaaaaaaaaa";
+    for route in [A, duplicate] {
+        record(&root.add(route, 2), "rlog.zst", 5000);
+    }
+    record(&root.add(B, 0), "rlog.zst", 1000);
+    let page = Catalog::new(root.0.clone()).routes(0, 3, true).unwrap();
+    let routes: Vec<_> = page.items.iter().map(|item| item.route.as_str()).collect();
+    assert_eq!(routes, [B, A, duplicate]);
+}
+
+#[test]
 fn numeric_order_and_page_seed_preserve_short_duration() {
     let root = Fixture::new();
     record(&root.add(OLD, 0), "rlog.bz2", 5000);
@@ -382,4 +395,30 @@ fn a_segment_change_never_shows_the_new_recording_early() {
     fs::remove_file(next.join("rlog.lock")).unwrap();
     drop(rlog);
     assert_eq!(count(), 2);
+}
+
+#[test]
+fn late_clock_correction_updates_route_and_segment_without_renaming_files() {
+    use rustix::fs::{XattrFlags, fsetxattr};
+    let root = Fixture::new();
+    let segment = root.add(A, 0);
+    record(&segment, "qcamera.ts", 5000);
+    record(&segment, "rlog.zst", 5000);
+    let dir = File::open(&segment).unwrap();
+    let mut catalog = Catalog::new(root.0.clone());
+    let set =
+        |value: &[u8]| fsetxattr(&dir, "user.carrot.clock", value, XattrFlags::empty()).unwrap();
+    for raw in [
+        b"bad".as_slice(),
+        b"1760000060 1760000000",
+        b"9999999900 9999999960",
+    ] {
+        set(raw);
+        assert_eq!(catalog.routes(0, 1, true).unwrap().items[0].end, 5000);
+    }
+    set(b"1760000000 1760000014");
+    let route = &catalog.routes(0, 1, true).unwrap().items[0];
+    assert_eq!((route.start, route.end), (1760000000, 1760000014));
+    let item = &catalog.segments(A, 0, 1, true).unwrap().items[0];
+    assert_eq!((item.start, item.end), (route.start, route.end));
 }

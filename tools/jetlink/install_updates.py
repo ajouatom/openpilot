@@ -56,6 +56,22 @@ ReadWritePaths=/run/carrot-jetlink-performance
 """
 
 
+def schedule_release_cleanup(runtime=Path('/opt/carrot-jetlink')):
+  # Already deployed boot gates live outside the signed runtime. Give them
+  # the same post-activation cleanup without replacing recovery code or keys.
+  try:
+    if not (runtime / 'updates/previous.json').is_file():
+      return
+    helper = runtime / 'current/tools/jetlink/update_host.py'
+    if not helper.is_file():
+      return
+    subprocess.run(['systemd-run', '--collect', '--on-active=15s', '--unit=carrot-jetlink-release-cleanup',
+                    '--property=Nice=19', '--property=IOSchedulingClass=idle',
+                    sys.executable, str(helper), 'cleanup'], check=True, timeout=5)
+  except (OSError, subprocess.SubprocessError) as exc:
+    logging.getLogger('jetlink').warning('Release cleanup deferred: %s', type(exc).__name__)
+
+
 def configure_runtime_performance(unit=Path('/run/systemd/system/carrot-jetlink-performance-observer.service')):
   # /run survives signed-runtime activation but is recreated at boot, including
   # protected images. Root is needed only to read BPMP debugfs and nvpmodel.
@@ -175,6 +191,7 @@ if __name__ == '__main__':
   args = parser.parse_args()
   if args.performance_runtime:
     from power_setup import run_once
+    schedule_release_cleanup()
     run_once()
     configure_runtime_performance()
   elif args.boot_display_runtime:

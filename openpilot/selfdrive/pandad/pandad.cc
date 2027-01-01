@@ -115,13 +115,13 @@ void can_recv(const std::vector<Panda *> &pandas, PubMaster *pm) {
     }
 
     MessageBuilder msg;
-    auto evt = msg.initEvent();
-    evt.setValid(comms_healthy);
-    auto canData = evt.initCan(raw_can_data.size());
+    auto canData = msg.initEvent(comms_healthy).initCan(raw_can_data.size());
     for (size_t i = 0; i < raw_can_data.size(); ++i) {
-      canData[i].setAddress(raw_can_data[i].address);
-      canData[i].setDat(kj::arrayPtr((uint8_t*)raw_can_data[i].dat.data(), raw_can_data[i].dat.size()));
-      canData[i].setSrc(raw_can_data[i].src);
+      const auto &frame = raw_can_data[i];
+      auto out = canData[i];
+      out.setAddress(frame.address);
+      out.setDat(kj::arrayPtr(frame.dat.data(), frame.len));
+      out.setSrc(frame.src);
     }
     pm->send("can", msg);
   }

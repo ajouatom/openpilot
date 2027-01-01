@@ -74,7 +74,7 @@ fn project(ui: &Ui<'_>, scene: &RoadScene<'_>, lead: &Lead, t: &Tokens) -> Optio
 /// C4 왼쪽 숫자가 끝나는 자리.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct TextEnds {
-    /// 현재속도 · 설정속도 · 속도 이유
+    /// 현재속도 · 설정속도. 속도 이유는 앞차 뒤에 그리므로 자리를 비우지 않는다.
     pub upper: f32,
     /// 아랫줄까지 모두
     pub all: f32,
@@ -87,8 +87,7 @@ impl TextEnds {
     pub fn new(ui: &Ui<'_>, block: &SpeedBlock) -> Self {
         let digits = |size: f32| f32::from(block.slots) * ui.digit_width(size, weight::VALUE);
         let reserved = digits(if block.slots == 3 { speed::c4::SIZE_WIDE } else { speed::C4.size });
-        let reason = block.reason.as_ref().map_or(0.0, |reason| reason.right());
-        let upper = (block.speed.x + reserved - 4.0).max(block.set_speed.right()).max(reason) + TEXT_GAP;
+        let upper = (block.speed.x + reserved - 4.0).max(block.set_speed.right()) + TEXT_GAP;
         let gap = block.gap.map_or(0.0, |gap| gap.rect.right());
         let lower = block.speed.right().max(block.gear.right()).max(block.mode.right()).max(gap) + TEXT_GAP;
         Self { upper, all: upper.max(lower) }
@@ -227,6 +226,38 @@ mod tests {
     use super::*;
 
     const PLACE: LeadPlace = LeadPlace { x: 1000.0, y: 700.0, half: 100.0, top: 540.0 };
+
+    #[test]
+    fn changing_the_speed_reason_never_steers_the_box_or_distance() {
+        use crate::layout::SpeedMemory;
+        use crate::ui::testing::{fonts, ui};
+        use model::{Device, SpeedOverride, SpeedOverrideKind, UiSnapshot};
+
+        let fonts = fonts();
+        for speed in [93.0, 111.0] {
+            let mut now = UiSnapshot::default();
+            (now.drive.started, now.drive.engaged) = (true, true);
+            now.car.speed_kph = speed;
+            now.car.set_speed_kph = Some(111.0);
+            let measure = |now: &UiSnapshot| {
+                let ui = ui(now, Device::C4, 0.0, &fonts);
+                let block = SpeedBlock::new(&ui, &mut SpeedMemory::default(), false);
+                let ends = TextEnds::new(&ui, &block);
+                let raw = LeadPlace { x: ui.width() / 2.0, y: 120.0, half: 30.0, top: 70.0 };
+                let place = fit_beside(raw, ends.upper, ui.width() - c4::RIGHT_INSET, &lead_box::C4);
+                (place, ends)
+            };
+            let base = measure(&now);
+            for label in ["section", "cam", "vNAVI", "curve"] {
+                now.navigation.speed_override = Some(SpeedOverride {
+                    label: label.into(),
+                    speed_kph: Some(110.0),
+                    kind: SpeedOverrideKind::Slowdown,
+                });
+                assert_eq!(measure(&now), base, "{speed} {label}");
+            }
+        }
+    }
 
     #[test]
     fn small_shakes_do_not_move_the_box() {

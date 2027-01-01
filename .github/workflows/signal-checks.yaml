@@ -101,6 +101,7 @@ jobs:
             opendbc_repo/opendbc/car/hyundai/tests/test_camera_set_speed_sync.py \
             opendbc_repo/opendbc/car/hyundai/tests/test_ccnc_cluster.py \
             opendbc_repo/opendbc/car/hyundai/tests/test_lane_crossing.py \
+            opendbc_repo/opendbc/car/hyundai/tests/test_ccnc_front_display.py \
             opendbc_repo/opendbc/car/hyundai/tests/test_pv5_stock_cluster_lanes.py \
             opendbc_repo/opendbc/car/hyundai/tests/test_stock_cruise_adopt.py \
             opendbc_repo/opendbc/safety/tests/test_hyundai_canfd_spas_piggyback.py \

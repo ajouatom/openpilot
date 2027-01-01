@@ -4,6 +4,7 @@ from dataclasses import replace
 import time
 
 import cluster_renderer as cr
+import usb_path
 from cluster_renderer import rl, rl_color
 
 WHITE = (247, 245, 242)
@@ -14,8 +15,17 @@ ENGAGED = (240, 130, 62)
 DIM = (154, 148, 138)
 MUTED = (170, 182, 198)
 LINK_OFF = (126, 123, 118)
+LINK_SKY = (131, 214, 255)
+ROUTE_MINT = (101, 225, 204)
+VEHICLE_NAV_PINK = (255, 137, 213)
+TEMP_WARNING = (199, 125, 255)
 INK = (6, 10, 14)
 FONT_DIR = Path(__file__).parent / "assets/fonts"
+
+
+def _temperature_color(color, normal, warning):
+    # Keep each device's own error and unavailable colors.
+    return GREEN if color == normal else TEMP_WARNING if color == warning else color
 
 
 def lead_text_color(vehicle, ego_kph):
@@ -79,22 +89,47 @@ def renderer_for(base, *, live=False):
         def render(self, state, signal_lights=None):
             self._usb_drive = bool(self._modern(state))
             self._ego_kph = state.speed_kph
+            if self._usb_drive:
+                if getattr(self, "_path_tint", None) is None:
+                    self._path_tint = usb_path.PathTint()
+                self._path_tint.update(state, time.monotonic())
+            else:
+                self._path_tint = None
             try:
                 super().render(state, signal_lights)
             finally:
                 self._usb_drive = False
 
+        def _draw_planned_path(self, scene, state, projection=None):
+            if not self._usb_drive:
+                return super()._draw_planned_path(scene, state, projection)
+            def project(point):
+                # Keep the first off-screen row. Scissoring trims the quad at the
+                # panel edge even when the model samples are several metres apart.
+                return self._camera_overlay_screen_xy(point, projection, scene.scene_shift_x_m,
+                                                      clip_margin=2 * projection.dest.height)
+            bottom = projection.dest.y + projection.dest.height if projection else None
+            usb_path.draw_path(scene.planned_path, state, self._path_tint, project if projection else None, bottom)
+
+        def _draw_turn_signal(self, *args, **kwargs):
+            if not self._usb_drive:
+                return super()._draw_turn_signal(*args, **kwargs)
+
+        def _highlight_lane_lit(self, state, signal_lights):
+            return False if self._usb_drive else super()._highlight_lane_lit(state, signal_lights)
+
         def _draw_side_warnings(self, state):
-            # Keep the warning on the driving panel even when its map swaps sides.
+            # Both hazard lights share a phase. A blind spot wins only on its own side.
             width = cr.NAVI_LIVE_PANEL_X
-            for i, active in enumerate((state.left_blindspot, state.right_blindspot)):
-                if not active:
-                    continue
-                color = DANGER if state.blindspot_confirmed[i] else GOLD
-                bright, clear = rl_color(color, 155), rl_color(color, 0)
-                rl.draw_rectangle_gradient_h(width - 48 if i else 0, 0, 48, cr.DESIGN_HEIGHT,
-                                             clear if i else bright, bright if i else clear)
-                rl.draw_rectangle(width - 5 if i else 0, 0, 5, cr.DESIGN_HEIGHT, rl_color(color))
+            phase = (time.monotonic() * 1.5 % 1.) / .65
+            for i, (spot, signal) in enumerate(((state.left_blindspot, state.left_signal),
+                                                (state.right_blindspot, state.right_signal))):
+                x = width if i else 0
+                if spot:
+                    color = DANGER if state.blindspot_confirmed[i] else GOLD
+                    usb_path.side_light(x, cr.DESIGN_HEIGHT, color)
+                elif signal and phase < 1.:
+                    usb_path.side_light(x, cr.DESIGN_HEIGHT, usb_path.BLINK, phase)
 
         def _draw_signal_lamp(self, state):
             from openpilot.selfdrive.carrot.signal_display import display_requested, signal_display_status
@@ -163,6 +198,8 @@ def renderer_for(base, *, live=False):
                 for i in range(4):
                     self._rounded_rect(266 + i * 29, 428, 24, 14, 5, gap_color if i < state.cruise_gap else (82, 85, 87))
             self._draw_speed_sign(state)
+            if state.turn_guide is not None:
+                self._draw_turn_guide(*state.turn_guide)
             self._draw_signal_lamp(state.traffic_state)
             self._draw_ev_mode_indicator(state, center_x=right + 37, center_y=baseline - 45)
             rl.rl_push_matrix()
@@ -177,6 +214,57 @@ def renderer_for(base, *, live=False):
             if state.vehicle_navi_junction_badge:
                 self._draw_text_with_stroke(state.vehicle_navi_junction_badge, 850, badge_y + 37, 25, cr.VEHICLE_NAVI,
                                             INK, 2, anchor="center")
+
+        def _draw_turn_guide(self, turn, distance):
+            # Below the traffic light, above TPMS. Mirror the same geometry for left and right.
+            x, y = 1008, 208
+            side = -1 if turn in (1, 3) else 1
+
+            def point(dx, dy):
+                return rl.Vector2(x + side * dx, y + dy)
+
+            def symbol(width, pad, color):
+                ink = rl_color(color)
+
+                def line(a, b):
+                    self._draw_navi_round_line(point(*a), point(*b), width, color)
+
+                def arc(cx, cy, radius, start, end):
+                    rl.draw_ring(point(cx, cy), radius - width / 2, radius + width / 2, start, end, 24, ink)
+
+                def head(a, b, c):
+                    if side < 0:
+                        b, c = c, b
+                    rl.draw_triangle(point(*a), point(*b), point(*c), ink)
+
+                if turn in (1, 2):  # turn
+                    line((-22, 29), (-22, 1))
+                    arc(-4, 1, 18, 180 if side > 0 else 270, 270 if side > 0 else 360)
+                    line((-4, -17), (14, -17))
+                    head((44 + pad, -17), (10 - pad, -46 - pad), (10 - pad, 12 + pad))
+                elif turn in (3, 4):  # fork or exit
+                    line((-23, 30), (-23, 8))
+                    line((-23, 8), (13, -21))
+                    head((39 + pad, -43 - pad), (-9 - pad, -37 - pad), (34 + pad, 5 + pad))
+                elif turn == 5:  # roundabout, no exit number in carrotMan
+                    arc(0, -5, 24, 0, 360)
+                    for dx, dy in ((0, 1), (-1, 0), (0, -1), (1, 0)):
+                        line((24 * dx, -5 + 24 * dy), (36 * dx, -5 + 36 * dy))
+                elif turn == 7:  # U-turn
+                    line((23, 32), (23, -10))
+                    arc(0, -10, 23, 180, 360)
+                    line((-23, -10), (-23, 6))
+                    head((-23, 38 + pad), (1 + pad, 4 - pad), (-47 - pad, 4 - pad))
+                elif turn == 8:  # destination
+                    line((-24, 32), (-24, -37))
+                    head((35 + pad, -19), (-24 - pad, -44 - pad), (-24 - pad, 6 + pad))
+
+            if turn == 6:
+                self._type("TG", x, y, 64, WHITE, align=.5, heavy=True)
+            else:
+                symbol(21, 4, INK)
+                symbol(15, 0, WHITE)
+            self._type(self._format_navi_distance(distance), x, 288, 46, WHITE, align=.5, room=165)
 
         def _draw_speed_sign(self, state):
             cx, cy = 860, 61
@@ -226,12 +314,13 @@ def renderer_for(base, *, live=False):
                 self._type(date, 123, 100, 32)
             self._draw_links(state)
             if state.cpu_temp_c is not None:
-                self._type(f"CPU {state.cpu_temp_c:.0f}°", 299, 84, 26, room=104)
+                color = self._trip_temp_color(state.cpu_temp_c if state.cpu_temp_current else None, LINK_OFF)
+                color = _temperature_color(color, cr.GREEN, cr.AMBER)
+                self._type(f"CPU {state.cpu_temp_c:.0f}°", 299, 84, 26, color, room=104)
             if hasattr(self, "host_health"):
-                from hud_health import NORMAL, temperature_label
+                from hud_health import NORMAL, WARNING, temperature_label
                 temp, color = temperature_label(self.host_health)
-                if color == NORMAL:
-                    color = GREEN
+                color = _temperature_color(color, NORMAL, WARNING)
                 rl.draw_circle(410, 81, 5, rl_color(color))
                 self._type("jetSON " + temp, 423, 84, 26, color, room=168)
                 self.host_badge_drawn = True
@@ -244,18 +333,19 @@ def renderer_for(base, *, live=False):
             nav = cr.navigation_status_presentation(state.vehicle_navi_available,
                     state.external_nav_active or bool(state.navi_dashboard and state.navi_dashboard.connected))
             # Keep the four C3 indicators in fixed slots, even when inactive.
-            for x, text, active in (
-                (326, "GPS", state.gps_fix),
-                (414, nav[0] if nav else "NAVI", bool(nav)),
-                (522, "ROUTE", state.external_route_active),
-                (623, "APM" if state.active_carrot == 1 else "APN", state.active_carrot > 0),
-            ):
-                self._type(text, x, 41, 31, WHITE if active else LINK_OFF, align=.5)
+            self._type("GPS", 326, 41, 31, LINK_SKY if state.gps_fix else LINK_OFF, align=.5)
+            label, mode = nav or ("NAVI", None)
+            nav_color = LINK_OFF if not nav else VEHICLE_NAV_PINK if mode == 3 else cr.AMBER
+            self._type(label, 414, 41, 31, nav_color, align=.5)
+            self._type("ROUTE", 522, 41, 31, ROUTE_MINT if state.external_route_active else LINK_OFF, align=.5)
+            self._type("APM" if state.active_carrot == 1 else "APN", 623, 41, 31,
+                       ROUTE_MINT if state.active_carrot > 0 else LINK_OFF, align=.5)
             kind = state.network_type
-            self._type(kind, 733, 39, 29, GOLD if kind in ("OFF", "?") else WHITE, align=.5)
+            network_color = LINK_OFF if kind in ("OFF", "?") else LINK_SKY
+            self._type(kind, 733, 39, 29, network_color, align=.5)
             if kind in ("Wi-Fi", "2G", "3G", "4G", "5G"):
                 for i in range(5):
-                    rl.draw_circle(701 + 16 * i, 67, 5, rl_color(WHITE if i < state.network_strength else LINK_OFF))
+                    rl.draw_circle(701 + 16 * i, 67, 5, rl_color(network_color if i < state.network_strength else LINK_OFF))
 
         _eye_source = None
 

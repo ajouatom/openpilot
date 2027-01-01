@@ -164,10 +164,15 @@ void PandaTest::test_can_recv(uint32_t rx_chunk_size) {
   for (int i = 0; i < frames.size(); ++i) {
     REQUIRE(frames[i].address == i);
     REQUIRE(frames[i].src == test_buses[i]);
-    REQUIRE(test_data.find(frames[i].dat.size()) != test_data.end());
-    const std::string &dat = test_data[frames[i].dat.size()];
+    REQUIRE(test_data.find(frames[i].len) != test_data.end());
+    const std::string &dat = test_data[frames[i].len];
     REQUIRE(memcmp(dat.data(), frames[i].dat.data(), dat.size()) == 0);
   }
+}
+
+TEST_CASE("partial CAN header is retained until the payload is complete") {
+  PandaTest test(0, 5, cereal::PandaState::PandaType::RED_PANDA);
+  test.test_can_recv(1);
 }
 
 TEST_CASE("send/recv CAN 2.0 packets") {

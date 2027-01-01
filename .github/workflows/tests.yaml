@@ -135,6 +135,13 @@ jobs:
           openpilot/cereal/messaging/tests/test_health_cache.py
       - name: Execute the SCons-built internal model and camera warps
         run: SEND_RAW_PRED=1 python tools/modeld/check_internal_model.py openpilot/selfdrive/modeld/models/driving_tinygrad.pkl
+      - name: Check route numbering, clock recovery and settings restore
+        run: |
+          openpilot/system/loggerd/tests/test_logger '[route-records]'
+          python -m pytest -o addopts='' -q \
+            openpilot/common/tests/test_build_time.py \
+            openpilot/system/tests/test_clock_sync.py \
+            openpilot/selfdrive/carrot/server/tests/test_params_compat.py
       - name: Check native offline cloud boundaries and C3 modem routing
         env:
           NATIVE_DEVICE_TESTS: '1'
@@ -219,6 +226,7 @@ jobs:
           opendbc_repo/opendbc/car/hyundai/tests/test_blink_hold.py
           opendbc_repo/opendbc/car/hyundai/tests/test_blinker_stalks.py
           opendbc_repo/opendbc/car/hyundai/tests/test_ccnc_cluster.py
+          opendbc_repo/opendbc/car/hyundai/tests/test_ccnc_front_display.py
           opendbc_repo/opendbc/car/hyundai/tests/test_pv5_stock_cluster_lanes.py
           opendbc_repo/opendbc/car/hyundai/tests/test_carstate_buttons.py
           opendbc_repo/opendbc/car/hyundai/tests/test_hda2_scc_topology.py

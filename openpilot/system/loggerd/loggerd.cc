@@ -1,4 +1,9 @@
 #include <sys/xattr.h>
+#ifdef __linux__
+#include <pthread.h>
+#include <signal.h>
+#include <time.h>
+#endif
 
 #include <map>
 #include <memory>
@@ -9,6 +14,7 @@
 #include "common/params.h"
 #include "system/loggerd/encoder/encoder.h"
 #include "system/loggerd/loggerd.h"
+#include "system/loggerd/route_clock.h"
 #include "system/loggerd/video_writer.h"
 
 ExitHandler do_exit;
@@ -18,6 +24,7 @@ struct LoggerdState {
   PubMaster recording_status{{"driverEncodeIdx"}};
   bool driver_paused = false;
   uint64_t driver_resume_ns = 0;
+  RouteClock clock;
   std::atomic<double> last_camera_seen_tms{0.0};
   std::atomic<int> ready_to_rotate{0};  // count of encoders ready to rotate
   int max_waiting = 0;
@@ -25,7 +32,10 @@ struct LoggerdState {
 };
 
 void logger_rotate(LoggerdState *s) {
-  bool ret =s->logger.next();
+  const auto now = nanos_since_boot();
+  if (s->logger.segment() < 0) s->clock.start(now, nanos_since_epoch());
+  else s->clock.close_segment(s->logger.segmentPath(), now);
+  bool ret = s->logger.next();
   assert(ret);
   s->ready_to_rotate = 0;
   s->last_rotate_tms = millis_since_boot();
@@ -234,6 +244,23 @@ void handle_preserve_segment(LoggerdState *s) {
   prev_segment = s->logger.segment();
 }
 
+// Batch only this reader. msgq notifies the subscribing thread via SIGUSR2
+// for every publication, even though a single scan finds all queued packets.
+static void wait_for_log_batch(uint64_t deadline) {
+#ifdef __linux__
+  if (deadline <= nanos_monotonic() || do_exit) return;
+  sigset_t wake, previous;
+  sigemptyset(&wake);
+  sigaddset(&wake, SIGUSR2);
+  if (pthread_sigmask(SIG_BLOCK, &wake, &previous) != 0) return;
+  const timespec until = {static_cast<time_t>(deadline / 1000000000), static_cast<long>(deadline % 1000000000)};
+  // Other signals (notably shutdown) may interrupt the wait. Never delay
+  // another full interval after slow writes or a context switch.
+  if (!do_exit) clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &until, nullptr);
+  pthread_sigmask(SIG_SETMASK, &previous, nullptr);
+#endif
+}
+
 void loggerd_thread() {
   // setup messaging
   struct ServiceState {
@@ -297,10 +324,18 @@ void loggerd_thread() {
 
   uint64_t msg_count = 0, bytes_count = 0;
   double start_ts = millis_since_boot();
-  while (!do_exit) {
-    // poll for new messages on all sockets
-    for (auto sock : poller->poll(1000)) {
-      if (do_exit) break;
+  constexpr uint64_t batch_ns = 10'000'000;
+  uint64_t next_scan = 0;
+  while (!do_exit.power_failure) {
+    wait_for_log_batch(next_scan);
+    // On a normal stop, drain the last partial batch once, without waiting
+    // for new messages. Keep the existing immediate power-failure path.
+    const bool finishing = do_exit;
+    if (do_exit.power_failure) break;
+    auto ready = poller->poll(finishing ? 0 : 1000);
+    next_scan = nanos_monotonic() + batch_ns;
+    for (auto sock : ready) {
+      if (do_exit.power_failure || (do_exit && !finishing)) break;
 
       ServiceState &service = service_state[sock];
       if (service.preserve_segment) {
@@ -310,7 +345,7 @@ void loggerd_thread() {
       // drain socket
       int count = 0;
       Message *msg = nullptr;
-      while (!do_exit && (msg = sock->receive(true))) {
+      while ((!do_exit || (finishing && !do_exit.power_failure)) && (msg = sock->receive(true))) {
         const bool in_qlog = service.freq != -1 && (service.counter++ % service.freq == 0);
         if (service.name == "carState") {
           capnp::FlatArrayMessageReader reader({(capnp::word *)msg->getData(), msg->getSize() / sizeof(capnp::word)});
@@ -322,6 +357,14 @@ void loggerd_thread() {
           }
         }
 
+        if (service.name == "clocks") {
+          capnp::FlatArrayMessageReader reader(kj::arrayPtr(reinterpret_cast<const capnp::word *>(msg->getData()),
+                                                         msg->getSize() / sizeof(capnp::word)));
+          auto event = reader.getRoot<cereal::Event>();
+          if (event.isClocks()) {
+            s.clock.sample(event.getLogMonoTime(), event.getClocks().getWallTimeNanos(), event.getValid());
+          }
+        }
         if (service.record_audio) {
           capnp::FlatArrayMessageReader cmsg(kj::ArrayPtr<capnp::word>((capnp::word *)msg->getData(), msg->getSize() / sizeof(capnp::word)));
           auto event = cmsg.getRoot<cereal::Event>();
@@ -354,13 +397,16 @@ void loggerd_thread() {
         count++;
         if (count >= 200) {
           LOGD("large volume of '%s' messages", service.name.c_str());
+          next_scan = 0;  // Do not throttle a reader that may already be behind.
           break;
         }
       }
     }
+    if (finishing) break;
   }
 
   LOGW("closing logger");
+  s.clock.close_segment(s.logger.segmentPath(), nanos_since_boot());
   s.logger.setExitSignal(do_exit.signal);
 
   if (do_exit.power_failure) {

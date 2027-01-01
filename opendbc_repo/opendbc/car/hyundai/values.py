@@ -12,6 +12,9 @@ from opendbc.car.pedal_interceptor import PedalInterceptorParams
 
 Ecu = CarParams.Ecu
 
+# Shared with the display consumer. Fixed front/SCC and transient slot IDs are below this range.
+CORNER_OBJECT_STABLE_TRACK_ID_START = 1000
+
 
 class CarControllerParams:
   ACCEL_MIN = -4.0 # m/s

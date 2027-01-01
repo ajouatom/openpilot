@@ -192,8 +192,8 @@ def create_lfahda_mfc(packer, CC, blinking_signal, hda_set_speed=0):
   values = {
     "LFA_Icon_State": 2 if CC.latActive else 1 if CC.enabled else 0,
     "LFA_SysWarning": (6 if dm_alert == 3 else 5) if dm_alert in (1, 2, 3) else 0,
-    # Keep the existing camera blink even when the driver set speed matches the limit.
-    "HDA_Icon_State": 0 if activeCarrot == 3 and blinking_signal else 2 if activeCarrot >= 1 or hda_set_speed > 0 else 0,
+    # AUTO and the set speed turn white while HDA_Icon_State is 0, so hold it at 2 while they show green (set speed == limit).
+    "HDA_Icon_State": 2 if hda_set_speed > 0 else 0 if activeCarrot == 3 and blinking_signal else 2 if activeCarrot >= 1 else 0,
     "HDA_Active": int(hda_set_speed > 0),
     "HDA_VSetReq": hda_set_speed,
     "HDA_USM" : 2,

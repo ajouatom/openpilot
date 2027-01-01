@@ -421,7 +421,7 @@ class Car:
     else:
       v_cruise_kph = self.v_cruise_helper.v_cruise_kph
       v_cruise_cluster_kph = self.v_cruise_helper.v_cruise_cluster_kph
-    CS.logCarrot = self.v_cruise_helper.log
+    CS.logCarrot = self.v_cruise_helper.log or getattr(self.CI.CS, "vehicle_navi_preview", "")
     if self.tesla_sync_info:
       self.tesla_sync_start = self.tesla_sync_start or signal_now
       sync = self.v_cruise_helper.tesla_sync

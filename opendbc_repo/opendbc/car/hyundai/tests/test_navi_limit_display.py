@@ -113,7 +113,7 @@ def test_only_fresh_display_inputs(nav_age, scc_age, dlc, expected):
 
 @pytest.mark.parametrize("blink", [False, True])
 @pytest.mark.parametrize("active", range(7))
-def test_existing_camera_blink_and_driver_warnings(packer_hda, blink, active):
+def test_matching_set_speed_stays_green_and_keeps_driver_warnings(packer_hda, blink, active):
   cc = structs.CarControl()
   cc.enabled = cc.latActive = True
   cc.hudControl.activeCarrot = active
@@ -125,7 +125,9 @@ def test_existing_camera_blink_and_driver_warnings(packer_hda, blink, active):
   for key, sig in sigs.items():
     if key not in ("HDA_VSetReq", "HDA_Active", "HDA_Icon_State"):
       assert get_raw_value(changed[1], sig) == get_raw_value(base[1], sig)
-  assert get_raw_value(changed[1], sigs["HDA_Icon_State"]) == (0 if active == 3 and blink else 2)
+  # The camera blink (activeCarrot 3) must not turn the matching set speed white; without a match it is unchanged.
+  assert get_raw_value(changed[1], sigs["HDA_Icon_State"]) == 2
+  assert get_raw_value(base[1], sigs["HDA_Icon_State"]) == (0 if active == 0 or (active == 3 and blink) else 2)
 
 
 @pytest.fixture(scope="module")

@@ -1562,13 +1562,26 @@ def model_path_centerline(
     return tuple(points) if len(points) >= 2 else ()
 
 
+def usb_lane_edges(state: ClusterUiState) -> tuple[LaneMarking, ...]:
+    engaged = state.path_driving
+    if not engaged or not state.active_lane_line or state.left_signal != state.right_signal:
+        return ()
+    if state.lane_change_phase in ("changing", "recentering"):
+        return ()
+    left = marking_near_offset(state.lanes, -0.5)
+    right = marking_near_offset(state.lanes, 0.5)
+    if not left or not right or min(len(left.model_points), len(right.model_points)) < 2:
+        return ()
+    return left, right
+
+
 def planned_path_strips(
     state: ClusterUiState,
     lane_width_m: float,
     blockers: tuple[PathBlocker, ...],
     theme: ClusterTheme = LIGHT_CLUSTER_THEME,
     profile_add: ProfileAdd | None = None,
-    *, usb_drive: bool = False,
+    *, usb_drive: bool = False, lane_edges: tuple[LaneMarking, ...] = (),
 ) -> tuple[MeshStrip, ...]:
     if clean_ui_enabled():
         return clean_planned_path_strips(state, lane_width_m, blockers, theme)  # EV6 HUD patch v8
@@ -1596,10 +1609,23 @@ def planned_path_strips(
         # C4 PathSurface uses a 0.98 m band scaled by camera lift. No legacy
         # confidence band, speed bars or center stripe on top of this path.
         width = 2.0 * (1.22 / 3.0 + 0.5) * 0.98
-        tint = (245, 138, 69) if state.lfa_active else (212, 207, 197)
+        engaged = state.path_driving
+        tint = (245, 138, 69) if engaged else (212, 207, 197)
+        # While following both lines, C4 fills up to 16 cm inside them. The
+        # lines replace the rails. Never fill a guessed lane during a crossing.
+        if lane_edges:
+            left, right = lane_edges
+            band = strip_between_model_lines(
+                left.model_points, right.model_points,
+                left.model_lateral_shift_m + 0.16, right.model_lateral_shift_m - 0.16,
+                points[0].y, points[-1].y, len(points) - 1, (*tint, 46), PATH_HEIGHT_M,
+                longitudinal_render_distance_scale(state),
+            )
+            if band is not None:
+                return (band,)
         body, = cached_strips_from_centerline_width_specs(
-            points, ((width, (*tint, 46 if state.lfa_active else 23), PATH_BODY_LAYER_M),))
-        rail = (*tint, 215 if state.lfa_active else 155)
+            points, ((width, (*tint, 46 if engaged else 23), PATH_BODY_LAYER_M),))
+        rail = (*tint, 215 if engaged else 155)
         return (body, strip_from_centerline(body.left, 0.045, rail), strip_from_centerline(body.right, 0.045, rail))
 
     path_specs: list[tuple[float, Color, float]] = [(0.86, theme.path_shadow, PATH_SHADOW_LAYER_M)]
@@ -3627,7 +3653,12 @@ SCENE_STATE_FIELDS = (
     "left_blindspot",
     "right_blindspot",
     "corner_blocked",
-    "lfa_active",
+    "path_driving",
+    "brake_lights",
+    "driver_override",
+    "active_lane_line",
+    "left_signal",
+    "right_signal",
     "model_path",
     "route_overlay",
     "detected_vehicles",
@@ -3752,6 +3783,19 @@ def build_cluster_scene(
         if highlight_strip is not None:
             highlight_lanes.append(highlight_strip)
     profile_scene_add(profile_add, "scene.build.highlight_lanes", profile_stage)
+
+    # In lane mode, the C4 lock colour lies behind the original marking so
+    # dashes, corner radar warnings and double lines remain distinguishable.
+    locked = usb_lane_edges(state) if usb_drive else ()
+    for marking in locked:
+        lock = (240, 56, 78) if state.brake_lights else (243, 178, 133) if state.driver_override else (245, 138, 69)
+        backing = model_line_strip_groups(
+            marking.model_points, marking.model_lateral_shift_m, road_start_m, road_end_m,
+            ((round(marking.width * 1.75), (*lock, 235), LANE_MARKING_SHADOW_HEIGHT_M),),
+            "solid", True, longitudinal_scale,
+        )
+        if backing:
+            highlight_lanes.extend(backing[0])
 
     profile_stage = profile_scene_start(profile_add)
     lane_strips: list[MeshStrip] = []
@@ -3945,7 +3989,7 @@ def build_cluster_scene(
     profile_scene_add(profile_add, "scene.build.road_edges", profile_stage)
 
     profile_stage = profile_scene_start(profile_add)
-    planned_path = planned_path_strips(state, lane_width_m, blockers, theme, profile_add, usb_drive=usb_drive)
+    planned_path = planned_path_strips(state, lane_width_m, blockers, theme, profile_add, usb_drive=usb_drive, lane_edges=locked)
     profile_scene_add(profile_add, "scene.build.planned_path", profile_stage)
 
     profile_stage = profile_scene_start(profile_add)

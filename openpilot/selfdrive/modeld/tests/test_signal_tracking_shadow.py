@@ -193,19 +193,22 @@ def test_existing_worker_dispatches_only_with_opt_in(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize('camera_size', [(1344, 760), (1928, 1208)])
-@pytest.mark.parametrize('single', [False, True])
+@pytest.mark.parametrize('single,parked', [(False, False), (True, False), (True, True)])
 @pytest.mark.parametrize('start_enabled', [False, True])
 @pytest.mark.parametrize('comparison,revalidated,override', [
   (True,False,None),(True,True,None),(False,False,None),(False,True,None),(False,False,True),(False,True,True),
 ])
 def test_worker_modes_select_engines_and_bound_transport(monkeypatch, tmp_path, comparison, revalidated, override, start_enabled, single,
-                                                        camera_size):
+                                                        camera_size, parked):
   import sys
   from openpilot.selfdrive.modeld import signal_tracking_shadow as worker
   from openpilot.selfdrive.carrot import signal_assist_runtime
   from openpilot.selfdrive.carrot import signal_display
   from tools.signal_analysis import signal_tracker
   from openpilot.selfdrive.carrot import signal_mode
+  # This matrix exercises the Python reference and comparison paths on any host.
+  from tools.signal_analysis.rust_exact import runtime
+  monkeypatch.setattr(runtime, 'open_native', lambda: None)
   if single:
     monkeypatch.setattr(worker, 'DIRECTORY', tmp_path)
     monkeypatch.setattr(signal_mode, 'signal_mode', lambda: 2)
@@ -235,14 +238,15 @@ def test_worker_modes_select_engines_and_bound_transport(monkeypatch, tmp_path, 
       calls.append((self.trial, timestamp, self.robust))
       return dict(state='green' if self.trial else 'red', reason='test', tracks=[])
   class Camera:
-    frame_id = 7
     def __init__(self, *args):
-      pass
+      self.frame_id = 4 if parked else 6
     def is_connected(self):
       return True
     def recv(self, **kwargs):
+      self.frame_id += 1
       self.timestamp_eof = worker.time.monotonic_ns()
-      (tmp_path / 'tracking_enabled').write_text('0')
+      if self.frame_id >= 7:
+        (tmp_path / 'tracking_enabled').write_text('0')
       return SimpleNamespace(frame_id=self.frame_id, width=camera_size[0], height=camera_size[1])
   monkeypatch.setitem(sys.modules, 'fcntl', SimpleNamespace(LOCK_EX=1, LOCK_NB=2, flock=lambda *a: None))
   monkeypatch.setitem(sys.modules, 'msgq.visionipc', SimpleNamespace(
@@ -250,12 +254,27 @@ def test_worker_modes_select_engines_and_bound_transport(monkeypatch, tmp_path, 
   monkeypatch.setitem(sys.modules, 'openpilot.common.swaglog', SimpleNamespace(cloudlog=SimpleNamespace(
     event=lambda name, **record: events.append((name, record)), exception=lambda *a: pytest.fail('publish failed'))))
   monkeypatch.setattr(worker, 'configure_worker_scheduling', lambda: None)
-  monkeypatch.setattr(worker, 'copy_nv12_rgb', lambda frame: rgb)
+  pauses = iter([True, True, False] if parked else [False])
+  monkeypatch.setattr(worker, 'park_pause', lambda: SimpleNamespace(update=lambda: next(pauses)))
+  copied = []
+  def copy_frame(frame):
+    copied.append(frame.frame_id)
+    return rgb
+  monkeypatch.setattr(worker, 'copy_nv12_rgb', copy_frame)
   monkeypatch.setattr(worker.time, 'sleep', lambda seconds: None)
   monkeypatch.setattr(signal_tracker, 'SignalTracker', Tracker)
   monkeypatch.setattr(signal_assist_runtime, 'publish_observation', lambda *a: published.append(a))
   monkeypatch.setattr(signal_display, 'publish_display', lambda record: displays.append(record))
   worker.run(tmp_path, comparison_override=override)
+  assert copied == [7]
+  if parked:
+    assert displays.pop(0)['tracks'] == []
+    if native:
+      assert starts.pop(0)[0]['tracks'] == prepares.pop(0)[0]['tracks'] == []
+    assert [(name, data['frame_id']) for name, data in events if name.startswith('signalPark')] == [
+      ('signalParkPaused', 5), ('signalParkResumed', 7)]
+    events = [(name, data) for name, data in events if not name.startswith('signalPark')]
+    assert displays[0]['frame_gap'] is None
   comparison = comparison if override is None else override
   if single:
     comparison, revalidated = True, True
@@ -277,3 +296,51 @@ def test_worker_modes_select_engines_and_bound_transport(monkeypatch, tmp_path, 
   assert all(r['revalidated'] == revalidated for r in records.values())
   assert displays[0]['start_guard_transport'] == (native and start_enabled)
   assert (tmp_path / 'daytime_comparison_latest.json').exists() == (comparison and not single)
+
+
+class _ParkState(dict):
+  def __init__(self):
+    super().__init__(carState=SimpleNamespace(canValid=True, canTimeout=False, gearShifter='park', standstill=True,
+                                             vEgo=0., brakePressed=False, gasPressed=False),
+                     selfdriveState=SimpleNamespace(enabled=False, active=False))
+    self.seen = dict.fromkeys(self, True)
+    self.valid = dict.fromkeys(self, True)
+    self.logMonoTime = dict.fromkeys(self, 10_000_000_000)
+
+  def update(self, timeout):
+    assert timeout == 0
+
+
+@pytest.mark.parametrize('field,value', [('gearShifter', 'drive'), ('gearShifter', 'reverse'), ('gearShifter', 'neutral'),
+                                         ('gearShifter', 'unknown'), ('brakePressed', True), ('gasPressed', True),
+                                         ('vEgo', -.2), ('vEgo', float('nan')), ('standstill', False),
+                                         ('canValid', False), ('canTimeout', True), ('enabled', True), ('active', True)])
+def test_park_pause_immediate_wake(monkeypatch, field, value):
+  from openpilot.selfdrive.modeld import signal_tracking_shadow as worker
+  sm = _ParkState()
+  pause = worker.ParkPause(sm)
+  now = 10.
+  monkeypatch.setattr(worker, 'time', SimpleNamespace(monotonic=lambda: now))
+  assert not pause.update()
+  for step in range(1, 22):
+    now = 10. + step / 20
+    sm.logMonoTime = dict.fromkeys(sm, round(now * 1e9))
+    assert pause.update() == (step >= 20)
+  topic = 'selfdriveState' if field in ('enabled', 'active') else 'carState'
+  setattr(sm[topic], field, value)
+  assert not pause.update() and pause.since is None
+
+
+@pytest.mark.parametrize('topic', ['carState', 'selfdriveState'])
+def test_park_pause_requires_current_data(topic):
+  from openpilot.selfdrive.modeld.signal_tracking_shadow import parked_inactive
+  sm = _ParkState()
+  assert parked_inactive(sm, 10.)
+  sm.seen[topic] = False
+  assert not parked_inactive(sm, 10.)
+  sm.seen[topic], sm.valid[topic] = True, False
+  assert not parked_inactive(sm, 10.)
+  sm.valid[topic] = True
+  for stamp in (11_000_000_000, 9_700_000_000):
+    sm.logMonoTime[topic] = stamp
+    assert not parked_inactive(sm, 10.)

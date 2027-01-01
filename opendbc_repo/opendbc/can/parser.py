@@ -273,38 +273,7 @@ class CANParser:
     if strings and not isinstance(strings[0], list | tuple):
       strings = [strings]
 
-    # Only lists populated by the previous update need clearing. Retain their
-    # identity: vl_all aliases and consumers holding a list see the same clear.
-    for values in self._updated_lists:
-      values.clear()
-    self._updated_lists.clear()
-
-    updated_addrs: set[int] = set()
-    for entry in strings:
-      t = entry[0]
-      frames = entry[1]
-      bus_empty = True
-      for address, dat, src in frames:
-        if src != self.bus:
-          continue
-        if self.controls_ready:
-          self.seen_addresses.add(address)
-        bus_empty = False
-        state = self.message_states.get(address)
-        if state is None or len(dat) > 64:
-          continue
-        if state.parse(t, dat):
-          if address not in updated_addrs:
-            self._updated_lists.extend(state.all_vals)
-            updated_addrs.add(address)
-          self.dat[address] = bytes(dat)
-
-      if not bus_empty:
-        self.last_nonempty_nanos = t
-
-      self._last_update_nanos = t
-
-    return updated_addrs
+    return native.update_frames(self, strings)
 
 
 class CANDefine:

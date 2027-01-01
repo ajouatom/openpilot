@@ -527,6 +527,18 @@ class ClusterUiState:
     alert: ClusterAlert | None = None
     # Posted limit (None on older senders) and metres remaining, independent of cruise.
     speed_camera: tuple[int | None, int] | None = None
+    pedal_override: bool = False
+    brake_lights: bool = False
+    path_engaged: bool | None = None
+    path_slowdown_kph: float | None = None
+    cpu_temp_current: bool = True
+    # C4's selected carrotMan maneuver and distance in metres, never the raw TMAP turn code.
+    turn_guide: tuple[int, int] | None = None
+
+    @property
+    def path_driving(self) -> bool:
+        # Older replay frames only carry lateral activation.
+        return bool(self.lfa_active if self.path_engaged is None else self.path_engaged)
 
 
 @dataclass(frozen=True, slots=True)

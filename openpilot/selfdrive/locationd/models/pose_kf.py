@@ -105,6 +105,18 @@ class PoseKalman(KalmanFilter):
     self.filter = EKF_sym_pyx(generated_dir, self.name, PoseKalman.Q, PoseKalman.initial_x, PoseKalman.initial_P,
                               dim_state, dim_state_err, max_rewind_age=max_rewind_age)
 
+  def observe_camera(self, t, rot, rot_cov, trans, trans_cov):
+    rotation, translation = ObservationKind.CAMERA_ODO_ROTATION, ObservationKind.CAMERA_ODO_TRANSLATION
+    if hasattr(self.filter, "predict_and_update_pair"):
+      return self.filter.predict_and_update_pair(t, rotation, rot, rot_cov, translation, trans, trans_cov)
+
+    # Keep working with an older extension until the device has rebuilt rednose.
+    first = self.predict_and_observe(t, rotation, rot, rot_cov[None])
+    second = self.predict_and_observe(t, translation, trans, trans_cov[None])
+    if first is None or second is None:
+      return None
+    return second[1], second[3], first[6][0], second[6][0]
+
 
 if __name__ == "__main__":
   generated_dir = sys.argv[2]

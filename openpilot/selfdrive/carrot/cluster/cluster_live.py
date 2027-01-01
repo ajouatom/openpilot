@@ -372,6 +372,22 @@ class OpenpilotLiveSource:
         self.last_state = self._with_live_hud_state(self._with_debug_state(state))
         return self.last_state
 
+    def _path_slowdown(self, car_state, now: float) -> float | None:
+        # C4 ingest/derive/car.rs uses vEgo and the 2.5 s plan sample, not the set speed.
+        for service in ("carControl", "carState", "longitudinalPlan"):
+            received = self._service_receive_time(service)
+            if not (self._service_alive(service) and self._service_valid(service)
+                    and received is not None and 0 <= now - received < 0.5):
+                return None
+        if not safe_get(self._service_data("carControl"), "longActive", False):
+            return None
+        speed = safe_optional_float(car_state, "vEgo")
+        speeds = safe_get(self._service_data("longitudinalPlan"), "speeds", ())
+        if speed is None or speed <= 2.5 or len(speeds) <= 16:
+            return None
+        ahead = float(speeds[16])
+        return max(0.0, (speed - ahead) * 3.6) if math.isfinite(ahead) and ahead >= 0 else None
+
     def _with_live_hud_state(self, state: ClusterUiState) -> ClusterUiState:
         now = time.monotonic()
         if now >= getattr(self, "_next_egpu_param_read_t", 0.0):
@@ -394,7 +410,7 @@ class OpenpilotLiveSource:
             self._next_egpu_param_read_t = now + 1.0
 
         device_state = self._service_data("deviceState")
-        network = device_state if self._service_alive("deviceState") and self._service_valid("deviceState") else None
+        live_device = device_state if self._service_alive("deviceState") and self._service_valid("deviceState") else None
         gps_fix = (self._service_alive("gpsLocationExternal") and self._service_valid("gpsLocationExternal")
                    and bool(safe_get(self._service_data("gpsLocationExternal"), "hasFix", False)))
         onroad = self._service_alive("deviceState") and bool(safe_get(device_state, "started", False))
@@ -458,6 +474,15 @@ class OpenpilotLiveSource:
 
         carrot_man = self._service_data("carrotMan")
         link = carrot_man if self._service_alive("carrotMan") and self._service_valid("carrotMan") else None
+        # Use the same selected maneuver as C4. A live transport may still hold an old event.
+        turn_guide = None
+        received = self._service_receive_time("carrotMan")
+        if (link is not None and received is not None and 0 <= now - received < 1.0
+                and 0 <= now - self._service_time("carrotMan") < 1.0):
+            turn = safe_get(link, "xTurnInfo", -1)
+            distance = safe_get(link, "xDistToTurn", 0)
+            if turn in range(1, 9) and distance > 0:
+                turn_guide = (turn, distance)
         desired_source = str(safe_get(carrot_man, "desiredSource", "") or "").strip()
         navi_live = self._current_carrot_navi(time.monotonic())
         navi_dashboard = (
@@ -524,7 +549,6 @@ class OpenpilotLiveSource:
                     maneuver = maneuver_presentation(
                         desired_source, safe_get(carrot_man, "xTurnInfo"), safe_get(carrot_man, "atcType", ""),
                     )
-                    received = self._service_receive_time("carrotMan")
                     if maneuver is None or received is None or 0 <= now - received < 1.0:
                         cruise_override_kph = desired_speed
                         cruise_override_label, cruise_override_color_mode = maneuver or deceleration_source_presentation(
@@ -532,6 +556,8 @@ class OpenpilotLiveSource:
                             vehicle_navi_active=bool(vehicle_navi_available and not external_nav_active),
                         )
 
+        drive = self._service_data("selfdriveState") if self._service_alive("selfdriveState") else None
+        pedal_override = str(safe_get(drive, "state", "")) in ("preEnabled", "overriding")
         return replace(
             state,
             onroad=onroad,
@@ -541,12 +567,16 @@ class OpenpilotLiveSource:
                 bool(safe_get(car_state, "leftBlindspotOem", False) and safe_get(car_state, "leftBlindspotOnnx", False)),
                 bool(safe_get(car_state, "rightBlindspotOem", False) and safe_get(car_state, "rightBlindspotOnnx", False)),
             ) if safe_get(car_state, "blindspotSplitSourcesValid", False) else (False, False),
-            driver_override=bool(safe_get(car_state, "steeringPressed", False)
-                                 or str(safe_get(self._service_data("selfdriveState"), "state", "")) in ("preEnabled", "overriding")),
+            driver_override=bool(safe_get(car_state, "steeringPressed", False) or pedal_override),
+            pedal_override=pedal_override,
+            brake_lights=bool(safe_get(car_state, "brakeLights", False)),
+            path_engaged=bool(safe_get(drive, "enabled", False) or pedal_override),
+            path_slowdown_kph=self._path_slowdown(car_state, now) if onroad else None,
             egpu_active=getattr(self, "_egpu_active", False),
             external_compute_label=getattr(self, '_external_compute_label', ''),
-            network_type=NETWORK_TYPES.get(str(safe_get(network, "networkType", "")), "?"),
-            network_strength=NETWORK_STRENGTH.get(str(safe_get(network, "networkStrength", "")), 0),
+            cpu_temp_current=live_device is not None and state.cpu_temp_c is not None and self.parser.cpu_temp_current,
+            network_type=NETWORK_TYPES.get(str(safe_get(live_device, "networkType", "")), "?"),
+            network_strength=NETWORK_STRENGTH.get(str(safe_get(live_device, "networkStrength", "")), 0),
             gps_fix=gps_fix,
             external_route_active=bool(safe_get(link, "externalRouteActive", False)),
             active_carrot=int(safe_get(link, "activeCarrot", 0) or 0),
@@ -555,6 +585,7 @@ class OpenpilotLiveSource:
             speed_limit_kph=speed_limit_kph,
             speed_limit_source=speed_limit_source,
             speed_camera=speed_camera,
+            turn_guide=turn_guide,
             navi_live=navi_live,
             navi_dashboard=navi_dashboard,
             steering_output=steering_output,
