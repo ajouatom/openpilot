@@ -402,6 +402,14 @@ elif ! $ci && [[ ( $prebuilt == 1 || $prebuilt == local ) && -f /AGNOS ]]; then
       exit 0
       ;;
     10 | 11) status 'None available, compiling on this comma instead' ;;
+    12)
+      # A first compile here needs several times this space. After an earlier one
+      # only what changed is compiled, which may still fit.
+      short=$(sed -n 's/^Prebuilt unavailable: //p' "$log" | tail -n 1)
+      [[ -d $store/target ]] ||
+        fail "This comma has $short. Delete recordings in /data/media/0/realdata (port 6999 or SSH), then restart."
+      status "$short: compiling what changed on this comma instead"
+      ;;
     *) fail 'Prebuilt activation interrupted. Restart to recover.' ;;
   esac
 fi

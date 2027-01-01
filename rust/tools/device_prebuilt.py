@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 REPO = 'ajouatom/openpilot'
 AGNOS = '20.8-carrot-bt1'
 RESERVE = 2 << 30
-LOCAL_BUILD, OFFLINE = 10, 11
+LOCAL_BUILD, OFFLINE, NO_SPACE = 10, 11, 12
 LOCAL_BUNDLES = Path('/data/openpilot-prebuilt')
 
 
@@ -37,6 +37,16 @@ def filename(head, os_version):
 
 class Offline(Exception):
   """GitHub did not answer; the same request may work later."""
+
+
+class NoSpace(Exception):
+  """The compiled files do not fit; a compile from nothing needs more still."""
+
+
+def need_space(path, size):
+  free = shutil.disk_usage(path).free
+  if free < RESERVE + size:
+    raise NoSpace(f'not enough free space: {free / 1e9:.1f} GB, {(RESERVE + size) / 1e9:.1f} GB needed')
 
 
 def fetch(url, dest, maximum, timeout, waits=()):
@@ -79,8 +89,7 @@ def download(temp, head, os_version):
   if (asset['state'] != 'uploaded' or type(size) is not int or not 0 < size <= bundle.MAX_BYTES
       or not re.fullmatch('sha256:[0-9a-f]{64}', digest)):
     raise ValueError('release has no usable checksum or size')
-  if shutil.disk_usage(temp).free < RESERVE + size:
-    raise ValueError('insufficient space for download')
+  need_space(temp, size)
   archive = temp / name
   fetch(f'https://github.com/{REPO}/releases/download/{tag}/{name}', archive, size, 600, (0, 5, 15, 30, 30))
   with archive.open('rb') as stream:
@@ -155,8 +164,7 @@ def activate(root, archive, head, os_version):
       not os.access(live / 'openpilot-runtime-install', os.X_OK) or pending.exists() or stage.exists()):
     raise ValueError('asset preparation or earlier recovery incomplete')
   with ZipFile(archive) as z:
-    if shutil.disk_usage(rust).free < RESERVE + sum(i.file_size for i in z.infolist()):
-      raise ValueError('insufficient space for safe activation')
+    need_space(rust, sum(i.file_size for i in z.infolist()))
   stage.mkdir()
   try:
     bundle.unpack(root, archive, stage, head, os_version)
@@ -231,7 +239,7 @@ def main(args):
       print(f'Prebuilt unavailable: {e}', file=sys.stderr)
       if (ROOT / 'rust/.prebuilt-pending').exists():
         return 1
-      return OFFLINE if isinstance(e, Offline) else LOCAL_BUILD
+      return OFFLINE if isinstance(e, Offline) else NO_SPACE if isinstance(e, NoSpace) else LOCAL_BUILD
   else:
     raise SystemExit('expected pack SOURCE OUTPUT, install SHA or recover')
   return 0

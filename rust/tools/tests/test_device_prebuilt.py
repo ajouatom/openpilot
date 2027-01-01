@@ -177,12 +177,14 @@ class DevicePrebuiltTests(unittest.TestCase):
 
   def test_low_space_before_download_and_activation(self):
     self.space.free = device.RESERVE
-    with self.assertRaisesRegex(ValueError, 'space'):
+    with self.assertRaisesRegex(device.NoSpace, 'space'):
       device.download(self.root, self.head, device.AGNOS)
     self.assertEqual(self.fetch.call_count, 1)
-    with self.assertRaisesRegex(ValueError, 'space'):
+    with self.assertRaisesRegex(device.NoSpace, 'space'):
       self.activate()
     self.smoke.assert_not_called()
+    self.assert_runtime(2)
+    self.assertEqual(self.install_on_fixture(), device.NO_SPACE)
     self.assert_runtime(2)
 
   def install_on_fixture(self):
