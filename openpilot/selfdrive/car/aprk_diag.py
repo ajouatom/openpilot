@@ -15,7 +15,7 @@ RESERVED = (APRK, 0x165, 0x16A, 0x3C1)
 
 class AprkDiag:
   def __init__(self, cp, params, device_type, log_event):
-    flags = HyundaiFlags.CANFD | HyundaiFlags.CANFD_HDA2 | HyundaiFlags.CANFD_CAMERA_SCC
+    flags = HyundaiFlags.CANFD | HyundaiFlags.CANFD_CAMERA_SCC  # HDA1 too: panda allows 0x7B1 on both
     self.supported = (device_type == 'mici' and cp.brand == 'hyundai' and
                       cp.flags & flags == flags and not cp.passive and
                       not cp.flags & (HyundaiFlags.CANFD_SPAS_BLINKERS | HyundaiFlags.ENABLE_BLINKERS) and

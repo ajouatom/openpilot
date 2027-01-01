@@ -89,7 +89,6 @@ def test_off_then_complete_once_on_each_bus(rig):
   ('tizi', 'hyundai', F.CANFD | F.CANFD_HDA2 | F.CANFD_CAMERA_SCC, False),
   ('pc', 'hyundai', F.CANFD | F.CANFD_HDA2 | F.CANFD_CAMERA_SCC, False),
   ('mici', 'toyota', F.CANFD | F.CANFD_HDA2 | F.CANFD_CAMERA_SCC, False),
-  ('mici', 'hyundai', F.CANFD | F.CANFD_CAMERA_SCC, False),
   ('mici', 'hyundai', F.CANFD | F.CANFD_HDA2, False),
   ('mici', 'hyundai', F.CANFD | F.CANFD_HDA2 | F.CANFD_CAMERA_SCC, True),
   ('mici', 'hyundai', F.CANFD | F.CANFD_HDA2 | F.CANFD_CAMERA_SCC | F.CANFD_SPAS_BLINKERS, False),
@@ -103,6 +102,15 @@ def test_unsupported_consumes_request_without_sending(rig, device, brand, flags,
   assert diag.update(r.cs, r.sm, 10., 10., True) == []
   assert not r.params[KEY]
   assert diag.result['status'] == 'unsupported_vehicle_or_device'
+
+
+def test_hda1_runs_the_same_probe(rig):
+  r = rig
+  r.cp.flags = F.CANFD | F.CANFD_CAMERA_SCC
+  diag = AprkDiag(r.cp, r.params, 'mici', lambda *a, **k: None)
+  assert diag.supported
+  r.params[KEY] = True
+  assert [m.address for m in diag.update(r.cs, r.sm, 10., 10., True)] == [APRK]
 
 
 @pytest.mark.parametrize('bad', ['drive', 'moving', 'nan', 'standstill', 'gas', 'can', 'cc', 'ss', 'controls',
@@ -279,7 +287,7 @@ def test_card_step_runs_probe_and_consumes_invalid_requests(rig, mode):
   card = NS(CP=r.cp, CI=controller, aprk_diag=r.diag, sm=r.sm, initialized_prev=mode != 'startup',
             state_update=lambda: r.cs, state_publish=lambda cs: None,
             cruise_main_toggle=NS(update=lambda *a: False), card_diag_stage_current={}, card_diag_recv_ns=10_000_000_000,
-            pm=NS(send=lambda name, msg: sent.append(msg)), runtime_diagnostics=NS(record=lambda **k: None),
+            pm=NS(send=lambda name, msg: sent.append(msg)), runtime_diagnostics=NS(record=lambda **k: None), v_cruise_helper=NS(frame=1, runtime_timing={}), apply_detail={},
             controls_update=lambda *a: controls.append(a))
   path = Path(__file__).parents[1] / 'card.py'
   tree = ast.parse(path.read_text(encoding='utf-8'))
