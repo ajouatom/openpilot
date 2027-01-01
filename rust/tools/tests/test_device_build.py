@@ -98,6 +98,25 @@ class DeviceBuildTests(unittest.TestCase):
       self.assertEqual(self.bash(run).stdout, 'unpacked\n')
       pointer.write_text('x')
 
+  def test_old_programs_of_the_bundle_never_count_as_built(self):
+    start = MODELS_THERE + part('  if \\[\\[ -z \\$broken', '  fi')
+    block = part('if \\[\\[ -L rust/bin', 'fi')
+    self.bash('mkdir -p rust/bin/dri{ving,ver}-models && echo x > rust/bin/driver-models/current.json'
+              ' && touch rust/bin/openpilot-launch && chmod +x rust/bin/openpilot-launch'
+              ' && echo new > rust/bin/openpilot-process-child && echo X | tee rust/.device-built rust/bin/.assets')
+    pointers = 'echo x | tee rust/bin/dri{ving,ver}-models/current.json > /dev/null'
+    for cut in ('echo old > rust/bin/openpilot-process-child; ' + pointers + '; exit 7',  # the power goes in the unpacking
+                'echo old > rust/bin/openpilot-process-child; ' + pointers):  # or after it, before the install
+      with self.subTest(cut):
+        self.bash('rm -f rust/bin/driving-models/current.json; echo X > rust/.device-built')
+        run = ('install_codec() { true; }\nstatus() { :; }\nfail() { exit 1; }\ngit() { :; }\nsettle_files() { :; }\n'
+               f'install_update_helper() {{ :; }}\nstart_ui() {{ :; }}\nunpack() {{ {cut}; }}\n'
+               'broken= prebuilt=0 stamp=rust/.device-built head=X assets_stamp=rust/bin/.assets assets_id=X\n'
+               f'{start}\n{block}\necho compiles')
+        self.bash(run, check=False)
+        self.assertEqual((self.root / 'rust/bin/openpilot-process-child').read_text(), 'old\n')
+        self.assertEqual(self.bash(run).stdout, 'compiles\n')  # the next start does not take it for built
+
   def test_a_selectable_model_that_did_not_unpack_is_not_taken_for_installed(self):
     loop = part('for internal in cheddar', 'done')
     (self.root / 'device-inputs').mkdir()
