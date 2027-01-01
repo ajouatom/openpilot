@@ -48,6 +48,6 @@ test('the host names its model and its progress', () => {
   assert.equal(hostLine(data({}, { sha256: sha }), t), 'Jetlink 호스트 실행 중: N16 Nav · NOO 지원');
   assert.equal(hostLine(data({}, { sha256: sha, preparation: { stage: 'download', fraction: 0.42 } }), t),
     'Jetlink 호스트 준비 중: N16 Nav · NOO 지원 · download · 42%');
-  assert.match(hostLine(data({}, { sha256: 'c'.repeat(64) }), t), /Parallax V4\.2\.14/);
+  assert.match(hostLine(data({}, { sha256: 'c'.repeat(64) }), t), /Parallax V4\.4\.6/);
   assert.equal(hostLine(data({}, { sha256: 'd'.repeat(64) }), t), 'Jetlink 호스트 실행 중: ' + 'd'.repeat(12));
 });
