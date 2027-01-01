@@ -94,16 +94,33 @@ impl Context<'_> {
             branch = self.text(&["rev-parse", "--short", "HEAD"]).await?;
         }
         let tracking = self.tracking(&branch).await?;
-        let (fetch_code, fetch_output) =
-            if !tracking.remote.is_empty() && !tracking.branch.is_empty() {
-                let refspec = format!(
-                    "+refs/heads/{}:refs/remotes/{}/{}",
-                    tracking.branch, tracking.remote, tracking.branch
-                );
+        let (fetch_code, fetch_output) = if !tracking.remote.is_empty()
+            && !tracking.branch.is_empty()
+        {
+            let remote_ref = format!("refs/heads/{}", tracking.branch);
+            let local_ref = format!("refs/remotes/{}/{}", tracking.remote, tracking.branch);
+            // Every fetch writes into .git, and at the next start the
+            // comma's own updater takes a .git newer than its prepared
+            // version for a changed checkout and does not install it.
+            let (code, tip) = self
+                .git(&["ls-remote", &tracking.remote, &remote_ref], FETCH_TIMEOUT)
+                .await?;
+            let known = self
+                .text(&["rev-parse", "--verify", "--quiet", &local_ref])
+                .await?;
+            if code != 0 {
+                (code, tip)
+            } else if !known.is_empty()
+                && tip
+                    .lines()
+                    .any(|line| line == format!("{known}\t{remote_ref}"))
+            {
+                (0, String::new())
+            } else {
+                let refspec = format!("+{remote_ref}:{local_ref}");
                 // Shallow clone: without depth a tip that merged another line
                 // brings its whole history (12-15: past this timeout every
                 // minute, each try leaving a partial pack behind).
-                // shortcut: the tip is not looked up first, so one already here is cut to depth 1 as well (older history hidden; a pull does not need it, device_stage_update.sh asks the server for HEAD); look it up first (ls-remote) if a deeper clone must keep that history.
                 let shallow = self.text(&["rev-parse", "--is-shallow-repository"]).await? == "true";
                 let mut fetch = vec!["fetch", "--quiet"];
                 if shallow {
@@ -112,9 +129,10 @@ impl Context<'_> {
                 }
                 fetch.extend([tracking.remote.as_str(), refspec.as_str()]);
                 self.git(&fetch, FETCH_TIMEOUT).await?
-            } else {
-                (0, String::new())
-            };
+            }
+        } else {
+            (0, String::new())
+        };
         if tracking.upstream.is_empty() {
             let mut status = Status::error("no upstream branch", (self.service.now)())?;
             status.state = State::NoUpstream;
