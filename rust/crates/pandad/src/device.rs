@@ -88,14 +88,15 @@ impl<T: Transport> Device<T> {
         Ok((count, bytes))
     }
 
+    /// None also for a short reply: read on, its zeros are an ignition that is off.
     pub fn health(&self) -> Result<Option<Health>, Error<T::Error>> {
         let (count, bytes) = self.read(Control::new(0xd2, 0, 0))?;
-        Ok((count >= 0).then(|| Health::from_packet(&bytes)))
+        Ok((count == bytes.len() as i32).then(|| Health::from_packet(&bytes)))
     }
 
     pub fn can_health(&self, bus: u16) -> Result<Option<CanHealth>, Error<T::Error>> {
         let (count, bytes) = self.read(Control::new(0xc2, bus, 0))?;
-        Ok((count >= 0).then(|| CanHealth::from_packet(&bytes)))
+        Ok((count == bytes.len() as i32).then(|| CanHealth::from_packet(&bytes)))
     }
 
     pub fn fan_speed(&self) -> Result<u16, Error<T::Error>> {
@@ -200,6 +201,37 @@ mod tests {
             unreachable!("serial_read only reads")
         }
     }
+    /// Answers every read with the first `0` bytes of a packet full of ones.
+    struct Short(i32);
+    impl Transport for Short {
+        type Error = ();
+        fn control_read(&self, _: Control, output: &mut [u8]) -> Result<i32, ()> {
+            if let Ok(count) = usize::try_from(self.0) {
+                output[..count].fill(1);
+            }
+            Ok(self.0)
+        }
+        fn control_write(&self, _: Control) -> Result<i32, ()> {
+            unreachable!("health only reads")
+        }
+    }
+
+    #[test]
+    fn a_short_health_reply_is_no_ignition_that_is_off() {
+        let panda = |count| Device {
+            transport: Short(count),
+            hardware_type: 0,
+            bus_offset: 0,
+        };
+        for count in -1..=64 {
+            if let Some(health) = panda(count.min(59)).health().unwrap() {
+                assert_eq!((count.min(59), health.ignition_line), (59, 1));
+            }
+            assert_eq!(panda(count).can_health(0).unwrap().is_some(), count == 64);
+        }
+        assert!(panda(59).health().unwrap().is_some());
+    }
+
     fn panda(chunk: i32, left: i32) -> Device<Ring> {
         Device {
             transport: Ring {

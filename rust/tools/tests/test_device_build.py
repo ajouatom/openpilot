@@ -14,6 +14,9 @@ def part(start, end):
   return re.search(rf'^{start}.*?^{end}$', SCRIPT, re.M | re.S).group()
 
 
+MODELS_THERE = re.search(r'^models_there\(\) .*\n', SCRIPT, re.M).group()
+
+
 class DeviceBuildTests(unittest.TestCase):
   def setUp(self):
     self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -63,8 +66,9 @@ class DeviceBuildTests(unittest.TestCase):
 
   def test_every_start_drops_cut_off_downloads_unless_git_runs(self):
     # From the line to the exit of a version already built.
-    start = part('  # Git leaves one for each', '  fi\nfi').removesuffix('\nfi')
-    self.bash('git init -q && git commit -q --allow-empty -m a && git repack -adq && mkdir -p rust/bin'
+    start = MODELS_THERE + part('  # Git leaves one for each', '  fi\nfi').removesuffix('\nfi')
+    self.bash('git init -q && git commit -q --allow-empty -m a && git repack -adq && mkdir -p rust/bin/dri{ving,ver}-models'
+              ' && tee rust/bin/dri{ving,ver}-models/current.json <<< x'
               ' && touch rust/bin/openpilot-launch && chmod +x rust/bin/openpilot-launch && git rev-parse HEAD > rust/.device-built')
     packs = self.root / '.git/objects/pack'
     kept = sorted(p.name for p in packs.iterdir())
@@ -75,6 +79,66 @@ class DeviceBuildTests(unittest.TestCase):
                 f'broken= prebuilt=1 stamp=rust/.device-built head=$(git rev-parse HEAD)\n{start}\necho "not reached"; exit 1')
       self.assertEqual(sorted(p.name for p in packs.iterdir()), sorted(kept + ['tmp_pack_Ab12Cd'] * running))
     self.bash('git fsck --strict')
+
+  def test_a_missing_model_is_unpacked_again_in_a_version_already_built(self):
+    start = MODELS_THERE + part('  if \\[\\[ -z \\$broken', '  fi')
+    assets = re.search(r'^if (\[\[ -L rust/bin \|\| .*); then$', SCRIPT, re.M).group(1)
+    for name in ('driving-models', 'driver-models'):
+      (self.root / 'rust/bin' / name).mkdir(parents=True)
+      (self.root / 'rust/bin' / name / 'current.json').write_text('x')
+    self.bash('touch rust/bin/openpilot-launch && chmod +x rust/bin/openpilot-launch && echo X | tee rust/.device-built rust/bin/.assets')
+    run = ('install_codec() { true; }\nbroken= prebuilt=0 stamp=rust/.device-built head=X assets_stamp=rust/bin/.assets assets_id=X\n'
+           f'{start}\nif {assets}; then echo unpacked; fi')
+    self.assertEqual(self.bash(run).stdout, '')
+    for name in ('driving-models', 'driver-models'):
+      pointer = self.root / 'rust/bin' / name / 'current.json'
+      pointer.write_text('')  # a power cut
+      self.assertEqual(self.bash(run).stdout, 'unpacked\n')
+      pointer.unlink()
+      self.assertEqual(self.bash(run).stdout, 'unpacked\n')
+      pointer.write_text('x')
+
+  def test_old_programs_of_the_bundle_never_count_as_built(self):
+    start = MODELS_THERE + part('  if \\[\\[ -z \\$broken', '  fi')
+    block = part('if \\[\\[ -L rust/bin', 'fi')
+    self.bash('mkdir -p rust/bin/dri{ving,ver}-models && echo x > rust/bin/driver-models/current.json'
+              ' && touch rust/bin/openpilot-launch && chmod +x rust/bin/openpilot-launch'
+              ' && echo new > rust/bin/openpilot-process-child && echo X | tee rust/.device-built rust/bin/.assets')
+    pointers = 'echo x | tee rust/bin/dri{ving,ver}-models/current.json > /dev/null'
+    for cut in ('echo old > rust/bin/openpilot-process-child; ' + pointers + '; exit 7',  # the power goes in the unpacking
+                'echo old > rust/bin/openpilot-process-child; ' + pointers):  # or after it, before the install
+      with self.subTest(cut):
+        self.bash('rm -f rust/bin/driving-models/current.json; echo X > rust/.device-built')
+        run = ('install_codec() { true; }\nstatus() { :; }\nfail() { exit 1; }\ngit() { :; }\nsettle_files() { :; }\n'
+               f'install_update_helper() {{ :; }}\nstart_ui() {{ :; }}\nunpack() {{ {cut}; }}\n'
+               'broken= prebuilt=0 stamp=rust/.device-built head=X assets_stamp=rust/bin/.assets assets_id=X\n'
+               f'{start}\n{block}\necho compiles')
+        self.bash(run, check=False)
+        self.assertEqual((self.root / 'rust/bin/openpilot-process-child').read_text(), 'old\n')
+        self.assertEqual((self.root / 'rust/bin/.assets').exists(), 'exit 7' not in cut)  # half a bundle is unpacked again
+        again = run.replace('exit 7', 'true')  # this time the power stays
+        self.assertEqual(self.bash(again).stdout, 'compiles\n')  # the next start does not take it for built
+
+  def test_a_selectable_model_that_did_not_unpack_is_not_taken_for_installed(self):
+    loop = part('for internal in cheddar', 'done')
+    (self.root / 'device-inputs').mkdir()
+    (self.root / 'rust/bin').mkdir(parents=True)
+    (self.root / 'device-inputs/MANIFEST').write_text('0  cheddar.tar.zst.000\n')
+    pointer = self.root / 'rust/bin/driving-models-cheddar/current.json'
+    work = f'mkdir -p {pointer.parent} && echo $version > {pointer}'
+
+    def start(version, unpack=work):
+      text = self.bash(f'version={version}\nbundle_id() {{ echo $version; }}\nstatus() {{ echo "$1"; }}\nunpack() {{ {unpack}; }}\n{loop}').stdout
+      return 'Preparing' in text, pointer.exists() and pointer.read_text() == f'{version}\n'
+
+    self.assertEqual(start('A'), (True, True))
+    self.assertEqual(start('A'), (False, True))
+    self.assertEqual(start('B', f'mkdir -p {pointer.parent}; false'), (True, False))
+    self.assertEqual(start('A'), (True, True))  # back to the version before
+    self.bash(f'version=B\nbundle_id() {{ echo B; }}\nstatus() {{ :; }}\nunpack() {{ {work}; exit 0; }}\n{loop}')  # cut off half way
+    self.assertEqual(start('A'), (True, True))
+    pointer.write_text('')
+    self.assertEqual(start('A'), (True, True))
 
   def test_pointers_left_by_a_branch_change_become_the_unpacked_files_again(self):
     settle = part(r'settle_files\(\) \{', r'\}')

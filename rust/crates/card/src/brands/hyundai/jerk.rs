@@ -207,6 +207,7 @@ impl HyundaiJerk {
         } else {
             i.decel
         };
+        let starts = self.carrot_cruise != 2;
         self.carrot_cruise = 0;
         let for_lead = std::mem::take(&mut self.for_lead);
         if i.carrot_cruise > 0
@@ -244,7 +245,13 @@ impl HyundaiJerk {
                     self.for_lead = more.min(i.accel - request);
                     request
                 } else {
-                    i.accel.min(-decel * 0.01).max(self.carrot_accel - 0.01)
+                    // Eased in from what the car does, so that a pull-away fades out, but
+                    // never with more than the plan asks for: the push of a foot just lifted
+                    // went on for seconds, and over 2.5 m/s2 panda drops the whole message.
+                    let start = if starts { i.accel } else { f64::INFINITY };
+                    i.accel
+                        .min(-decel * 0.01)
+                        .max(self.carrot_accel.min(start) - 0.01)
                 };
             }
         }
@@ -454,18 +461,62 @@ mod tests {
         assert!((asks(&mut jerk, [0., -2.], 0., None, 50)[49] + 0.3).abs() < 1e-9);
     }
 
-    /// The two lines this formula had before the engine mode.
+    /// The two lines this formula had before the engine mode, but for where it starts.
     #[test]
-    fn carrot_cruise_itself_is_as_it_was() {
+    fn carrot_cruise_itself_is_as_it_was_but_for_its_start() {
         let planner = [1., -0.2, -3., -3., 0., 0.4, -0.7];
-        let mut last = 0.8_f64;
-        let expected: Vec<_> = planner
-            .iter()
-            .map(|accel: &f64| {
-                last = accel.min(-50. * 0.01).max(last - 0.01);
-                last
-            })
-            .collect();
-        assert_eq!(sent(false, 0.8, &planner), expected);
+        for start in [2.8_f64, 0.8, 0., -0.3] {
+            let mut last = start.min(planner[0]);
+            let expected: Vec<_> = planner
+                .iter()
+                .map(|accel: &f64| {
+                    last = accel.min(-50. * 0.01).max(last - 0.01);
+                    last
+                })
+                .collect();
+            assert_eq!(sent(false, start, &planner), expected);
+        }
+    }
+
+    /// One cycle before Carrot cruise takes over and 50 after it, the plan and the car as given.
+    fn starts(foot: bool, plan: f64, car: f64) -> Vec<f64> {
+        let mut jerk = HyundaiJerk::default();
+        let mut cycle = |before: bool| {
+            jerk.check_cruise(CruiseInput {
+                decel: 50.,
+                atc_decel: -1.,
+                carrot_cruise: 1,
+                override_active: before && foot,
+                speed: if before && !foot { 2.7 } else { 2.8 },
+                accel: if before && foot { 0. } else { plan },
+                measured_accel: car,
+                active: !(before && foot),
+                ..CruiseInput::default()
+            });
+            assert_eq!(jerk.carrot_cruise, if before { 0 } else { 2 });
+            jerk.carrot_accel
+        };
+        cycle(true);
+        (0..50).map(|_| cycle(false)).collect()
+    }
+
+    #[test]
+    fn carrot_cruise_starts_from_the_smaller_of_the_car_and_the_plan() {
+        let fade = |from: f64| {
+            (1..=50)
+                .map(|n| from - f64::from(n) * 0.01)
+                .collect::<Vec<_>>()
+        };
+        // A pull-away through 10 km/h (route 58): it fades with 1 m/s3, no cut to 0.
+        assert!(near(&starts(false, 1.62, 1.58), &fade(1.58)));
+        assert!(near(&starts(false, 1.2, 1.58), &fade(1.2)));
+        // A foot lifted at a push that panda would not let through: no more than the plan.
+        assert!(near(&starts(true, 0.7, 2.8), &fade(0.7)));
+        assert!(near(&starts(true, 2.5, 3.1), &fade(2.5)));
+        // A car that slows already goes on from there.
+        assert!(near(
+            &starts(true, 0.7, -0.3),
+            &[&fade(-0.3)[..20], &[-0.5; 30]].concat()
+        ));
     }
 }
