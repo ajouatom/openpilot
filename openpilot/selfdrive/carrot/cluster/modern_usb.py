@@ -198,6 +198,8 @@ def renderer_for(base, *, live=False):
                 for i in range(4):
                     self._rounded_rect(266 + i * 29, 428, 24, 14, 5, gap_color if i < state.cruise_gap else (82, 85, 87))
             self._draw_speed_sign(state)
+            if state.turn_guide is not None:
+                self._draw_turn_guide(*state.turn_guide)
             self._draw_signal_lamp(state.traffic_state)
             self._draw_ev_mode_indicator(state, center_x=right + 37, center_y=baseline - 45)
             rl.rl_push_matrix()
@@ -212,6 +214,57 @@ def renderer_for(base, *, live=False):
             if state.vehicle_navi_junction_badge:
                 self._draw_text_with_stroke(state.vehicle_navi_junction_badge, 850, badge_y + 37, 25, cr.VEHICLE_NAVI,
                                             INK, 2, anchor="center")
+
+        def _draw_turn_guide(self, turn, distance):
+            # Below the traffic light, above TPMS. Mirror the same geometry for left and right.
+            x, y = 1008, 208
+            side = -1 if turn in (1, 3) else 1
+
+            def point(dx, dy):
+                return rl.Vector2(x + side * dx, y + dy)
+
+            def symbol(width, pad, color):
+                ink = rl_color(color)
+
+                def line(a, b):
+                    self._draw_navi_round_line(point(*a), point(*b), width, color)
+
+                def arc(cx, cy, radius, start, end):
+                    rl.draw_ring(point(cx, cy), radius - width / 2, radius + width / 2, start, end, 24, ink)
+
+                def head(a, b, c):
+                    if side < 0:
+                        b, c = c, b
+                    rl.draw_triangle(point(*a), point(*b), point(*c), ink)
+
+                if turn in (1, 2):  # turn
+                    line((-22, 29), (-22, 1))
+                    arc(-4, 1, 18, 180 if side > 0 else 270, 270 if side > 0 else 360)
+                    line((-4, -17), (14, -17))
+                    head((44 + pad, -17), (10 - pad, -46 - pad), (10 - pad, 12 + pad))
+                elif turn in (3, 4):  # fork or exit
+                    line((-23, 30), (-23, 8))
+                    line((-23, 8), (13, -21))
+                    head((39 + pad, -43 - pad), (-9 - pad, -37 - pad), (34 + pad, 5 + pad))
+                elif turn == 5:  # roundabout, no exit number in carrotMan
+                    arc(0, -5, 24, 0, 360)
+                    for dx, dy in ((0, 1), (-1, 0), (0, -1), (1, 0)):
+                        line((24 * dx, -5 + 24 * dy), (36 * dx, -5 + 36 * dy))
+                elif turn == 7:  # U-turn
+                    line((23, 32), (23, -10))
+                    arc(0, -10, 23, 180, 360)
+                    line((-23, -10), (-23, 6))
+                    head((-23, 38 + pad), (1 + pad, 4 - pad), (-47 - pad, 4 - pad))
+                elif turn == 8:  # destination
+                    line((-24, 32), (-24, -37))
+                    head((35 + pad, -19), (-24 - pad, -44 - pad), (-24 - pad, 6 + pad))
+
+            if turn == 6:
+                self._type("TG", x, y, 64, WHITE, align=.5, heavy=True)
+            else:
+                symbol(21, 4, INK)
+                symbol(15, 0, WHITE)
+            self._type(self._format_navi_distance(distance), x, 288, 46, WHITE, align=.5, room=165)
 
         def _draw_speed_sign(self, state):
             cx, cy = 860, 61
