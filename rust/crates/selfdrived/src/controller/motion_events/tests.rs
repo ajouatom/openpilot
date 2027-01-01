@@ -335,6 +335,44 @@ fn system_ready_is_suppressed_in_replay_simulation_passive_and_no_entry() {
     }
 }
 
+#[test]
+fn brake_ends_when_its_sender_is_silent_and_never_before_its_two_seconds() {
+    let packet = |model: bool| {
+        let mut message = capnp::message::Builder::new_default();
+        let mut event = message.init_root::<log_capnp::event::Builder<'_>>();
+        event.set_valid(true);
+        if model {
+            let mut meta = event.init_model_v2().init_meta();
+            meta.set_hard_brake_predicted(true);
+        } else {
+            event.init_longitudinal_plan().set_fcw(true);
+        }
+        capnp::serialize::write_message_to_words(&message)
+    };
+    for model in [true, false] {
+        let (mut c, mut p, _, car) = fixture();
+        c.mode.simulation = true; // no GPS here
+        c.enabled = true;
+        let cs = car.get_root_as_reader::<car_state::Reader<'_>>().unwrap();
+        let mut state = following_state(0., 0., 0., 0.);
+        // Sent every 0.05 s for 1 s, then nothing.
+        let shown: Vec<bool> = (0..500)
+            .map(|tick| {
+                let sent = tick <= 100 && tick % 5 == 0;
+                let packets: Vec<_> = sent.then(|| packet(model)).into_iter().collect();
+                state.update(3. + f64::from(tick) * 0.01, &packets).unwrap();
+                c.events.clear();
+                c.motion_events(cs, &state, &mut p).unwrap();
+                c.update_alerts(cs, &state, &mut p).unwrap();
+                c.alerts.current().alert_type == "fcw/permanent"
+            })
+            .collect();
+        let end = shown.iter().rposition(|shown| *shown).unwrap();
+        assert!((200..=201).contains(&end), "model {model}: {end}");
+        assert!(shown[..end].iter().all(|shown| *shown));
+    }
+}
+
 fn following_state(request: f32, output: f32, wanted: f32, actual: f32) -> State {
     let names = [
         "modelV2",
