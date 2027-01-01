@@ -235,8 +235,8 @@ pub fn hud(data: &mut Values, i: &HudInput, display: &mut CcncDisplay) -> Result
     if ccnc.display {
         display.alerts(data, ccnc, i.enabled, i.frame)?;
     }
-    display.gap_popup(data, hdp, i.gap, i.frame)?;
     cluster_fields::driver_monitoring_alert(data, i.dm_alert, &stock)?;
+    display.gap_popup(data, ccnc, (hdp, i.main_enabled), i.gap, i.frame)?;
     // An unseen line is drawn as nothing (14), a dashed camera line dashed.
     let lane_display = ccnc.display && !ccnc.lane_wip_car;
     let mut seen = i.lane_visible;

@@ -105,6 +105,7 @@ pub struct CcncInput {
     pub traffic_state: i16,
     pub desired_distance: f64,
     pub alert_type: String,
+    pub visual_alert: bool,
     pub lat_hud: u8,
     /// laneLineProbs[1], [2] when the model has them.
     pub lane_probs: Option<[f64; 2]>,
@@ -113,6 +114,8 @@ pub struct CcncInput {
     /// The virtual gears are on (`virtual_shift`): no popup when the cruise goes on
     /// or off. It does so at every brake there, 92 times in 46 minutes (12-23).
     pub engine_mode: bool,
+    /// Tucson NX4: CCNC without HDP, shows the gap popup while cruise main is on.
+    pub gap_popup_without_hdp: bool,
 }
 
 /// The state carrot keeps on `create_ccnc_messages` and its helpers.
@@ -212,18 +215,37 @@ impl CcncDisplay {
 
     /// With HDP on, a gap change shows the stock "distance N" popup
     /// (ALERTS_3 7..10) for 2 s; an alert text beats it. Not gated.
+    /// The Tucson NX4 shows it without HDP while cruise main is on, and there
+    /// it yields to every other alert.
     pub fn gap_popup(
         &mut self,
         data: &mut Values,
-        hdp: bool,
+        input: &CcncInput,
+        (hdp, main_on): (bool, bool),
         bars: f64,
         frame: u32,
     ) -> Result<(), Error> {
-        if hdp && self.gap_bars.is_some_and(|previous| previous != bars) {
+        let valid = matches!(bars, 1. | 2. | 3. | 4.);
+        let without_hdp = !hdp && input.gap_popup_without_hdp;
+        // Without HDP an invalid reading is forgotten: the next one is a baseline.
+        let previous =
+            std::mem::replace(&mut self.gap_bars, (valid || !without_hdp).then_some(bars));
+        if without_hdp && !(main_on && valid) {
+            self.gap_popup_until = 0;
+            return Ok(());
+        }
+        if (hdp || without_hdp) && previous.is_some_and(|previous| previous != bars) {
             self.gap_popup_until = frame + 200;
         }
-        self.gap_bars = Some(bars);
+        let free = || {
+            !input.visual_alert
+                && alert_text(&input.alert_type).is_none()
+                && ["ALERTS_1", "ALERTS_2", "ALERTS_4", "ALERTS_5"]
+                    .iter()
+                    .all(|&field| data.get(field) == Some(&0.))
+        };
         if frame < self.gap_popup_until
+            && (!without_hdp || free())
             && super::wire::get(data, "ALERTS_3")? == 0.
             && (1. ..=4.).contains(&bars)
         {
@@ -295,6 +317,50 @@ mod tests {
             .iter()
             .map(|(k, v)| (std::sync::Arc::<str>::from(*k), *v))
             .collect()
+    }
+
+    #[test]
+    fn tucson_gap_popup_needs_main_on_and_yields_to_alerts() {
+        let mut d = CcncDisplay::default();
+        let tucson = CcncInput {
+            gap_popup_without_hdp: true,
+            ..CcncInput::default()
+        };
+        let mut show = |input: &CcncInput, main_on, bars, frame, alert2: f64| {
+            let mut data = values(&[
+                ("ALERTS_1", 0.),
+                ("ALERTS_2", alert2),
+                ("ALERTS_3", 0.),
+                ("ALERTS_4", 0.),
+                ("ALERTS_5", 0.),
+            ]);
+            d.gap_popup(&mut data, input, (false, main_on), bars, frame)
+                .unwrap();
+            data["ALERTS_3"]
+        };
+        assert_eq!(show(&tucson, true, 4., 0, 0.), 0.);
+        assert_eq!(show(&tucson, true, 3., 5, 0.), 9.);
+        assert_eq!(show(&tucson, true, 3., 10, 1.), 0.);
+        assert_eq!(show(&tucson, true, 3., 15, 0.), 9.);
+        assert_eq!(show(&tucson, true, 3., 205, 0.), 0.);
+        assert_eq!(show(&tucson, false, 2., 210, 0.), 0.);
+        assert_eq!(show(&tucson, true, 2., 215, 0.), 0.);
+        assert_eq!(show(&tucson, true, 0., 220, 0.), 0.);
+        assert_eq!(show(&tucson, true, 1., 225, 0.), 0.);
+        let warning = CcncInput {
+            visual_alert: true,
+            ..tucson.clone()
+        };
+        assert_eq!(show(&warning, true, 2., 230, 0.), 0.);
+        // Any other car still needs HDP.
+        let mut other = CcncDisplay::default();
+        for (bars, frame) in [(4., 0), (3., 5)] {
+            let mut data = values(&[("ALERTS_3", 0.)]);
+            other
+                .gap_popup(&mut data, &CcncInput::default(), (false, true), bars, frame)
+                .unwrap();
+            assert_eq!(data["ALERTS_3"], 0.);
+        }
     }
 
     #[test]

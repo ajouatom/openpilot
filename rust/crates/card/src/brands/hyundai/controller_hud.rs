@@ -68,6 +68,7 @@ pub fn input(
             traffic_background: true,
             traffic_state: hud.get_traffic_state(),
             desired_distance: f64::from(hud.get_desired_distance()),
+            visual_alert: hud.get_visual_alert()? != car_control::h_u_d_control::VisualAlert::None,
             alert_type: hud
                 .get_alert_type()
                 .ok()
@@ -78,6 +79,7 @@ pub fn input(
             lane_probs: model.lane_probs,
             non_dbc_car: super::ccnc_display::non_dbc_car(candidate),
             engine_mode: state.virtual_shift.active(),
+            gap_popup_without_hdp: candidate == "HYUNDAI_TUCSON_4TH_GEN",
             lane_wip_car: false,
         },
     })
