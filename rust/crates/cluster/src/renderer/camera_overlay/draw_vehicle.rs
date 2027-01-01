@@ -4,13 +4,15 @@ use super::{
 };
 use crate::{
     renderer::{
+        display::{display_speed, format_radar_distance, speed_unit},
         tokens::{CAMERA_OVERLAY_FRAME_ROUND_SEGMENTS, LEAD_ONE_DISTANCE_FONT_SIZE},
+        usb_drive::lead_text_color,
         with_alpha,
         world::{
-            camera_overlay_vehicle_coin_colors, helpers::Bounds, vehicle_has_lead_one_metrics,
-            MetricLabel, MetricLine,
+            camera_overlay_vehicle_coin_colors, camera_overlay_vehicle_is_stopped, helpers::Bounds,
+            radar_info_shows_vehicle, vehicle_has_lead_one_metrics, MetricLabel, MetricLine,
         },
-        ClusterUiRenderer, Error, Result,
+        ClusterUiRenderer, Error, Rect, Result,
     },
     scene::{
         math::{clamp, rgba_with_alpha},
@@ -46,6 +48,26 @@ impl ClusterUiRenderer {
             if emphasized { 3.5 } else { 3.0 },
             rgba_with_alpha(ring, 180. + 65. * confidence),
         )?;
+        if self.usb.active && vehicle_has_lead_one_metrics(vehicle) && !vehicle.cut_in {
+            let label = self.usb_lead_label(vehicle, info_mode, marker);
+            if let Some(label) = label {
+                if let Some(labels) = labels {
+                    labels.push(label);
+                } else {
+                    let dest = projection.dest;
+                    self.draw_vehicle_metric_labels(
+                        &[label],
+                        Some(Bounds::new(
+                            dest.x,
+                            dest.y,
+                            dest.x + dest.width,
+                            dest.y + dest.height,
+                        )),
+                    )?;
+                }
+            }
+            return Ok(());
+        }
         let text = vehicle_overlay_label(vehicle, info_mode, self.is_metric);
         if !text.is_empty() {
             let size = if vehicle_has_lead_one_metrics(vehicle) {
@@ -88,5 +110,43 @@ impl ClusterUiRenderer {
             }
         }
         Ok(())
+    }
+
+    /// Speed above and distance below the lead, coloured by how close it is.
+    fn usb_lead_label<'a>(
+        &self,
+        vehicle: &'a VehicleBox,
+        info_mode: i64,
+        marker: Rect,
+    ) -> Option<MetricLabel<'a>> {
+        let stopped = camera_overlay_vehicle_is_stopped(vehicle);
+        if !stopped && !radar_info_shows_vehicle(info_mode) {
+            return None;
+        }
+        let x = marker.x + marker.width * 0.5;
+        let mut lines = Vec::new();
+        if let Some(kph) = vehicle.absolute_speed_kph.filter(|_| !stopped) {
+            let speed = display_speed(kph, self.is_metric);
+            lines.push(MetricLine {
+                text: format!("{speed:.0} {}", speed_unit(self.is_metric)),
+                x,
+                y: marker.y - 24.,
+                size: 37.,
+            });
+        }
+        if let Some(distance) = vehicle.longitudinal_m {
+            lines.push(MetricLine {
+                text: format_radar_distance(distance, self.is_metric),
+                x,
+                y: marker.y + marker.height + 25.,
+                size: 39.,
+            });
+        }
+        (!lines.is_empty()).then(|| MetricLabel {
+            vehicle,
+            lines,
+            color: lead_text_color(vehicle, self.usb.ego_kph),
+            shadow_offset: 1.5,
+        })
     }
 }

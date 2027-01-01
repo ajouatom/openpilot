@@ -14,6 +14,8 @@ pub(super) struct Settings {
     pub memory: Option<Params>,
     pub egpu: bool,
     pub external_compute_label: String,
+    #[cfg(feature = "device")]
+    pub always_on_dm: bool,
     next_egpu: f64,
 }
 impl Settings {
@@ -23,6 +25,8 @@ impl Settings {
             memory,
             egpu: false,
             external_compute_label: String::new(),
+            #[cfg(feature = "device")]
+            always_on_dm: false,
             next_egpu: 0.0,
         }
     }
@@ -32,6 +36,7 @@ impl Settings {
             // The phone HUD is the external compute itself: no comma link files.
             #[cfg(feature = "device")]
             {
+                self.always_on_dm = self.persistent.get_bool("AlwaysOnDM").unwrap_or(false);
                 let saved = status::read_json(Path::new(status::LINK_STATUS));
                 let link = status::read_fresh(Path::new(status::LINK_STATUS), now);
                 let model = status::read_fresh(Path::new(status::MODEL_STATUS), now);

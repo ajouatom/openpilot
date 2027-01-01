@@ -176,5 +176,17 @@ pub struct ClusterUiState {
     pub recorded_cutin_active: bool,
     pub recorded_cutin_sound: bool,
     pub alert: Option<ClusterAlert>,
+    #[serde(default)]
+    pub usb: crate::models::UsbDriveInput,
 }
 mod defaults;
+
+impl ClusterUiState {
+    /// Older replay frames only carry lateral activation.
+    #[must_use]
+    pub fn path_driving(&self) -> bool {
+        self.usb
+            .path_engaged
+            .unwrap_or_else(|| self.lfa_active.unwrap_or(false))
+    }
+}

@@ -10,6 +10,7 @@ impl ClusterUiRenderer {
         clock: FrameClock,
         lights: Option<(bool, bool)>,
     ) -> Result<()> {
+        self.usb_drive_frame(state, clock.monotonic);
         // carrot c8454993d: onroad P/R screens replace the road view.
         if !self.draw_gear_screen(state)? {
             let lights =
@@ -95,7 +96,11 @@ impl ClusterUiRenderer {
         let mut add = |name: &str, elapsed: f64| samples.push((name.into(), elapsed));
         let callback: &mut dyn FnMut(&str, f64) = &mut add;
         let profile = self.profile_enabled.then_some(callback);
-        let scene = self.scene_cache.get(state, highlight, &theme, profile);
+        // The USB driving screen has its own path and no lit lane floor.
+        let usb = self.usb.active;
+        let scene = self
+            .scene_cache
+            .get(state, highlight && !usb, usb, &theme, profile);
         self.profile_add("render_world.build_scene", start);
         let start = self.profile_start();
         self.gfx.clear(theme.bg)?;

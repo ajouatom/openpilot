@@ -3,9 +3,9 @@ use super::{
     geometry::{road_world_x, strip_from_centerline},
     geometry_cache::GeometryCache,
     lines::{
-        longitudinal_render_distance_scale, model_line_lateral_at_forward,
+        longitudinal_render_distance_scale, marking_near_offset, model_line_lateral_at_forward,
         render_relative_forward_m_from_scene, render_scene_forward_m,
-        render_scene_forward_m_for_scale,
+        render_scene_forward_m_for_scale, strip_between_model_lines, ModelLine, ModelSpan,
     },
     math::{clamp, sample_range, smoothstep},
     Color, MeshStrip, PathBlocker, Vec3,
@@ -15,7 +15,7 @@ use crate::{
         ClusterTheme, AMBER, EGO_FORWARD_M, PATH_END_M, PATH_HEIGHT_M,
         PATH_LANE_CHANGE_CURVE_END_M, PATH_LANE_CHANGE_CURVE_START_M, PATH_START_M, RED,
     },
-    models::ClusterUiState,
+    models::{ClusterUiState, LaneMarking},
 };
 use num_traits::{AsPrimitive, ToPrimitive};
 use std::time::Instant;
@@ -235,6 +235,107 @@ pub fn model_path_metric_strips(state: &ClusterUiState, points: &[Vec3]) -> Vec<
     strips
 }
 
+/// The two lines the USB driving screen fills between while it follows them
+/// (carrot `usb_lane_edges`). Never a guessed lane during a crossing.
+#[must_use]
+pub fn usb_lane_edges(state: &ClusterUiState) -> Option<(&LaneMarking, &LaneMarking)> {
+    if !state.path_driving()
+        || !state.active_lane_line.unwrap_or(false)
+        || state.left_signal != state.right_signal
+        || matches!(state.lane_change_phase.as_str(), "changing" | "recentering")
+    {
+        return None;
+    }
+    let left = marking_near_offset(&state.lanes, -0.5)?;
+    let right = marking_near_offset(&state.lanes, 0.5)?;
+    (left.model_points.len().min(right.model_points.len()) >= 2).then_some((left, right))
+}
+
+/// C4 `PathSurface`: one band with two thin rails, or the fill between the
+/// followed lines.
+#[must_use]
+pub fn usb_path_strips(
+    cache: &mut GeometryCache,
+    state: &ClusterUiState,
+    lane_width: f64,
+    blockers: &[PathBlocker],
+    lane_edges: Option<(&LaneMarking, &LaneMarking)>,
+) -> Vec<MeshStrip> {
+    let points = path_points(state, lane_width, blockers);
+    let engaged = state.path_driving();
+    let [r, g, b] = if engaged {
+        [245, 138, 69]
+    } else {
+        [212, 207, 197]
+    };
+    let body_alpha = if engaged { 46 } else { 23 };
+    if let (Some((left, right)), Some(first), Some(last)) =
+        (lane_edges, points.first(), points.last())
+    {
+        let band = strip_between_model_lines(
+            &ModelLine {
+                points: &left.model_points,
+                shift: left.model_lateral_shift_m + 0.16,
+            },
+            &ModelLine {
+                points: &right.model_points,
+                shift: right.model_lateral_shift_m - 0.16,
+            },
+            &ModelSpan {
+                start: first.y,
+                end: last.y,
+                steps: u32::try_from(points.len().saturating_sub(1)).unwrap_or(1),
+                height: PATH_HEIGHT_M,
+                scale: longitudinal_render_distance_scale(state),
+                extend_before_model: false,
+            },
+            [r, g, b, 46],
+        );
+        if let Some(band) = band {
+            return vec![band];
+        }
+    }
+    let width = 2.0 * (1.22 / 3.0 + 0.5) * 0.98;
+    let mut strips = cache.planned_strips(
+        &points,
+        &[(width, [r, g, b, body_alpha], PATH_HEIGHT_M + 0.046)],
+    );
+    if let Some(body) = strips.first() {
+        let rail = [r, g, b, if engaged { 215 } else { 155 }];
+        let offset = body.x_offset_m;
+        let (left, right) = (body.left.clone(), body.right.clone());
+        for side in [left, right] {
+            let mut strip = strip_from_centerline(&side, 0.045, rail);
+            strip.x_offset_m = offset;
+            strips.push(strip);
+        }
+    }
+    strips
+}
+
+fn path_points(state: &ClusterUiState, lane_width: f64, blockers: &[PathBlocker]) -> Vec<Vec3> {
+    let points = model_path_centerline(state, lane_width, blockers);
+    if !points.is_empty() {
+        return points;
+    }
+    let end = planned_path_end_m(state, blockers);
+    sample_range(PATH_START_M, end, fallback_steps(end))
+        .into_iter()
+        .map(|forward| {
+            Vec3::new(
+                road_world_x(
+                    planned_path_lane_offset(state, forward),
+                    forward,
+                    state.steering,
+                    lane_width,
+                ),
+                forward,
+                PATH_HEIGHT_M,
+            )
+        })
+        .collect()
+}
+
 #[must_use]
 pub fn planned_path_strips(
     cache: &mut GeometryCache,
@@ -248,22 +349,7 @@ pub fn planned_path_strips(
     let mut points = model_path_centerline(state, lane_width, blockers);
     let model_driven = !points.is_empty();
     if points.is_empty() {
-        let end = planned_path_end_m(state, blockers);
-        points = sample_range(PATH_START_M, end, fallback_steps(end))
-            .into_iter()
-            .map(|forward| {
-                Vec3::new(
-                    road_world_x(
-                        planned_path_lane_offset(state, forward),
-                        forward,
-                        state.steering,
-                        lane_width,
-                    ),
-                    forward,
-                    PATH_HEIGHT_M,
-                )
-            })
-            .collect();
+        points = path_points(state, lane_width, blockers);
     }
     record(profile, "scene.build.planned_path.centerline", started);
     let started = Instant::now();

@@ -32,6 +32,7 @@ mod text;
 pub mod tokens;
 mod trip_cache;
 mod types;
+mod usb_drive;
 pub mod world;
 pub use assets::StaticImage;
 pub use core::{ClusterUiRenderer, StatsProvider};

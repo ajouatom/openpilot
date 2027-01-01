@@ -1,6 +1,7 @@
 mod debug;
 mod health;
 mod summary;
+mod usb_trip;
 
 use crate::renderer::{IntoColor, Rect};
 

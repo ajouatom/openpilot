@@ -136,6 +136,17 @@ pub fn screen_xy(
     scene_shift: f64,
     z_offset: f64,
 ) -> Option<Point> {
+    screen_xy_within(point, projection, scene_shift, z_offset, 60.)
+}
+/// [`screen_xy`] keeping points up to `margin` pixels outside the video.
+#[must_use]
+pub fn screen_xy_within(
+    point: Vec3,
+    projection: &CameraOverlayProjection,
+    scene_shift: f64,
+    z_offset: f64,
+    margin: f64,
+) -> Option<Point> {
     let forward = point.y - EGO_FORWARD_M;
     let left = -(point.x + scene_shift);
     let up = point.z + z_offset;
@@ -163,10 +174,10 @@ pub fn screen_xy(
         * (projection.focal_length * view_y / view_z + projection.camera_height * 0.5)
         + projection.video_ty;
     let dest = projection.dest;
-    if x < dest.x - 60.
-        || x > dest.x + dest.width + 60.
-        || y < dest.y - 60.
-        || y > dest.y + dest.height + 60.
+    if x < dest.x - margin
+        || x > dest.x + dest.width + margin
+        || y < dest.y - margin
+        || y > dest.y + dest.height + margin
     {
         return None;
     }

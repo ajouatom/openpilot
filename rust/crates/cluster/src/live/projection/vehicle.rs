@@ -58,6 +58,8 @@ impl Projection {
                 Some(usages.iter().sum::<f64>() / usages.len().to_f64().unwrap_or(1.0));
         }
         let temperatures = device.field("cpuTempC").numbers(64, -50.0, 200.0);
+        // The trip report keeps the last reading; only a current one is coloured.
+        self.state.usb.cpu_temp_current = !temperatures.is_empty();
         if let Some(value) = temperatures.into_iter().reduce(f64::max) {
             self.state.cpu_temp_c = Some(value);
         }

@@ -3,7 +3,7 @@ use super::{
     vehicle_has_lead_one_metrics,
 };
 use crate::{
-    renderer::{Anchor, ClusterUiRenderer, Error, Rect, Result},
+    renderer::{usb_drive::lead_text_color, Anchor, ClusterUiRenderer, Error, Rect, Result},
     scene::{math::clamp, VehicleBox},
 };
 #[derive(Clone, Debug)]
@@ -96,6 +96,29 @@ impl ClusterUiRenderer {
         labels: &[MetricLabel<'_>],
         bounds: Option<Bounds>,
     ) -> Result<()> {
+        // The USB driving screen stacks the lead's lines above the car, larger.
+        let restyled: Vec<MetricLabel<'_>>;
+        let labels = if self.usb.active && bounds.is_none() {
+            restyled = labels
+                .iter()
+                .cloned()
+                .map(|mut label| {
+                    if vehicle_has_lead_one_metrics(label.vehicle) && !label.vehicle.cut_in {
+                        label.color = lead_text_color(label.vehicle, self.usb.ego_kph);
+                        if let Some(last) = label.lines.last().map(|line| line.y) {
+                            for (line, above) in label.lines.iter_mut().zip([0., 40., 80.]) {
+                                line.size = 37.;
+                                line.y = last - 8. - above;
+                            }
+                        }
+                    }
+                    label
+                })
+                .collect();
+            &restyled
+        } else {
+            labels
+        };
         let mut lead = labels
             .iter()
             .find(|label| vehicle_has_lead_one_metrics(label.vehicle))

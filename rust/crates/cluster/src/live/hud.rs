@@ -11,7 +11,7 @@ struct Steering {
 }
 
 impl Input {
-    pub(super) fn hud(&self, state: &mut ClusterUiState, now: f64) -> Result<(), Error> {
+    pub(super) fn hud(&mut self, state: &mut ClusterUiState, now: f64) -> Result<(), Error> {
         state.onroad = self.onroad_state()?.unwrap_or(false);
         let car = self.data("carState")?;
         let controls = self.data("controlsState")?;
@@ -111,7 +111,7 @@ impl Input {
                 state.cruise_override_color_mode = i64::from(result.speed_color_mode);
             }
         }
-        Ok(())
+        self.usb_drive_inputs(state, now, connected)
     }
     fn carrot_cruise_color(&self, car: Data<'_>) -> Result<Option<[u8; 4]>, Error> {
         let live = |name| {

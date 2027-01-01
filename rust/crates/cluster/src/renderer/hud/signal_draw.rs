@@ -21,6 +21,10 @@ impl ClusterUiRenderer {
         show_inactive: bool,
         center_x_offset: f64,
     ) -> Result<()> {
+        // The USB driving screen lights the panel edges instead.
+        if self.usb.active {
+            return Ok(());
+        }
         if !lit && !show_inactive {
             return Ok(());
         }

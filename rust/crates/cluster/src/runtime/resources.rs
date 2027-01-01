@@ -112,6 +112,13 @@ impl Resources {
             println!("ClusterHudDebug=0 and IsOnroad=0; cluster HUD output remains off");
             return Err(Error::Stopped);
         }
+        // carrot main.py: the new driving screen for the outputs `usb` and `both`.
+        if matches!(
+            args.output,
+            crate::runtime_args::Output::Usb | crate::runtime_args::Output::Both
+        ) {
+            value.renderer.enable_usb_drive();
+        }
         value.input.start()?;
         value
             .renderer

@@ -4,7 +4,7 @@ use super::{
     geometry_cache::GeometryCache,
     lines::{lane_floor_strip, ModelSpan},
     math::rgba,
-    path::planned_path_strips,
+    path::{planned_path_strips, usb_lane_edges, usb_path_strips},
     profile::{record, ModelProfile, ProfileAdd},
     road_edges::{road_edge_strips, EdgeCaches, RoadEdgeCache},
     road_style::{bsd_lane_marking_offsets, lane_highlight_color, lane_marking_color_for_state},
@@ -15,12 +15,14 @@ use super::{
 };
 use crate::{
     config::{ClusterTheme, ROAD_FAR_M},
-    models::ClusterUiState,
+    models::{ClusterUiState, LaneMarking},
 };
 use std::time::Instant;
 
 #[derive(Default)]
 pub struct SceneBuilder {
+    /// Builds the direct-USB driving screen's path and lane fill.
+    pub usb_drive: bool,
     geometry: GeometryCache,
     styles: StyleCache,
     edges: RoadEdgeCache,
@@ -28,6 +30,7 @@ pub struct SceneBuilder {
 
 impl SceneBuilder {
     #[must_use]
+    #[allow(clippy::too_many_lines)] // the source builds one scene in one pass
     pub fn build(
         &mut self,
         input: &ClusterUiState,
@@ -66,6 +69,11 @@ impl SceneBuilder {
             .into_iter()
             .collect();
         record(&mut profile, "scene.build.highlight_lanes", started);
+        let mut highlight_lanes: Vec<MeshStrip> = highlight_lanes;
+        let locked = self.usb_drive.then(|| usb_lane_edges(&state)).flatten();
+        if let Some((left, right)) = locked {
+            highlight_lanes.extend(self.lane_lock_backing(&state, [left, right], &span, scale));
+        }
         let started = Instant::now();
         let lane_markings = self.lane_markings(&state, &span, scale, theme, &mut profile);
         record(&mut profile, "scene.build.lane_markings", started);
@@ -88,14 +96,24 @@ impl SceneBuilder {
         let road_edges = self.build_road_edges(&state, route_mode, &span, theme, &mut profile);
         record(&mut profile, "scene.build.road_edges", started);
         let started = Instant::now();
-        let planned_path = planned_path_strips(
-            &mut self.geometry,
-            &state,
-            width,
-            &vehicles.blockers,
-            theme,
-            &mut profile,
-        );
+        let planned_path = if self.usb_drive {
+            usb_path_strips(
+                &mut self.geometry,
+                &state,
+                width,
+                &vehicles.blockers,
+                locked,
+            )
+        } else {
+            planned_path_strips(
+                &mut self.geometry,
+                &state,
+                width,
+                &vehicles.blockers,
+                theme,
+                &mut profile,
+            )
+        };
         record(&mut profile, "scene.build.planned_path", started);
         let started = Instant::now();
         let hidden = marker_hidden_points(
@@ -136,6 +154,55 @@ impl SceneBuilder {
         scene
     }
 
+    fn lane_lock_backing(
+        &mut self,
+        state: &ClusterUiState,
+        markings: [&LaneMarking; 2],
+        span: &LaneSpan,
+        scale: f64,
+    ) -> Vec<MeshStrip> {
+        let [r, g, b] = if state.usb.brake_lights {
+            [240, 56, 78]
+        } else if state.usb.driver_override {
+            [243, 178, 133]
+        } else {
+            [245, 138, 69]
+        };
+        let mut strips = Vec::new();
+        for marking in markings {
+            #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+            let width = (marking.width as f64 * 1.75).round_ties_even() as i64;
+            let specs = [(width, [r, g, b, 235], 0.026)];
+            let model = ModelSpan {
+                start: span.start,
+                end: span.end,
+                steps: span.steps,
+                height: 0.0,
+                scale,
+                extend_before_model: true,
+            };
+            let Some(groups) = self.geometry.model_line_groups(
+                &marking.model_points,
+                &model,
+                &specs,
+                "solid",
+                &mut ModelProfile {
+                    callback: &mut None,
+                    prefix: "scene.lane_lock",
+                },
+            ) else {
+                continue;
+            };
+            let groups = self
+                .styles
+                .style(&groups, &specs, marking.model_lateral_shift_m);
+            if let Some(backing) = groups.first() {
+                strips.extend(backing.iter().cloned());
+            }
+        }
+        strips
+    }
+
     fn build_road_edges(
         &mut self,
         state: &ClusterUiState,
@@ -172,7 +239,12 @@ impl SceneBuilder {
         theme: &ClusterTheme,
         profile: &mut ProfileAdd<'_>,
     ) -> Vec<MeshStrip> {
-        let offsets = bsd_lane_marking_offsets(state);
+        // The USB driving screen shows the blind spot as edge lights instead.
+        let offsets = if self.usb_drive {
+            Vec::new()
+        } else {
+            bsd_lane_marking_offsets(state)
+        };
         let mut strips = Vec::new();
         let mut model_ms = 0.0;
         let mut offset_ms = 0.0;

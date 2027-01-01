@@ -10,6 +10,7 @@ mod profile;
 pub(crate) mod projection;
 mod route;
 mod state;
+mod usb_drive;
 use crate::models::{ClusterAlert, ClusterUiState, EnergyGaugeLabel};
 use num_traits::ToPrimitive;
 use openpilot_cereal::log_capnp::event;
@@ -85,18 +86,29 @@ pub struct Input {
     route: route::Route,
     media: Option<crate::media::MediaInput>,
     profile: profile::Profile,
+    #[cfg(feature = "device")]
+    driver: usb_drive::Watch,
 }
 
 impl Input {
     /// # Errors
     /// Returns runtime subscription or clock failure.
     pub fn new(include_can: bool, timeout_ms: u64) -> Result<Self, Error> {
-        Self::open(include_can, timeout_ms, monotonic()?, Mode::Runtime)
+        Self::open(include_can, timeout_ms, monotonic()?, Mode::Runtime, false)
+    }
+    /// [`Self::new`] for a HUD on the comma's own USB port, which also shows
+    /// the GPS fix and the driver's eyes.
+    ///
+    /// # Errors
+    /// Returns runtime subscription or clock failure.
+    #[cfg(feature = "device")]
+    pub fn for_usb_drive(include_can: bool, timeout_ms: u64) -> Result<Self, Error> {
+        Self::open(include_can, timeout_ms, monotonic()?, Mode::Runtime, true)
     }
     /// # Errors
     /// Returns isolated subscription initialization failure.
     pub fn isolated(include_can: bool, timeout_ms: u64, started: f64) -> Result<Self, Error> {
-        Self::open(include_can, timeout_ms, started, Mode::Isolated)
+        Self::open(include_can, timeout_ms, started, Mode::Isolated, false)
     }
     /// No transport and no local Params/media: the caller mirrors remote
     /// services into `subscriber.state` (the Jetlink phone HUD).
@@ -104,10 +116,23 @@ impl Input {
     /// # Errors
     /// Returns subscription state initialization failure.
     pub fn detached(started: f64) -> Result<Self, Error> {
-        Self::open(false, 0, started, Mode::Detached)
+        Self::open(false, 0, started, Mode::Detached, false)
     }
-    fn open(include_can: bool, timeout_ms: u64, started: f64, mode: Mode) -> Result<Self, Error> {
+    fn open(
+        include_can: bool,
+        timeout_ms: u64,
+        started: f64,
+        mode: Mode,
+        usb_drive: bool,
+    ) -> Result<Self, Error> {
         let mut services = SERVICES.to_vec();
+        #[cfg(feature = "device")]
+        if usb_drive {
+            services.push(usb_drive::GPS);
+            services.extend(usb_drive::DRIVER);
+        }
+        #[cfg(not(feature = "device"))]
+        let _ = usb_drive;
         if include_can {
             services.extend(["can", "sendcan"]);
         }
@@ -132,6 +157,8 @@ impl Input {
             route: route::Route::default(),
             media: None,
             profile: profile::Profile::default(),
+            #[cfg(feature = "device")]
+            driver: usb_drive::Watch::default(),
         };
         if mode == Mode::Runtime {
             match crate::media::MediaInput::new() {

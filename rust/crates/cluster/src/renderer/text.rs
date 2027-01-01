@@ -52,6 +52,9 @@ impl TextCachePolicy {
 
 impl ClusterUiRenderer {
     pub(super) fn font_for_text(&self, text: &str) -> u32 {
+        if let Some(font) = self.usb_font(text) {
+            return font;
+        }
         if text.is_ascii() {
             self.font
         } else {

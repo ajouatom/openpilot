@@ -67,6 +67,14 @@ pub fn carrot(
     );
     carrot.set_x_spd_limit(integer(state.nav.speed_limit)?);
     carrot.set_x_spd_dist(integer(state.nav.speed_distance)?);
+    // x_spd_limit includes the user's control margin: never the posted limit.
+    if matches!(state.nav.speed_type, 0 | 1 | 7 | 8 | 75 | 76)
+        && state.nav.speed_distance > 0.
+        && state.nav.sdi_limit > 0.
+        && state.nav.sdi_limit <= 300.
+    {
+        carrot.set_x_spd_posted_kph(integer(state.nav.sdi_limit)?.try_into().unwrap_or(0));
+    }
     carrot.set_x_spd_count_down(
         i32::try_from(state.speed.left_speed_seconds)
             .map_err(|_| Error::Contract("speed countdown Int32"))?,

@@ -71,6 +71,7 @@ struct CarrotMan @0x81c2f05a394cf4af {
 	externalRouteActive @53 : Bool; # connected Carrot TBT/route owner; excludes Waze speed-only input
 	vehicleNaviAtcActive @54 : Bool; # current ATC guidance comes from stock navigation (joongyu01 @43)
 	externalNavigationConnected @55 : Bool; # includes idle apps and Waze, independent of junction display (joongyu01 @44)
+	xSpdPostedKph @56 :UInt16; # posted SDI speed before the control margin, 0 if unavailable (wip @44)
 }
 
 struct CarrotNaviState @0xaedffd8f31e7b55d {

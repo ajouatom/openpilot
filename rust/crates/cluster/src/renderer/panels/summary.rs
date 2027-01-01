@@ -57,6 +57,9 @@ impl ClusterUiRenderer {
     /// # Errors
     /// Returns invalid duration or native drawing and font resource errors.
     pub fn draw_trip_report_panel_contents(&mut self, state: &ClusterUiState) -> Result<()> {
+        if self.usb.active {
+            return self.draw_usb_trip_report(state);
+        }
         let default = TripReportState::default();
         let report = state.trip_report.as_ref().unwrap_or(&default);
         let system_info = self.stats.sample(self.started.elapsed().as_secs_f64());
@@ -276,7 +279,7 @@ impl ClusterUiRenderer {
     }
 }
 
-fn trip_format_time(duration: f64) -> Result<String> {
+pub(super) fn trip_format_time(duration: f64) -> Result<String> {
     if !duration.is_finite() {
         return Err(Error::Contract("trip duration is not finite"));
     }
