@@ -77,13 +77,17 @@ fn text(value: &Value) -> Option<String> {
     (!short.is_empty()).then_some(short)
 }
 
-/// `(coreml|ane|ane-whole)-Apple[ _-]<family><n>[ _-](Pro|Max|Ultra)`
+/// `(coreml|ane|ane-whole|ane-both)-Apple[ _-]<family><n>[ _-](Pro|Max|Ultra)`
 fn apple(device: &str, families: &[char]) -> bool {
     let device = device.to_ascii_lowercase();
-    let Some(rest) = ["coreml-apple", "ane-whole-apple", "ane-apple"]
-        .iter()
-        .find_map(|prefix| device.strip_prefix(prefix))
-    else {
+    let Some(rest) = [
+        "coreml-apple",
+        "ane-whole-apple",
+        "ane-both-apple",
+        "ane-apple",
+    ]
+    .iter()
+    .find_map(|prefix| device.strip_prefix(prefix)) else {
         return false;
     };
     let separator = |c| matches!(c, ' ' | '_' | '-');
@@ -412,6 +416,8 @@ mod tests {
         assert_eq!(label("usb", mac.clone()), Host::Mac);
         assert_eq!(label("auto", mac.clone()), Host::Mac);
         assert_eq!(label("ios", mac), Host::Ios);
+        let engine = json!({"protocol": 3, "backend": "ort", "device": "ane-both-Apple_A18_Pro"});
+        assert_eq!(label("ios", engine), Host::Ios);
         let phone = json!({"protocol": 3, "backend": "litert", "device": "htp-SM8750"});
         assert_eq!(label("auto", phone.clone()), Host::Android);
         assert_eq!(label("android", phone.clone()), Host::Android);

@@ -193,7 +193,7 @@ fn is_android(peer: &Value, app: bool) -> bool {
 fn is_apple(device: &str, families: &str) -> bool {
     let device = device.to_lowercase();
     let separated = |rest: &str| rest.strip_prefix([' ', '_', '-']).map(str::to_owned);
-    let chip = ["coreml", "ane-whole", "ane"]
+    let chip = ["coreml", "ane-whole", "ane-both", "ane"]
         .iter()
         .find_map(|engine| device.strip_prefix(engine)?.strip_prefix("-apple"))
         .and_then(separated);
@@ -258,6 +258,7 @@ mod tests {
         let app = |backend: &str, device: &str| json!({"protocol": 3, "backend": backend, "device": device});
         assert_eq!(named("usb", app("ort", "coreml-Apple M3 Pro")), "MAC");
         assert_eq!(named("ios", app("ort", "ane-whole-Apple A17")), "iOS");
+        assert_eq!(named("ios", app("ort", "ane-both-Apple_A18_Pro")), "iOS");
         assert_eq!(named("android", app("litert", "htp-SM8650")), "Android");
         assert_eq!(named("auto", app("ort", "gpu-Adreno_750")), "Android");
         assert_eq!(named("usb", json!({"backend": "trt", "device": "AGX Orin"})), "jetSON");

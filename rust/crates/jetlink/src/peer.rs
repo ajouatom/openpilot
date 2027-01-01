@@ -50,3 +50,16 @@ pub fn classify(peer: &Value, path: &str) -> Option<Kind> {
         None
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn neural_engine_only_is_an_apple_app() {
+        for device in ["ane-both-Apple_A18_Pro", "ane-both-Apple_M4"] {
+            let peer = serde_json::json!({"protocol": 3, "backend": "ort", "device": device});
+            assert_eq!(classify(&peer, "tcp"), Some(Kind::Ios), "{device}");
+        }
+    }
+}
