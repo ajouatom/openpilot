@@ -183,7 +183,7 @@ function assertModelCard(editor) {
   assert.ok(metadata.sections[0].items.includes('Does not stop for walkers'));
   assert.match(card.querySelector('summary').textContent, /Training changes/);
   assert.equal(card.children.length, 2);
-  assert.match(card.children[1].textContent, /two new rounds of simulator training/);
+  assert.match(card.children[1].textContent, /three rounds of simulator training/);
   assert.match(card.children[1].textContent, /Parallax without a map/);
   assert.ok(editor.children.some(e => e.textContent?.includes('wrong lane')));
   assert.ok(editor.children.some(e => e.textContent?.includes('pedestrians')));

@@ -2,6 +2,12 @@
 
 공개 브랜치 [`carrot-wip`](https://github.com/ajouatom/openpilot/commits/carrot-wip/)에서 사용자가 체감할 만한 변경을 최신순으로 정리합니다. 날짜는 한국 시간 기준입니다.
 
+## 2027년 1월 2일
+
+### Jetson Parallax V4.4.8
+- Springbock과 NOO v8에서 [Parallax](openpilot/selfdrive/modeld/parallax/README.md)를 업데이트했습니다. comma가 시뮬레이터의 조향 인계 오류를 고친 뒤 세 차례 추가 학습한 모델입니다. 조향과 가감속 예측이 달라질 수 있습니다.
+- 주차 후 콤마와 Jetson을 모두 업데이트하고 재시작하세요. 적색 신호에서 일찍 출발하거나 보행자 앞에서 멈추지 않을 수 있어 운전자가 직접 제어할 준비가 필요합니다.
+
 ## 2027년 1월 1일
 
 ### Jetson Parallax V4.4.7
