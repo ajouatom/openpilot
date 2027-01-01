@@ -97,21 +97,21 @@ pub fn run(
             ),
         )?;
     }
-    params.put(
+    let status = usb_selection::Status::new(params.clone());
+    status.put(
         "InternalDrivingModelStatus",
         serde_json::json!({
             "selected": wanted.id,
             "running": runtime.model_id(),
             "error": selection_error,
         })
-        .to_string()
-        .as_bytes(),
-    )?;
+        .to_string(),
+    );
     let camera = [
         u32::try_from(layout.width).map_err(|_| Error::Contract("camera width"))?,
         u32::try_from(layout.height).map_err(|_| Error::Contract("camera height"))?,
     ];
-    let usb_discovery = usb_selection::monitor(usb_config, params.clone(), camera)
+    let usb_discovery = usb_selection::monitor(usb_config, params.clone(), status.clone(), camera)
         .map_err(|error| eprintln!("eGPU discovery unavailable: {error}"))
         .ok();
     let mut recovery = None;
@@ -203,7 +203,6 @@ pub fn run(
     let mut navigation_input = openpilot_driving_modeld::navigation::NavigationInput::default();
     let mut external =
         openpilot_jetlink::runtime::Runtime::new(Path::new("/dev/shm/carrot-jetlink.sock"))?;
-    let mut external_stored = None;
     let mut parallax = parallax::Parallax::default();
     let mut external_display = jetlink::ModelStatusWriter::new(std::path::Path::new(
         openpilot_jetlink::status::MODEL_STATUS,
@@ -419,7 +418,6 @@ pub fn run(
                     .map_err(|error| openpilot_jetlink::Error::Native(error.to_string()))
             },
         );
-        jetlink::persist(&params, &mut external_stored, &external.status)?;
         // carrot's JoiningModel.run: a frame the peer model answers is not also
         // run on the internal model. The internal model's history goes stale
         // meanwhile and is cleared before its next run.
@@ -474,7 +472,7 @@ pub fn run(
                         recovery = None;
                     }
                 }
-                usb_selection::fail(&params)?;
+                status.fail();
                 runtime.disable_usb();
                 runtime.reset_internal_after_usb()?;
                 drops.reset_warmup();
@@ -503,13 +501,12 @@ pub fn run(
                 external.count_native_output();
             }
         }
-        jetlink::persist(&params, &mut external_stored, &external.status)?;
         external_display.update_selected(
             &external.status,
             &external.detail,
             openpilot_jetlink::now_ns() as f64 / 1e9,
             external.selected_sha(),
-        )?;
+        );
         let model_execution_time = start.elapsed().as_secs_f64();
         let inference_finished = process::monotonic();
         let inference_cpu_ms = (thread_cpu() - inference_cpu_start) * 1000.0;
@@ -628,7 +625,6 @@ pub fn run(
                 // Never smooth the next action against a rejected model frame.
                 state.previous_action = previous_action;
             }
-            jetlink::persist(&params, &mut external_stored, &external.status)?;
             jetlink::publication(&mut messages, &external.status, fresh)?;
             publishers.send(
                 "modelV2",
@@ -675,7 +671,7 @@ pub fn run(
                 );
             }
             if usb_first_publication && runtime.uses_usb() {
-                usb_selection::published(&params)?;
+                status.published();
                 usb_first_publication = false;
             }
         }
@@ -725,8 +721,8 @@ pub fn run(
                     Ok(Some(model)) => {
                         runtime.enable_usb(model);
                         usb_first_publication = true;
-                        params.put_bool("UsbGpuStartupFailed", false)?;
-                        params.put_bool("UsbGpuLoading", true)?;
+                        status.flag("UsbGpuStartupFailed", false);
+                        status.flag("UsbGpuLoading", true);
                         drops.reset_warmup();
                     }
                     Ok(None) if previous != active_recovery.policy.state => {
@@ -742,16 +738,14 @@ pub fn run(
                             ),
                         )?;
                         match active_recovery.policy.state {
-                            State::Recovering | State::Ready => {
-                                params.put_bool("UsbGpuLoading", true)?
-                            }
-                            State::Stopped => usb_selection::fail(&params)?,
-                            _ => params.put_bool("UsbGpuLoading", false)?,
+                            State::Recovering | State::Ready => status.flag("UsbGpuLoading", true),
+                            State::Stopped => status.fail(),
+                            _ => status.flag("UsbGpuLoading", false),
                         }
                     }
                     Ok(None) => {}
                     Err(error) => {
-                        usb_selection::fail(&params)?;
+                        status.fail();
                         eprintln!("eGPU recovery disabled; retaining internal model: {error}");
                         recovery = None;
                     }

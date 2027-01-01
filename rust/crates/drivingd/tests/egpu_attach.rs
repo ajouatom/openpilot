@@ -152,6 +152,8 @@ fn drive(recovery: &mut Recovery, limit: f64, frame: impl Fn(f64) -> Frame) -> b
 fn a_first_load_is_used_like_on_carrot_wip() {
     // C3X on the AMD warp takes 51 ms a frame, a small core more: carrot uses it.
     let rig = Rig::new(&[("frame_s", "0.08")]);
+    // The file for the screen cannot be written: no reason to do without it.
+    fs::create_dir(rig.root.path().join("status.json")).unwrap();
     let mut recovery = rig.recovery();
     assert!(
         drive(&mut recovery, 20., |_| GOOD),
