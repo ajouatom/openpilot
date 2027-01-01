@@ -18,8 +18,6 @@ fn fixture() -> PathBuf {
     let dir = root.join("d");
     fs::create_dir_all(&dir).unwrap();
     for (key, value) in [
-        ("IsOffroad", "1"),
-        ("IsOnroad", "0"),
         ("CarName", "KIA EXAMPLE"),
         (LIGHT, "37"),
         (VOLUME, "20"),
@@ -252,35 +250,16 @@ async fn default_application_requires_a_profile_trial_and_current_vehicle() {
 }
 
 #[tokio::test]
-async fn the_default_profile_follows_the_rules_of_the_reset() {
+async fn the_default_profile_leaves_what_the_reset_leaves() {
     let root = fixture();
-    let param = |name: &str| root.join("d").join(name);
     for (key, value) in [("UseWideCamera", "0"), ("HardwareC3xLite", "1")] {
-        fs::write(param(key), value).unwrap();
+        fs::write(root.join("d").join(key), value).unwrap();
     }
-    let app = host(&root, trial(&root));
-    let create = json!({"action":"create","name":"Day"});
-    let saved = send(
-        &app,
-        post(PROFILES, &index(&app).await, create),
-        StatusCode::OK,
-    )
-    .await;
-    let id = saved["profiles"][1]["id"].as_str().unwrap();
-    // A camera or a buzzer the driver set up for this device stays.
-    let default = preview(&app, "__default").await;
+    let default = preview(&host(&root, trial(&root)), "__default").await;
     assert_eq!(default["values"][LIGHT], 100);
     for key in ["UseWideCamera", "HardwareC3xLite"] {
         assert!(default["values"].get(key).is_none(), "{key}");
     }
-    fs::write(param("IsOnroad"), "1").unwrap();
-    send(&app, apply(&default, &[LIGHT]), StatusCode::CONFLICT).await;
-    assert_eq!(fs::read(param(LIGHT)).unwrap(), b"37");
-    // The driver's own profiles are still for the road.
-    fs::write(param(LIGHT), "50").unwrap();
-    let day = preview(&app, id).await;
-    send(&app, apply(&day, &[LIGHT]), StatusCode::OK).await;
-    assert_eq!(fs::read(param(LIGHT)).unwrap(), b"37");
     fs::remove_dir_all(root).unwrap();
 }
 

@@ -277,10 +277,6 @@ impl<'a> Profiles<'a> {
         // like backup restore. The profile store remains locked throughout.
         let batch = SettingsBatch::open(root, prefix).map_err(|_| Unavailable)?;
         let (writer, prepared) = batch.prepare_profile(&targets).map_err(|_| Unavailable)?;
-        // The built-in profile is the full reset by another door.
-        if detail.id == DEFAULT_ID && !writer.params().offroad() {
-            return Err(Conflict);
-        }
         let live = Profiles::load(self.files, writer.params())?;
         let outcome = live.publish(&patch.expected_revision, &targets, observer, || {
             prepared.publish(&writer).is_ok()

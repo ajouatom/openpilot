@@ -240,8 +240,6 @@ export async function verifyPower(root, host) {
       assert.equal((await api(path, 'POST', body, 400)).code, 'INVALID_REQUEST');
     }
     await checkCleanup(root, api);
-    writeFileSync(param('IsOffroad'), '1');
-    writeFileSync(param('IsOnroad'), '0');
     await checkDefaults(param, api);
     await checkCompile(root, param, api);
     await checkRequests(root, param, api);

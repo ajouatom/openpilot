@@ -12,6 +12,15 @@ const LIMIT: u64 = 64 * 1024;
 const MAX_ENTRIES: usize = 4096;
 const MAX_DEPTH: usize = 16;
 
+fn offroad(params: &Params) -> bool {
+    params
+        .setting_with_version("IsOffroad")
+        .is_ok_and(|(v, _)| v == "1")
+        && params
+            .setting_with_version("IsOnroad")
+            .is_ok_and(|(v, _)| v == "0")
+}
+
 fn try_lock(directory: &Directory, name: &str) -> Result<Option<File>, ReadError> {
     let file = lock_file(directory, name)?;
     match lock_exclusive(&file, Duration::ZERO) {
@@ -61,7 +70,7 @@ impl ModelFiles {
     /// Return the number of retired IDs whose local cache or pending queue
     /// changed. Never block launch, selection or a Jetlink exchange on a tick.
     pub fn reconcile_retired(&self, params: &Params) -> Result<usize, ReadError> {
-        if !params.offroad() {
+        if !offroad(params) {
             return Ok(0);
         }
         let cache = match Directory::open(&self.models) {
@@ -80,7 +89,7 @@ impl ModelFiles {
         let Some(_delivery) = try_lock(&tmp, "big_model_update.lock")? else {
             return Ok(0);
         };
-        if !params.offroad() {
+        if !offroad(params) {
             return Ok(0);
         }
 
@@ -120,7 +129,7 @@ impl ModelFiles {
             if !entry.retired || prefixes.contains(&sha[..16]) {
                 continue;
             }
-            if !params.offroad() {
+            if !offroad(params) {
                 break;
             }
             let name = entry.egpu.cache_filename();
@@ -140,7 +149,7 @@ impl ModelFiles {
                 continue;
             }
             // Directory traversal and sync can span an ignition transition.
-            if !params.offroad() {
+            if !offroad(params) {
                 break;
             }
             if let Some((parent, tree)) = plan.compiled {

@@ -832,7 +832,6 @@ window.CarrotTranslations.register("en", {
     setting_reset_defaults_confirm: "Reset all settings to defaults?",
     setting_reset_defaults_done: "Settings reset complete",
     setting_reset_defaults_failed: "Settings reset failed",
-    setting_reset_defaults_offroad: "Turn the car off, then reset.",
     setting_reset_default: "Default",
     setting_reset_default_aria: "Reset to default",
     setting_reset_default_title: "Reset to default",

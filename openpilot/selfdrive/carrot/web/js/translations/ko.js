@@ -867,7 +867,6 @@ window.CarrotTranslations.register("ko", {
     setting_reset_defaults_confirm: "전체 설정을 기본값으로 초기화할까요?",
     setting_reset_defaults_done: "설정 초기화 성공",
     setting_reset_defaults_failed: "설정 초기화 실패",
-    setting_reset_defaults_offroad: "시동을 끄고 초기화하세요.",
     setting_reset_default: "기본값",
     setting_reset_default_aria: "기본값으로 되돌리기",
     setting_reset_default_title: "기본값 복원",

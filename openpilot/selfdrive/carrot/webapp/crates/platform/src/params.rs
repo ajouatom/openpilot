@@ -206,15 +206,6 @@ impl Params {
         Ok((text, tag))
     }
 
-    /// The manager says that the car is off. Unknown is not off.
-    pub fn offroad(&self) -> bool {
-        let is = |name, value| {
-            self.setting_with_version(name)
-                .is_ok_and(|(v, _)| v == value)
-        };
-        is("IsOffroad", "1") && is("IsOnroad", "0")
-    }
-
     /// Callers select keys from the settings catalog. Never substitute a catalog default.
     pub fn setting_int(&self, name: &str) -> Result<i64, ReadError> {
         let bytes = self.value(name, MAX_SETTING_INT)?;

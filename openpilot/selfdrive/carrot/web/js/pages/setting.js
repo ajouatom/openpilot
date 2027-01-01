@@ -2391,9 +2391,7 @@ if (btnSettingFabResetDefaults) {
         payload.message || "Settings reset complete"
       ));
     } catch (e) {
-      showAppToast(e?.status === 409
-        ? getUIText("setting_reset_defaults_offroad", "Turn the car off, then reset.")
-        : getUIText("setting_reset_defaults_failed", "Settings reset failed"), { tone: "error" });
+      showAppToast(getUIText("setting_reset_defaults_failed", "Settings reset failed"), { tone: "error" });
     } finally {
       btnSettingFabResetDefaults.disabled = false;
     }
