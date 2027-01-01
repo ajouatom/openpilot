@@ -135,8 +135,9 @@ impl Pull {
             )?;
             return Ok(unchanged());
         }
-        // Prepare the exact target and native package together. The active
-        // source and installed package remain the old pair until normal boot.
+        // A packaged runtime prepares the target beside the active source until
+        // the next boot; on a comma that compiles, the helper is
+        // device_stage_update.sh and HEAD is the target already.
         let (stage_rc, stage_out) = if old_head == target {
             (0, String::new())
         } else {
@@ -152,7 +153,7 @@ impl Pull {
             return Ok(unchanged());
         }
         let (code, output) = commands.run(&["rev-parse", "HEAD"], INFO_TIMEOUT).await?;
-        if code != 0 || output.trim() != old_head {
+        if code != 0 || ![old_head, target].contains(&output.trim()) {
             self.error(
                 "active_source_changed",
                 fail(
@@ -217,5 +218,90 @@ impl Pull {
             println!("[auto_update] notify skipped: {error}");
         }
         Ok((true, true, new_head.into()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        git_state::Time,
+        git_status::tests::{commit, process_child_binary, run_git, server_and_device},
+    };
+    use std::{os::unix::fs::PermissionsExt, sync::Mutex};
+
+    /// The helper of a comma that compiles moves HEAD at once, that of a
+    /// packaged runtime only prepares. `--stage-update` runs one of the two.
+    #[tokio::test]
+    async fn an_update_is_a_success_whether_or_not_the_helper_moved_head() {
+        let launcher = process_child_binary();
+        if !launcher.is_file() {
+            return;
+        }
+        let helper = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tools/device_stage_update.sh");
+        let other = "#!/bin/sh\ncd \"$3\" && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m other\n";
+        for (script, success) in [
+            (std::fs::read_to_string(helper).unwrap(), true),
+            ("#!/bin/sh\n".to_owned(), true),
+            (other.to_owned(), false),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let (server, device) = server_and_device(root.path());
+            commit(&server, "two");
+            run_git(&device, &["fetch", "--depth=1", "origin", "main"]);
+            let installer = device.join("rust/bin/openpilot-runtime-install");
+            std::fs::create_dir_all(installer.parent().unwrap()).unwrap();
+            std::fs::write(&installer, script).unwrap();
+            std::fs::set_permissions(&installer, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let target = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&server)
+                .args(["rev-parse", "HEAD"])
+                .output()
+                .unwrap();
+            let target = String::from_utf8(target.stdout).unwrap().trim().to_owned();
+            let alerts = Arc::new(Mutex::new(Vec::new()));
+            let seen = Arc::clone(&alerts);
+            let store = Arc::new(Store::new(root.path().join("state")));
+            let pull = Pull::new(
+                git_status::Repository {
+                    directory: device.clone(),
+                    lock: root.path().join("repo.lock"),
+                    launcher: launcher.clone(),
+                },
+                Arc::clone(&store),
+                Effects {
+                    clock: Arc::new(|| Time {
+                        seconds: Value::integer(1),
+                        nanoseconds: Value::integer(1),
+                    }),
+                    alert: Arc::new(move |show, _| {
+                        seen.lock().unwrap().push(show);
+                        Ok(())
+                    }),
+                    notify: Arc::new(|_| Box::pin(async { Ok(()) })),
+                },
+            );
+            let (_keep, stopped) = watch::channel(false);
+            let result = pull
+                .run(Attempt {
+                    target: &target,
+                    lock: Arc::new(File::create(root.path().join("repo.lock")).unwrap()),
+                    stopped,
+                })
+                .await
+                .unwrap();
+            let state = store.auto_update();
+            if success {
+                assert_eq!(result, (true, true, target));
+                assert!(state.get("status").text_eq("updated"));
+                assert_eq!(*alerts.lock().unwrap(), [false]);
+            } else {
+                assert_eq!(result, (false, false, String::new()));
+                assert!(state.get("error_code").text_eq("active_source_changed"));
+                assert_eq!(*alerts.lock().unwrap(), [true]);
+            }
+        }
     }
 }
