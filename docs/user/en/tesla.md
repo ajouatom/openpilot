@@ -16,11 +16,27 @@ The former behavior could repeatedly report `0x39D IBST_status not valid` and ma
 > This change does not alter how braking is commanded. It standardizes the CAN source used to detect the driver's brake input.
 
 <a id="automatic-cruise-speed"></a>
+## Ring speed and factory controls
+
+On Model 3/Y, these options default off and require a full restart. `TeslaSpeedSync` requires alpha longitudinal, Vehicle CAN (both 0x3DF and 0x3C2), matching display units and updated Panda firmware. Map the ring to RES/+ and SET/−. While moving with longitudinal control engaged, a short action requests one display unit; a long action requests the next five-unit mark. It cannot engage cruise. Carrot follows native feedback, including manual changes, rather than a predicted speed. This replaces DAS wheel adjustment and local/voice speed selection. A missing UI response permits one wheel fallback after one second; manual input or invalid data cancels pending work. Verify actual speed yourself.
+
+With sync selected, the Carrot status line (`carState.logCarrot`) reports startup requirements, queued requests, waiting for dashboard (DI) feedback, interruptions and timeouts. A DI change is a reported set speed, not measured road speed or proof that the ring caused it.
+
+`TeslaDashSpeed` learns display overread in ten steady-speed bands with alpha longitudinal. It can only lower the unmodified cruise target.
+
+In Drive with Vehicle CAN, assign each right-wheel direction separately: release before 0.6 s for `TeslaWheelLeftTap` or `TeslaWheelRightTap`. `TeslaWheelLeftHold` and `TeslaWheelRightHold` default to the shared `TeslaWheelHoldAction` at 0.6 s; override either side with Off, a same-side lane request, gap cycle or CarrotCruise. Lane requests require active steering assistance and normal checks. Gap and CarrotCruise require active controls.
+
+`TeslaStalkHalfTap` and `TeslaStalkFullTap` can cycle the gap or select CarrotCruise after cruise has been active for 0.5 s. Release before 0.6 s; the deepest down detent counts. `TeslaStalkHoldAction` applies only to holding the first detent for 0.6 s: Always Lateral, previously confirmed Experimental Mode with OP longitudinal, or CarrotCruise. Factory actions are not suppressed. The three-finger shortcut is unchanged. These options have not been road validated.
+
+`TeslaBlindspotAlert` adds a low-priority visual and audible advisory in Drive when one indicator is on and that side reports a blind spot. Select steering assistance only or include manual driving. `TeslaBlindspotMuteStopped` suppresses only this extra advisory when stopped or below 0.5 m/s. It does not change lane checks or existing warnings. Silence never indicates a clear lane.
+
 ## Automatic cruise set speed
 
-On supported Tesla vehicles with the additional vehicle CAN bus connected and detected, enabling **alpha longitudinal** (`AlphaLongitudinalEnabled`) also enables automatic cruise set-speed adjustment. While cruise and carrotpilot are engaged, the set speed follows the speed limit reported by the vehicle's DAS. This feature has no separate Carrot Web toggle; vehicles using stock longitudinal control do not use it.
+Carrot Web lists Tesla settings under **Driving > Tesla > Tesla Features**. `TeslaAutoSpeedLimit` (Tesla Automatic Speed Wheel) defaults to OFF and requires a full device restart after changing it. Supported Tesla vehicles also need the additional vehicle CAN bus connected and detected and **alpha longitudinal** (`AlphaLongitudinalEnabled`). While cruise and carrotpilot are engaged, ON adjusts the cruise set speed toward the limit reported by the vehicle's DAS; OFF disables automatic wheel messages and their Panda permission without disabling the driver's wheel, ordinary longitudinal control or other speed-control features. Vehicles using stock longitudinal control do not use it.
 
-Navigation/Carrot speed control takes precedence: while it is active, DAS-based set-speed adjustment pauses. When it ends, the controller waits for a stable DAS limit again before resuming; any manual wheel pause remains in effect. Simply connecting navigation without active speed control does not pause this feature.
+Previously eligible vehicles enabled this automatically; after this update they must explicitly turn this switch ON and restart to retain that behavior. It follows the original vehicle limit, not a new Carrot target-speed source, and does not engage cruise by itself. Software checks do not establish physical speed response or road acceptance.
+
+DAS-based cruise set-speed adjustment continues during navigation/Carrot speed control. The displayed cruise set speed may therefore be higher than the navigation slowdown target. Existing navigation limits still constrain the actual driving target; changing navigation state neither clears a manual wheel pause nor resets the wait for vehicle feedback.
 
 The controller waits for a stable limit, then adjusts the set speed one displayed unit at a time: 1 km/h or 1 mph. It waits at least 0.5 seconds between adjustments and checks that the vehicle has responded before sending another one. Missing or stale limit data, braking, cancellation, or disengagement stops automatic output.
 

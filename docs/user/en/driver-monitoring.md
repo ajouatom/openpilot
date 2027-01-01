@@ -1,5 +1,7 @@
 # Driver monitoring
 
+The [Tesla blind spot advisory](tesla.md#automatic-cruise-speed) does not replace driver monitoring. Muting that advisory at rest does not mute driver attention warnings.
+
 `DriverMonitoringEnabled` defaults to ON and saves your choice across drives and restarts. While monitoring is enabled, `DriverMonitoringMode` defaults to `0: Standard`; select `1: Experimental` separately. Mode changes apply live at roughly half-second intervals without rebooting. Switching preserves accumulated monitoring time, warning counts and lockout, and ends the previous interaction grace and forward-attention streak. Old `DisableDM` values do not opt into experimental monitoring.
 
 > [!CAUTION]
