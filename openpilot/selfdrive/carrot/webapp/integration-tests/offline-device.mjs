@@ -20,7 +20,7 @@ const absent = [
   'get_guide_page', 'read_sound_config', 'get_stock_network', 'bluetooth_status', 'change_bluetooth',
   'heartbeat_status', 'setting_popular_values', 'refresh_setting_popular_values',
   'terminal_status', 'terminal_stream', 'run_terminal_command', 'assistant_connection', 'assistant_settings',
-  'assistant_tools', 'assistant_drive', 'assistant_proof', 'assistant_move', 'export_steering_summary',
+  'assistant_tools', 'assistant_drive', 'assistant_proof', 'assistant_move',
   'pair_device',
 ];
 export const live = [

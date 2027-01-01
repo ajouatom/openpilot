@@ -65,7 +65,6 @@ const PREVIEW: &[&str] = &[
     "retry_model",
     "preview_power",
     "apply_power",
-    "export_steering_summary",
     "run_diagnostic",
     "capture_tmux",
     "save_tmux",

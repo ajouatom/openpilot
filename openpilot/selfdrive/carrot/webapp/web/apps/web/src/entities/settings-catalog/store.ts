@@ -417,7 +417,7 @@ export function canRestore(name: string) {
 // Device-only writes and settings excluded from profile snapshots have different remedies.
 export function settingEditRestriction(name: string, inProfile: boolean): 'device' | 'profile' | null {
   if (name === 'DriverMonitoringEnabled') return 'device';
-  if (inProfile && (name === 'ModelVSignalDecel' || name === 'CarrotResearchMode')) return 'profile';
+  if (inProfile && name === 'ModelVSignalDecel') return 'profile';
   return null;
 }
 

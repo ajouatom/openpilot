@@ -67,12 +67,7 @@ fn rejects_exclusions_unsafe_targets_and_malformed_values() {
     let root = TempRoot::new();
     let values = root.0.join("d");
     let batch = SettingsBatch::open(&root.0, "d").unwrap();
-    for key in [
-        "NNFF",
-        "DriverMonitoringEnabled",
-        "ModelVSignalDecel",
-        "CarrotResearchMode",
-    ] {
+    for key in ["NNFF", "DriverMonitoringEnabled", "ModelVSignalDecel"] {
         fs::write(values.join(key), "0").unwrap();
         let targets = [
             (BRIGHTNESS_KEY.into(), "42".into()),

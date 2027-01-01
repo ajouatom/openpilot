@@ -9,7 +9,6 @@ const ko = {
     'copy-values': ['값 복사', '현재 설정 값을 텍스트로 복사합니다.', '복사'],
     'view-values': ['값 보기', '현재 설정 값을 텍스트로 확인합니다.', '보기'],
     previous: ['마지막 복원 이전 값', '마지막으로 복원하기 전의 설정을 확인하고 되돌립니다.', '보기'],
-    steering: ['조향 연구 요약 저장', '조향 연구에서 비교한 결과를 파일로 내려받습니다.', '저장'],
   },
   unsupported: '이 기기에서는 설정 백업과 미리보기를 지원하지 않습니다.',
   scope: '이 기기에 저장된 설정만 바뀝니다.',
@@ -35,14 +34,6 @@ const ko = {
   noRetry: '실패한 항목 중 다시 적용할 수 있는 변경 사항이 없습니다.',
   conflict: '비교 후 기기 설정이 바뀌었습니다. 현재 값을 다시 확인하고 선택하세요.',
   unknown: '일부 설정은 이미 적용됐을 수 있습니다. 복원 결과를 모두 확인할 수 없어 현재 값을 다시 확인해야 합니다.',
-  steering: {
-    save: '최근 최대 8회의 조향 단계별 조향 오차와 비교 횟수를 이 브라우저에 저장할까요? 개발자에게 자동 전송되지 않습니다.',
-    permission: '기기와 같은 네트워크의 당근웹에서 연구 참여를 켜고 이용하세요.',
-    empty: '아직 수동 조향 비교 표본이 없습니다.',
-    offroad: '주차 후 시동을 끄고 콤마가 켜져 있을 때 저장하세요.',
-    failed: '연구 요약을 불러오지 못했습니다.',
-    confirm: '저장', cancel: '취소',
-  },
 };
 
 export type Labels = typeof ko;
@@ -55,7 +46,6 @@ const en: Labels = {
     'copy-values': ['Copy values', 'Copy current settings values as text.', 'Copy'],
     'view-values': ['View values', 'View current settings values as text.', 'View'],
     previous: ['Values before last restore', 'Review the settings from before the last restore and bring them back.', 'View'],
-    steering: ['Save steering summary', 'Download the comparison results of the steering research as a file.', 'Save'],
   },
   unsupported: 'This device doesn’t support settings backups or previews.',
   scope: 'Changes apply only to settings on this device.',
@@ -81,14 +71,6 @@ const en: Labels = {
   noRetry: 'No changes are available to retry for the failed settings.',
   conflict: 'Device settings changed after the comparison. Review the current values and select again.',
   unknown: 'Some settings may have changed. The device couldn’t confirm the full result. Review the current values before trying again.',
-  steering: {
-    save: 'Download steering errors and comparison counts by steering phase for up to eight sessions? Nothing is sent to the developer.',
-    permission: 'Enable steering research on the device’s local network first.',
-    empty: 'No manual steering samples yet.',
-    offroad: 'Park and turn off the ignition while keeping the device powered.',
-    failed: 'Could not load the summary.',
-    confirm: 'Save', cancel: 'Cancel',
-  },
 };
 
 const zh: Labels = {
@@ -100,7 +82,6 @@ const zh: Labels = {
     'copy-values': ['复制设置值', '将当前设置值复制为文本。', '复制'],
     'view-values': ['查看设置值', '以文本形式查看当前设置值。', '查看'],
     previous: ['上次恢复前的值', '查看上次恢复前的设置并还原。', '查看'],
-    steering: ['保存转向研究摘要', '将转向研究的比较结果下载为文件。', '保存'],
   },
   unsupported: '此设备不支持设置备份和预览。',
   scope: '只会更改此设备中的设置。',
@@ -126,14 +107,6 @@ const zh: Labels = {
   noRetry: '失败的设置中没有可重试的更改。',
   conflict: '比较后设备设置已更改。请核对当前值并重新选择。',
   unknown: '部分设置可能已更改。无法确认全部恢复结果，请核对当前值后再试。',
-  steering: {
-    save: '将最近最多八次按转向阶段分组的转向误差和样本数保存到浏览器？不会自动发送给开发者。',
-    permission: '请先在设备本地网络中开启转向研究。',
-    empty: '尚无手动转向样本。',
-    offroad: '请停车并关闭点火开关，保持设备通电。',
-    failed: '无法加载研究摘要。',
-    confirm: '保存', cancel: '取消',
-  },
 };
 
 export const labels: Record<Locale, Labels> = { ko, en, 'zh-Hans': zh };
