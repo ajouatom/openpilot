@@ -35,6 +35,8 @@ pub struct Controller {
     pub cluster: super::canfd_cluster::ClusterState,
     /// CcncClusterDisplay (the cluster_extras items), read every second.
     pub ccnc_extras: bool,
+    /// NaviLimitDisplay: a camera holds the car at the limit, so AUTO is green.
+    pub navi_limit_holding: bool,
     /// CcncFrontRadarSide, read every second.
     pub front_radar_side: u8,
     pub stopping: Option<CanfdStopping>,
@@ -77,6 +79,7 @@ impl Controller {
             blink_hold: super::blink_hold::BlinkHold::default(),
             manual_hold: super::blink_hold::ManualHold::default(),
             cluster: super::canfd_cluster::ClusterState::default(),
+            navi_limit_holding: false,
             ccnc_extras: false,
             front_radar_side: 0,
             stopping: if state.config.flags & f::CANFD != 0 && state.config.longitudinal {

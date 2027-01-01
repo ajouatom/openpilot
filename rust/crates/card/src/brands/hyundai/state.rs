@@ -55,6 +55,8 @@ pub struct State {
     pub mode_limiter_sync: bool,
     pub limiter_down: bool,
     pub manual_main_off: bool,
+    /// Road limit of the stock navigation for the cluster colours (`navi_limit`), 0: none.
+    pub navi_road_limit: f64,
     pub gear_shifter: GearShifter,
     pub limits: TorqueLimits,
     pub speed_filter: SpeedFilter,
@@ -189,6 +191,7 @@ impl State {
             mode_limiter_sync,
             limiter_down: false,
             manual_main_off: false,
+            navi_road_limit: 0.,
             gear_shifter: GearShifter::Drive,
             limits,
             speed_filter: SpeedFilter::new()?,

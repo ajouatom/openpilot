@@ -70,6 +70,18 @@ pub fn parameters(input: ParamsInput<'_>) -> Result<Builder<HeapAllocator>, Erro
         detection.flags |= flags::CLUSTER_DIRECT_TX;
         detection.safety_param |= flags::safety::CLUSTER_DIRECT_TX;
     }
+    // 0x485 also exists with a different 8-byte layout.
+    if detection.longitudinal
+        && detection.flags & (flags::CANFD | flags::CAMERA_SCC) == flags::CAMERA_SCC
+        && [(0, 0x544, 8), (2, 0x420, 8), (2, 0x485, 4)]
+            .iter()
+            .all(|&(bus, address, size)| {
+                super::bus::size(input.fingerprints, bus, address) == Some(size)
+            })
+        && setting_int(input.settings, "NaviLimitDisplay")? == 1
+    {
+        detection.ext_flags |= flags::ext::NAVI_LIMIT_DISPLAY;
+    }
     // carrot interface.py (6af3073e3): select the Kick by the observed
     // protocol and harness, never the model name. Runtime CRC/counter/driver
     // checks still precede each new Kick request.

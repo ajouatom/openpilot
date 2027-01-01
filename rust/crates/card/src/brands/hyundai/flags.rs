@@ -31,6 +31,8 @@ pub const PEDAL_INTERCEPTOR: u32 = 1 << 29;
 pub const CC_ONLY_CAR: u32 = 1 << 31;
 
 pub mod ext {
+    /// `NaviLimitDisplay`: classic CAN, 4-byte LFAHDA_MFC, camera SCC11 and Navi_HU.
+    pub const NAVI_LIMIT_DISPLAY: u32 = 1 << 1;
     pub const NAVI_CLUSTER: u32 = 1 << 2;
     pub const HAS_LFAHDA: u32 = 1 << 4;
     pub const GEARS_NONE: u32 = 1 << 6;

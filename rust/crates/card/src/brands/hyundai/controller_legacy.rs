@@ -4,6 +4,7 @@ use super::{
     flags as f,
     legacy_acc::{self, LegacyAccInput, LegacySccMessages},
     legacy_steering::{self, LkasInput},
+    navi_limit,
     state::State,
     wire::Values,
     Error,
@@ -72,6 +73,36 @@ pub fn messages(
             result.push(legacy_steering::mdps(&mut c.writer, &mut mdps, c.frame)?);
         }
     }
+    // Once for both SCC11 (50 Hz) and LFAHDA_MFC (20 Hz).
+    let (hda_set_speed, camera_act) = if config.ext_flags & f::ext::NAVI_LIMIT_DISPLAY != 0
+        && config.flags & f::CAMERA_SCC != 0
+        && config.flags & f::SEND_LFA != 0
+        && config.longitudinal
+        && c.pedal.is_none()
+    {
+        navi_limit::display(
+            &navi_limit::Display {
+                enabled: cc.get_enabled(),
+                valid: cs.get_can_valid()
+                    && !cs.get_can_timeout()
+                    && cs.get_cruise_state()?.get_available(),
+                camera_act: captures
+                    .get("scc11")
+                    .and_then(|data| data.get("Navi_SCC_Camera_Act"))
+                    .copied(),
+                metric: state.metric,
+                limit: state.navi_road_limit,
+                driver_set: state.speedcam_v_cruise,
+                shown: command.speed,
+                camera: (cs.get_speed_limit() > 0. && cs.get_speed_limit_distance() > 0.)
+                    || matches!(hud.get_active_carrot(), 3 | 4),
+                v_ego_cluster: f64::from(cs.get_v_ego_cluster()),
+            },
+            &mut c.navi_limit_holding,
+        )
+    } else {
+        (0., None)
+    };
     if c.frame.is_multiple_of(2) && config.longitudinal && c.pedal.is_none() {
         c.jerk((cc, state), command)?;
         let i = LegacyAccInput {
@@ -100,6 +131,7 @@ pub fn messages(
             use_fca: config.flags & f::USE_FCA != 0,
             flags: config.flags,
             casper_fca: config.candidate == "HYUNDAI_CASPER_EV",
+            camera_act,
         };
         let source = if config.flags & f::CAMERA_SCC != 0 {
             Some(LegacySccMessages {
@@ -119,6 +151,7 @@ pub fn messages(
             [cc.get_lat_active(), cc.get_enabled(), c.steering.blink],
             hud.get_active_carrot(),
             hud.get_driver_monitoring_alert(),
+            hda_set_speed,
         )?);
     }
     if c.frame.is_multiple_of(20)

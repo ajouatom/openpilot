@@ -4,7 +4,8 @@ use super::{
     Hyundai, ParamsInput, Setup,
 };
 use openpilot_can::{Frame, Packet};
-use openpilot_cereal::car_capnp::{car_params, car_state};
+use openpilot_cereal::car_capnp::{car_control, car_params, car_state};
+use openpilot_cereal::log_capnp::radar_state;
 use openpilot_params::Params;
 use std::path::{Path, PathBuf};
 
@@ -93,6 +94,41 @@ impl Car {
         let message = self.hyundai.update(&[packet], self.now).unwrap();
         read(message.get_root_as_reader().unwrap())
     }
+}
+
+/// A control cycle on the last carState: what card sends.
+fn sent(
+    car: &mut Car,
+    set: impl Fn(car_control::Builder<'_>),
+    radar: Option<radar_state::Reader<'_>>,
+) -> Vec<Frame> {
+    let mut control = capnp::message::Builder::new_default();
+    set(control.init_root());
+    let input = super::ApplyInput {
+        control: control.get_root_as_reader().unwrap(),
+        now_ns: car.now,
+        subscribers: None,
+        initialized: true,
+        lateral_ready: true,
+        impact_reboot: false,
+        vision: None,
+        monotonic_ns: car.now,
+        model: None,
+        radar,
+    };
+    car.hyundai.apply(input).unwrap().can
+}
+
+/// Signals of the only frame of `name` on bus 0.
+fn read<const N: usize>(car: &Car, frames: &[Frame], name: &str, signals: [&str; N]) -> [f64; N] {
+    let message = car.writer.packer.dbc.message(name).unwrap();
+    let found = |f: &&Frame| (f.address, f.bus) == (message.address, 0);
+    assert_eq!(frames.iter().filter(found).count(), 1, "{name}");
+    let data = &frames.iter().find(found).unwrap().data;
+    signals.map(|name| {
+        let signal = message.signals.iter().find(|s| s.name == name).unwrap();
+        signal.physical(&signal.raw(data).unwrap()).unwrap()
+    })
 }
 
 fn raw(address: u32, bus: u8, hex: &str) -> Frame {
@@ -1283,4 +1319,102 @@ fn a_mode_button_that_selects_the_limiter_turns_main_off() {
     assert!(!stock_cruise.hyundai.state.mode_limiter_sync);
     let other: &[Cycle] = &[(&[(0., 1.)], false)];
     run(&alternate, &[long, on], other);
+}
+
+/// carrot test_navi_limit_display.py: which cars have it, and what goes to the cluster.
+#[test]
+fn a_set_speed_at_the_limit_of_the_navigation_is_green() {
+    use super::flags::ext;
+    let layout = |nav, scc, lfa| {
+        vec![
+            (0, vec![(0x4f1, 4), (0x544, nav)]),
+            (2, vec![(0x420, scc), (0x485, lfa)]),
+        ]
+    };
+    let start = |fingerprints: &Fingerprint, camera, option| {
+        let settings = [
+            ("HyundaiCameraSCC", camera),
+            ("NaviLimitDisplay", option),
+            ("ControlsReady", "1"),
+        ];
+        Car::new("HYUNDAI_KONA_EV", fingerprints, &settings)
+    };
+    for (fingerprints, camera, option, expected) in [
+        (layout(8, 8, 4), "1", "1", true),
+        (layout(8, 8, 4), "1", "0", false),
+        (layout(8, 8, 4), "0", "1", false),
+        (layout(8, 8, 8), "1", "1", false),
+        (layout(4, 8, 4), "1", "1", false),
+        (layout(8, 4, 4), "1", "1", false),
+    ] {
+        let car = start(&fingerprints, camera, option);
+        let flags = car.params(|cp| cp.get_ext_flags());
+        assert_eq!(flags & ext::NAVI_LIMIT_DISPLAY != 0, expected);
+    }
+    // (AUTO of SCC11; HDA_Active, HDA_Icon_State, HDA_VSetReq of LFAHDA_MFC), every frame.
+    let drive = |option, driver_set: f64, stale: bool| {
+        let mut car = start(&layout(8, 8, 4), "1", option);
+        for cycle in 0..140 {
+            let alive = f64::from(cycle % 16);
+            let speed = 70.;
+            let mut frames = vec![
+                car.frame(
+                    "CLU11",
+                    0,
+                    &[("CF_Clu_Vanz", speed), ("CF_Clu_AliveCnt1", alive)],
+                ),
+                car.frame(
+                    "SCC11",
+                    2,
+                    &[("Navi_SCC_Camera_Act", 1.), ("AliveCounterACC", alive)],
+                ),
+            ];
+            if !(stale && cycle > 115) {
+                let signals = [("SpeedLim_Nav_Clu", 70.), ("SpeedLim_Nav_Cam", 1.)];
+                frames.push(car.frame("Navi_HU", 0, &signals));
+            } else {
+                // SCC11 went silent: what is left of it does not count.
+                frames.pop();
+            }
+            car.step(10_000_000, frames, |_| ());
+            if cycle == 120 {
+                // The cruise is available from here on.
+                car.hyundai.state.monitor.count = 200;
+            }
+            car.hyundai.state.main_enabled = true;
+            car.hyundai.state.speedcam_v_cruise = driver_set;
+        }
+        let mut frames = Vec::new();
+        for _ in 0..10 {
+            let send = |mut cc: car_control::Builder<'_>| {
+                cc.set_enabled(true);
+                let mut hud = cc.init_hud_control();
+                hud.set_set_speed(70. / 3.6);
+                hud.set_active_carrot(3);
+            };
+            frames.extend(sent(&mut car, send, None));
+        }
+        let scc11 = frames.iter().find(|f| f.address == 0x420).unwrap().clone();
+        let lfa = frames.iter().find(|f| f.address == 0x485).unwrap().clone();
+        let [auto] = read(
+            &car,
+            std::slice::from_ref(&scc11),
+            "SCC11",
+            ["Navi_SCC_Camera_Act"],
+        );
+        let names = ["HDA_Active", "HDA_Icon_State", "HDA_VSetReq"];
+        let hda = read(&car, std::slice::from_ref(&lfa), "LFAHDA_MFC", names);
+        (auto, hda, scc11)
+    };
+    // The icon is in the dark half of its camera blink; only the green one does not blink.
+    let (auto, hda, plain) = drive("0", 70., false);
+    assert_eq!((auto, hda), (1., [0., 0., 0.]));
+    let (auto, hda, _) = drive("1", 70., false);
+    assert_eq!((auto, hda), (1., [1., 2., 70.]));
+    let (auto, hda, green) = drive("1", 82., false);
+    assert_eq!((auto, hda), (2., [0., 0., 0.]));
+    let changed: Vec<u8> = (0..8).map(|i| plain.data[i] ^ green.data[i]).collect();
+    assert_eq!(changed, [0, 0, 0, 0, 0, 0, 0, 0x30]);
+    let (auto, hda, _) = drive("1", 70., true);
+    assert_eq!((auto, hda), (1., [0., 0., 0.]));
 }

@@ -296,6 +296,9 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
         let limit = pt(state, ("Navi_HU", "SpeedLim_Nav_Clu"), now)?;
         let camera = pt(state, ("Navi_HU", "SpeedLim_Nav_Cam"), now)? == 1.;
         ret.set_speed_limit(float32(if limit < 255. && camera { limit } else { 0. })?);
+        if state.config.ext_flags & f::ext::NAVI_LIMIT_DISPLAY != 0 {
+            state.navi_road_limit = super::navi_limit::road_limit(&state.inputs, limit);
+        }
         camera
     } else {
         ret.set_speed_limit(0.);

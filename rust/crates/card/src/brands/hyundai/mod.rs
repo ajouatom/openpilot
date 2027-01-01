@@ -48,6 +48,7 @@ pub mod monitor;
 pub mod motorway;
 pub mod nav_turn;
 pub mod navigation;
+mod navi_limit;
 pub mod parameters;
 pub mod park_assist;
 pub mod parser_inputs;
