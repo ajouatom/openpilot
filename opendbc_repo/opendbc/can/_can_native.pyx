@@ -12,6 +12,9 @@ from opendbc.car.carlog import carlog
 from opendbc.can.dbc import SignalType
 
 
+include "_parser_update.py"
+
+
 def publish(list names, list values, list history, dict latest, dict timestamps, nanos):
   """Commit one validated sample, keeping Python values and nanoseconds intact."""
   cdef Py_ssize_t i
