@@ -244,7 +244,11 @@ impl HyundaiJerk {
                     self.for_lead = more.min(i.accel - request);
                     request
                 } else {
-                    i.accel.min(-decel * 0.01).max(self.carrot_accel - 0.01)
+                    // As there: never from the push of a foot just lifted, which would go on
+                    // for seconds, and over 2.5 m/s2 panda drops the whole message.
+                    i.accel
+                        .min(-decel * 0.01)
+                        .max(self.carrot_accel.min(0.) - 0.01)
                 };
             }
         }
@@ -454,18 +458,20 @@ mod tests {
         assert!((asks(&mut jerk, [0., -2.], 0., None, 50)[49] + 0.3).abs() < 1e-9);
     }
 
-    /// The two lines this formula had before the engine mode.
+    /// The two lines this formula had before the engine mode, but for the push at the start.
     #[test]
-    fn carrot_cruise_itself_is_as_it_was() {
+    fn carrot_cruise_itself_is_as_it_was_but_never_pushes() {
         let planner = [1., -0.2, -3., -3., 0., 0.4, -0.7];
-        let mut last = 0.8_f64;
-        let expected: Vec<_> = planner
-            .iter()
-            .map(|accel: &f64| {
-                last = accel.min(-50. * 0.01).max(last - 0.01);
-                last
-            })
-            .collect();
-        assert_eq!(sent(false, 0.8, &planner), expected);
+        for start in [2.8_f64, 0.8, 0., -0.3] {
+            let mut last = start.min(0.);
+            let expected: Vec<_> = planner
+                .iter()
+                .map(|accel: &f64| {
+                    last = accel.min(-50. * 0.01).max(last - 0.01);
+                    last
+                })
+                .collect();
+            assert_eq!(sent(false, start, &planner), expected);
+        }
     }
 }
