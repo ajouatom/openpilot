@@ -1643,3 +1643,141 @@ mod corner_cluster {
         assert_eq!(drive.shown(), [EMPTY[0], [left, right]]);
     }
 }
+
+/// carrot test_navi_carnival.py, with its frames.
+mod carnival_5w {
+    use super::*;
+
+    const LIVE: (u32, &str) = (0x4df, "0000080000000000");
+    const BUMP: (u32, &str) = (0x4b2, "0600000065000010");
+    const CAM: (u32, &str) = (0x4b2, "71000000852e0110");
+    const SHORT: (u32, &str) = (0x4af, "ac130017a0080001");
+
+    struct Drive(Car);
+
+    impl Drive {
+        fn new(mode: &str) -> Self {
+            let settings = [("HyundaiCameraSCC", "1"), ("VehicleNaviCanControl", mode)];
+            let fingerprint = vec![(0, vec![(0x1cf, 8)])];
+            let mut car = Car::new("KIA_CARNIVAL_4TH_GEN", &fingerprint, &settings);
+            car.hyundai.state.monitor.count = 123;
+            Self(car)
+        }
+        fn at_bus(&mut self, ms: u64, bus: u8, frames: &[(u32, &str)]) -> (bool, String) {
+            self.0.now = 1_000_000_000 + ms * 1_000_000;
+            let frames = frames.iter().map(|(a, data)| raw(*a, bus, data)).collect();
+            self.0.step(0, frames, |cs| {
+                let log = cs.get_log_carrot().unwrap().to_string().unwrap();
+                // Nothing else of carState comes from it.
+                assert!(!cs.get_vehicle_navi_active() || cs.get_speed_bump_distance() > 0.);
+                assert_eq!(cs.get_vehicle_navi_speed(), 0.);
+                assert_eq!(cs.get_vehicle_navi_curve_speed(), 0.);
+                assert_eq!(cs.get_speed_limit(), 0.);
+                (cs.get_vehicle_navi_available(), log)
+            })
+        }
+        fn at(&mut self, ms: u64, frames: &[(u32, &str)]) -> (bool, String) {
+            self.at_bus(ms, 0, frames)
+        }
+        fn odometer(&mut self, metres: f64) {
+            self.0.hyundai.state.navigation.total_distance = metres;
+        }
+    }
+
+    fn preview(text: &str) -> (bool, String) {
+        (true, text.to_owned())
+    }
+
+    #[test]
+    fn only_a_carnival_reads_it() {
+        for candidate in ["KIA_EV4", "KIA_PV5", "HYUNDAI_IONIQ_5", "GENESIS_GV80_PE"] {
+            let car = Car::new(candidate, &vec![(0, vec![(0x1cf, 8)])], &[]);
+            assert!(car.hyundai.state.carnival_navi.is_none());
+            assert!(!car.hyundai.state.inputs.pt.states.contains_key(&0x4df));
+        }
+    }
+
+    #[test]
+    fn a_short_profile_alone_says_that_navigation_is_there() {
+        let mut drive = Drive::new("1");
+        assert!(!drive.at(1000, &[LIVE, SHORT]).0);
+        assert_eq!(drive.at(1040, &[SHORT]), preview(""));
+        assert!(!drive.at(2100, &[]).0);
+        assert!(!drive.at(2200, &[LIVE]).0);
+    }
+
+    #[test]
+    fn another_layout_or_bus_is_not_read() {
+        for bad in [
+            (0x4b2, "0600000065000010ff"),
+            (0x4b2, "06000000650000"),
+            (0x4b2, "0600000064000010"),
+            (0x4b2, "0600000065000410"),
+            (0x4b2, "0600000065000001"),
+            (0x4b2, "06000000fdff0010"),
+            (0x4b2, "0700000065000010"),
+            (0x4af, "ac130417a0080001"),
+            (0x4af, "ac130017a0080101"),
+            (0x4af, "ac130017a0080007"),
+        ] {
+            let mut drive = Drive::new("1");
+            assert!(!drive.at(1000, &[LIVE]).0);
+            for ms in [1040, 1080] {
+                assert!(!drive.at(ms, &[bad]).0, "{bad:?}");
+                assert!(!drive.at_bus(ms + 10, 1, &[BUMP]).0);
+            }
+        }
+    }
+
+    #[test]
+    fn a_repeat_counts_once_and_a_frozen_sequence_runs_out() {
+        let mut drive = Drive::new("1");
+        drive.odometer(0.);
+        assert!(!drive.at(1000, &[LIVE, BUMP, BUMP]).0);
+        assert!(!drive.at(1040, &[]).0);
+        assert!(!drive.at(1300, &[BUMP]).0);
+        drive.odometer(0.);
+        assert!(drive.at(1340, &[BUMP]).0);
+        drive.odometer(5.);
+        drive.at(1380, &[BUMP]);
+        drive.at(2000, &[LIVE, BUMP]);
+        assert_eq!(drive.at(2040, &[BUMP]), preview("5W BUMP? ~7m"));
+        assert_eq!(drive.at(62000, &[LIVE]), (false, String::new()));
+    }
+
+    #[test]
+    fn the_line_follows_the_navigation_mode() {
+        for (mode, line) in [
+            ("0", ""),
+            ("1", "5W BUMP? ~12m / CAM 30? ~1488m"),
+            ("2", "5W CAM 30? ~1488m"),
+            ("3", ""),
+        ] {
+            let mut drive = Drive::new(mode);
+            drive.at(1000, &[BUMP]);
+            drive.at(1020, &[LIVE]);
+            drive.at(1040, &[BUMP]);
+            drive.at(1080, &[BUMP]);
+            drive.at(1200, &[CAM, SHORT]);
+            assert_eq!(drive.at(1240, &[CAM, SHORT]), preview(line));
+            drive.odometer(13.);
+            assert!(!drive.at(1300, &[]).1.contains("BUMP"));
+            let reset = (0x4b2, "0600000005000210");
+            drive.at(1340, &[reset]);
+            assert_eq!(drive.at(1380, &[reset]), preview(""));
+        }
+    }
+
+    #[test]
+    fn the_standard_navigation_takes_over_for_the_drive() {
+        let mut drive = Drive::new("1");
+        drive.at(1000, &[LIVE, BUMP]);
+        assert!(drive.at(1040, &[BUMP]).0);
+        assert!(!drive.at(1100, &[(0x4df, "ff030c3f00000000")]).0);
+        drive.at(1200, &[LIVE, CAM]);
+        assert!(drive.at(1240, &[CAM]).0);
+        assert_eq!(drive.at(1300, &[(0x4b8, "060000003d410804"), BUMP]).1, "");
+        assert!(drive.0.hyundai.state.carnival_navi.is_none());
+        assert_eq!(drive.at(1340, &[BUMP]).1, "");
+    }
+}

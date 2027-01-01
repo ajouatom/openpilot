@@ -41,6 +41,8 @@ pub struct State {
     pub inputs: Inputs,
     pub monitor: Monitor,
     pub navigation: Navigation,
+    /// Stock 5W navigation of a Carnival, until a standard profile comes.
+    pub carnival_navi: Option<super::navigation::carnival::CarnivalNavi>,
     pub vehicle_gps: super::vehicle_gps::VehicleGps,
     pub navigation_policy: super::navigation::policy::Policy,
     pub navigation_config: super::navigation::policy::Config,
@@ -126,6 +128,8 @@ impl State {
             config.candidate == "KIA_EV4",
             &settings,
         )?;
+        let carnival_navi =
+            (config.candidate == super::parser_inputs::CARNIVAL).then(Default::default);
         let main_enabled = setting_int(&settings, "AutoEngage")? == 2;
         let mode_limiter_sync = config.longitudinal
             && config.flags & f::CANFD == 0
@@ -179,6 +183,7 @@ impl State {
             monitor,
             navigation_config,
             navigation,
+            carnival_navi,
             vehicle_gps: super::vehicle_gps::VehicleGps::default(),
             navigation_policy: super::navigation::policy::Policy::default(),
             soft_hold: 0,
