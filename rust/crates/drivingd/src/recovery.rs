@@ -339,7 +339,7 @@ pub fn may_join_warm(
         && desire == 0
 }
 /// Whether openpilot may be controlling the car (`Policy::tolerant`): an old
-/// "no" is none.
+/// "no" is none. `now` is when the messages were read.
 #[must_use]
 pub fn may_control(now: f64, valid: bool, received: f64, active: bool) -> bool {
     active || !valid || !(0. ..0.25).contains(&(now - received))

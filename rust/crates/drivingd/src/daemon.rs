@@ -698,8 +698,9 @@ pub fn run(
                 );
                 // carrot's handover rule (model_join.py), as for the Jetlink model.
                 let join = join && !external_frame;
+                // The messages are from the start of the frame: a slow frame does not make them old.
                 let controlling = openpilot_driving_modeld::recovery::may_control(
-                    now,
+                    inference_started,
                     valid[2],
                     received[2],
                     sources.control.get_lat_active() || sources.control.get_long_active(),
