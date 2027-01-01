@@ -63,6 +63,12 @@ pub fn activate(repository: &Path, staging: &Path) -> Result<Outcome, Error> {
     if !finalized.join(".overlay_consistent").is_file() {
         return Ok(Outcome::Unchanged);
     }
+    // Every start of the comma goes through this file. Without it the swap would
+    // leave only the logo, now and after each reboot.
+    if !finalized.join("launch_openpilot.sh").is_file() {
+        println!("prepared update has no launch_openpilot.sh, not updating");
+        return Ok(Outcome::Unchanged);
+    }
     let backup = staging.join("old_openpilot");
     if backup.exists() {
         println!("openpilot backup found, not updating");
