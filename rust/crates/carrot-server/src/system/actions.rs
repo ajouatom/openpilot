@@ -10,6 +10,8 @@ pub enum Action {
 pub enum Failure {
     #[error("Disengage first")]
     Engaged,
+    #[error("Turn the car off first")]
+    Onroad,
     #[error(transparent)]
     Boundary(#[from] Error),
 }

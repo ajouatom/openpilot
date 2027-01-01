@@ -17,7 +17,7 @@ static NAMES: LazyLock<Option<BTreeSet<String>>> = LazyLock::new(|| {
 
 // api_set_default excludes whole families, including keys introduced later.
 // UseWideCamera is a stock Params key also exposed by the Carrot catalog.
-fn protected(name: &str) -> bool {
+pub(super) fn protected(name: &str) -> bool {
     matches!(
         name,
         "CarName"
@@ -67,6 +67,11 @@ pub(crate) fn preview(params: &Params) -> Result<Plan, ErrorCode> {
 }
 
 fn plan(params: &Params, data: &SettingsSnapshot, scope: Option<&str>) -> Result<Plan, ErrorCode> {
+    // For the preview, and again under the writer lock: the defaults turn
+    // AlwaysLateral on, which a running control loop would follow at once.
+    if !params.offroad() {
+        return Err(Conflict);
+    }
     let names = NAMES.as_ref().ok_or(Unavailable)?;
     let mut versions = Vec::new();
     let mut targets = Vec::new();
@@ -173,6 +178,8 @@ mod tests {
         let dir = root.join("d");
         fs::create_dir_all(&dir).unwrap();
         let untouched = [
+            ("IsOffroad", "1"),
+            ("IsOnroad", "0"),
             ("CarName", "KIA EXAMPLE"),
             ("IsMetric", "1"),
             ("LongTuningKpV", "50"),
@@ -206,6 +213,15 @@ mod tests {
             stale.apply(&root, "d", &files, Some(&observer)),
             Err(Conflict)
         );
+        // The car is started after the preview.
+        fs::write(dir.join("IsOnroad"), "1").unwrap();
+        assert!(matches!(preview(&params), Err(Conflict)));
+        assert_eq!(
+            plan.apply(&root, "d", &files, Some(&observer)),
+            Err(Conflict)
+        );
+        fs::write(dir.join("IsOnroad"), "0").unwrap();
+        let plan = preview(&params).unwrap();
         assert_eq!(plan.confirmed(&params), 0);
         assert_eq!(plan.apply(&root, "d", &files, Some(&observer)), Ok(4));
         assert_eq!(params.setting_int("CruiseGapLevels").unwrap(), 3);
@@ -241,6 +257,8 @@ mod tests {
         let root = std::env::temp_dir().join(format!("cw-partial-{}", getrandom::u64().unwrap()));
         let dir = root.join("d");
         fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("IsOffroad"), "1").unwrap();
+        fs::write(dir.join("IsOnroad"), "0").unwrap();
         fs::write(dir.join("ShowCustomBrightness"), "40").unwrap();
         fs::write(dir.join("SoundLanguageSetting"), "ko").unwrap();
         fs::write(dir.join("NNFF"), "1").unwrap();

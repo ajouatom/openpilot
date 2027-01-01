@@ -743,6 +743,7 @@ window.CarrotTranslations.register("zh", {
     setting_reset_defaults_confirm: "将全部设置重置为默认值？",
     setting_reset_defaults_done: "设置重置成功",
     setting_reset_defaults_failed: "设置重置失败",
+    setting_reset_defaults_offroad: "请熄火后再重置。",
     setting_reset_default: "默认值",
     setting_reset_default_aria: "恢复为默认值",
     setting_reset_default_title: "恢复默认值",

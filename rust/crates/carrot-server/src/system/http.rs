@@ -54,11 +54,8 @@ fn write(app: &Application, path: &str) -> Result<Value, super::actions::Failure
             .params
             .lock()
             .map_err(|_| Error::Source("Params lock poisoned".into()))?;
-        if !params.has_params() {
-            return Err(Error::Source("params unavailable".into()).into());
-        }
         let catalog = app.catalog(&params)?;
-        return Ok(super::defaults::reset(&mut params, &catalog, &app.history)?);
+        return super::defaults::reset(&mut params, &catalog, &app.history);
     }
     let action = match path {
         "/api/reboot" => super::actions::Action::Reboot,
@@ -114,8 +111,8 @@ pub async fn handle(
             body,
             head,
         ),
-        Ok(Err(super::actions::Failure::Engaged)) => {
-            error(StatusCode::CONFLICT, "Disengage first", head)
+        Ok(Err(failure @ (super::actions::Failure::Engaged | super::actions::Failure::Onroad))) => {
+            error(StatusCode::CONFLICT, &failure.to_string(), head)
         }
         Ok(Err(super::actions::Failure::Boundary(failure))) => error(
             StatusCode::INTERNAL_SERVER_ERROR,

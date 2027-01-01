@@ -61,7 +61,7 @@ Carrot Web provides:
 - **Favorites** by pressing and holding an item
 - **Profiles** to save and restore named groups of values
 - **Compare** to inspect a profile or backup before applying it
-- **Reset** to restore the defaults of a fresh installation
+- **Reset** to restore the defaults of a fresh installation, with the car off
 - **File and QR backups** from the tools screen
 
 A full reset or a backup from another vehicle can change many values at once. Save the current settings as both a profile and a file first.

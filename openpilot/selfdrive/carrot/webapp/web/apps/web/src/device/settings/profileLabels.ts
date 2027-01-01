@@ -2,7 +2,7 @@ import { enShell, koShell, zhShell } from '../../shared/lib/shell-copy/index.ts'
 
 const ko = {
   title: '설정 프로필', back: '프로필 관리로 돌아가기', add: '추가', create: '현재 설정 저장', name: '새 프로필 이름',
-  placeholder: '예: 고속도로, 시내주행', defaultName: '기본', defaultHint: '모든 설정을 기본값으로 되돌립니다.',
+  placeholder: '예: 고속도로, 시내주행', defaultName: '기본', defaultHint: '설정을 기본값으로 되돌립니다. 시동을 끈 상태에서만 됩니다.',
   active: '적용됨', changed: '변경됨', branch: '브랜치', commit: '커밋', newTab: '새 탭에서 열림',
   actions: '{name} 프로필 더보기', apply: '적용', applyNow: '이 프로필 적용', edit: '옵션 편집', rename: '이름 변경', overwrite: '덮어쓰기', delete: '삭제',
   confirmOverwrite: '‘{name}’에 저장된 값을 현재 설정으로 덮어씁니다.',
@@ -27,7 +27,7 @@ const ko = {
 type Copy = Record<keyof typeof ko, string>;
 const en: Copy = {
   title: 'Setting Profiles', back: 'Back to profiles', add: 'Add', create: 'Save current', name: 'New profile name',
-  placeholder: 'e.g. Highway, City', defaultName: 'Default', defaultHint: 'Restore all settings to their defaults.',
+  placeholder: 'e.g. Highway, City', defaultName: 'Default', defaultHint: 'Restore the default settings. Only with the car off.',
   active: 'Active', changed: 'Modified', branch: 'Branch', commit: 'Commit', newTab: 'Opens in a new tab',
   actions: 'More actions for {name}', apply: 'Apply', applyNow: 'Apply profile', edit: 'Edit options', rename: 'Rename', overwrite: 'Update', delete: 'Delete',
   confirmOverwrite: 'Replace the values saved in “{name}” with your current settings?',
@@ -51,7 +51,7 @@ const en: Copy = {
 };
 const zh: Copy = {
   title: '设置配置文件', back: '返回配置文件管理', add: '添加', create: '保存当前设置', name: '新配置文件名称',
-  placeholder: '例如：高速、市区', defaultName: '默认', defaultHint: '将所有设置恢复为默认值。',
+  placeholder: '例如：高速、市区', defaultName: '默认', defaultHint: '将设置恢复为默认值。仅限熄火后。',
   active: '已应用', changed: '已修改', branch: '分支', commit: '提交', newTab: '在新标签页中打开',
   actions: '{name} 的更多操作', apply: '应用', applyNow: '应用此配置', edit: '编辑选项', rename: '重命名', overwrite: '覆盖', delete: '删除',
   confirmOverwrite: '用当前设置覆盖“{name}”中已保存的值？',
