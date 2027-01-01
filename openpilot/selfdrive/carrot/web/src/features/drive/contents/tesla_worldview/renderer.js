@@ -1,25 +1,29 @@
-/* Tesla FSD-inspired WorldView HUD renderer for Carrot Web (tablet & wide split).
- * Pure HTML5 2D perspective canvas — zero external asset dependencies, crisp Retina DPR,
- * adapts seamlessly between ultra-wide (3.8:1 cluster strip) and tablet landscape (16:10).
+/* Original Tesla FSD-inspired WorldView HUD renderer for Carrot Web.
+ * Pure HTML5 2D perspective canvas — deep twilight studio atmosphere,
+ * PRND + LIMIT plate, bidirectional EV Power/Regen bar, Tesla-blue Autosteer
+ * + MAX capsule, horizontal EV battery icon, unobstructed full-height 3D FSD
+ * road with 3D overhead traffic light + cyan-blue FSD trajectory tentacle +
+ * lane-change carpet, and a unified dark-glass Tesla Navigation card on right.
  */
 
-const OBSIDIAN = "#050608";
-const WHITE = "#f4f7fc";
-const MUTED = "#949caa";
-const DIM = "#5e6674";
-const GREEN = "#32d76a";
-const BLUE = "#1c7cff";
-const SKY = "#4ea8ff";
-const AMBER = "#f5a826";
-const CRIMSON = "#e42448";
-const RED_LIGHT = "#f53a36";
-const YELLOW_LIGHT = "#fac424";
-const YELLOW_LINE = "#e8ad2a";
+const STUDIO_BG = "#090c12";
+const WHITE = "#f4f8ff";
+const SILVER = "#ccd6e4";
+const MUTED = "#8a95a8";
+const DIM = "#525c6e";
+const TESLA_BLUE = "#388eff";
+const TESLA_CYAN = "#60bcff";
+const REGEN_GREEN = "#30d676";
+const AMBER = "#ffa826";
+const CORAL = "#f5443e";
+const YELLOW_LINE = "#e8b63a";
+const GLASS_BG = "rgba(18, 22, 31, 0.88)";
+const GLASS_INNER = "rgba(28, 34, 48, 0.92)";
+const GLASS_BORDER = "rgba(64, 78, 102, 0.62)";
 const FONT_SANS = '"Pretendard", "Noto Sans KR", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
 const FONT_NUM = '"Pretendard", "Inter", "SF Pro Display", -apple-system, system-ui, sans-serif';
 
 const MPS_TO_KPH = 3.6;
-const MPS_TO_MPH = 2.2369362920544;
 const KPH_TO_MPH = 0.621371192237334;
 const METERS_TO_FEET = 3.280839895013123;
 const METERS_PER_MILE = 1609.344;
@@ -52,7 +56,9 @@ export function decodeLaneTurnBits(code) {
   const c = Number(code) || 0;
   switch (c) {
     case 1:
+    case 8:
     case 12:
+    case 14:
     case 16:
       return { left: true, straight: false, right: false };
     case 2:
@@ -70,9 +76,6 @@ export function decodeLaneTurnBits(code) {
       return { left: false, straight: true, right: true };
     case 7:
       return { left: true, straight: true, right: true };
-    case 8:
-    case 14:
-      return { left: true, straight: false, right: false };
     default: {
       const left = (c & 0x01) !== 0;
       const straight = (c & 0x02) !== 0;
@@ -94,9 +97,7 @@ function formatDistanceParts(distM, isMetric) {
 }
 
 function formatClockHM(date) {
-  const h = date.getHours();
-  const m = String(date.getMinutes()).padStart(2, "0");
-  return `${h}:${m}`;
+  return `${date.getHours()}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
 
 function resolveSdiLabel(naviSpeed, carrotMan, lang) {
@@ -104,7 +105,6 @@ function resolveSdiLabel(naviSpeed, carrotMan, lang) {
   if (naviSpeed?.sectionActive) return ko ? "구간단속" : "SECTION CAM";
   const t = num(naviSpeed?.sdiType, null);
   if (t !== null && naviSpeed?.sdiPresent) {
-    if (t === 0) return ko ? "과속단속" : "SPEED CAM";
     if (t === 1) return ko ? "신호과속" : "SIGNAL CAM";
     if (t === 2 || t === 3) return ko ? "구간단속" : "SECTION CAM";
     if (t === 4) return ko ? "이동식 단속" : "MOBILE CAM";
@@ -118,25 +118,14 @@ function resolveSdiLabel(naviSpeed, carrotMan, lang) {
   return ko ? "제한속도" : "SPEED LIMIT";
 }
 
-function resolveSpeedBadge(naviSpeed, carrotMan, lang) {
-  const ko = lang === "ko";
-  if (naviSpeed?.sectionActive) return { text: ko ? "구간단속" : "SECTION", bg: AMBER };
-  if (naviSpeed?.sdiPresent) {
-    const t = num(naviSpeed?.sdiType, 0);
-    if (t === 2 || t === 3) return { text: ko ? "구간" : "AVG", bg: AMBER };
-    if (t === 7 || t === 8 || t === 22) return { text: ko ? "어린이" : "SCHOOL", bg: "#f27230" };
-    return { text: ko ? "카메라" : "CAM", bg: AMBER };
-  }
-  if ((num(carrotMan?.xSpdDist, 0) || 0) > 0) {
-    return { text: ko ? "카메라" : "CAM", bg: AMBER };
-  }
-  return null;
+function resolveGearLetter(gearShifter) {
+  const raw = String(gearShifter || "drive").toLowerCase();
+  if (raw.startsWith("p")) return "P";
+  if (raw.startsWith("r")) return "R";
+  if (raw.startsWith("n")) return "N";
+  return "D";
 }
 
-/**
- * Extracts a clean, flat view model from CarrotDriveLiveStateProvider's snapshot
- * (plus optional demo fallback when previewing offline).
- */
 export function extractTeslaHudModel(providerSnapshot, options = {}) {
   const hud = providerSnapshot?.hudState || {};
   const ov = providerSnapshot?.overlayState || {};
@@ -179,7 +168,6 @@ export function extractTeslaHudModel(providerSnapshot, options = {}) {
   const accelMps2 = num(car.aEgo, 0);
   const steeringDeg = num(car.steeringAngleDeg, 0);
 
-  // Gap bars 1..4
   let gap = 3;
   const tf = num(lp.tFollow, num(cm.tFollow, null));
   if (tf !== null && tf > 0.4) {
@@ -191,7 +179,6 @@ export function extractTeslaHudModel(providerSnapshot, options = {}) {
     gap = clamp(Math.round(num(cm.desiredDistance, 3)), 1, 4);
   }
 
-  // Speed limit + SDI camera
   const naviSpeed = navi.speed || null;
   const roadLimitKph = (naviSpeed?.sdiPresent && num(naviSpeed.sdiSpeedLimitKph, 0) > 0)
     ? num(naviSpeed.sdiSpeedLimitKph)
@@ -204,25 +191,14 @@ export function extractTeslaHudModel(providerSnapshot, options = {}) {
       ? Math.round(num(naviSpeed.sectionRemainingDistanceM))
       : (num(cm.xSpdDist, 0) > 0 ? Math.round(num(cm.xSpdDist)) : null);
 
-  // Traffic light priority: nooAux -> carrotNavi.signal -> longitudinalPlan.trafficState -> carrotMan
   let light = { red: false, yellow: false, green: false, leftArrow: false };
   const nooL = num(nooAux?.lightState, 0);
   const sig = navi.signal || null;
   const ts = num(lp.trafficState, num(cm.trafficState, 0));
   if (nooL > 0) {
-    light = {
-      red: nooL === 1,
-      yellow: nooL === 3,
-      green: nooL === 2,
-      leftArrow: Boolean(nooAux?.leftArrow),
-    };
+    light = { red: nooL === 1, yellow: nooL === 3, green: nooL === 2, leftArrow: Boolean(nooAux?.leftArrow) };
   } else if (sig?.visible && (sig.redOn || sig.greenOn || sig.leftOn)) {
-    light = {
-      red: Boolean(sig.redOn),
-      yellow: false,
-      green: Boolean(sig.greenOn),
-      leftArrow: Boolean(sig.leftOn),
-    };
+    light = { red: Boolean(sig.redOn), yellow: false, green: Boolean(sig.greenOn), leftArrow: Boolean(sig.leftOn) };
   } else if (ts === 1) {
     light.red = true;
   } else if (ts === 2) {
@@ -231,7 +207,6 @@ export function extractTeslaHudModel(providerSnapshot, options = {}) {
     light.yellow = true;
   }
 
-  // Lane guidance
   const naviLane = navi.lane || null;
   let lanesBar = null;
   if (naviLane?.present && Array.isArray(naviLane.available) && naviLane.available.length > 0) {
@@ -239,19 +214,11 @@ export function extractTeslaHudModel(providerSnapshot, options = {}) {
     const items = [];
     for (let i = 0; i < count; i += 1) {
       const code = num(naviLane.available[i], 0);
-      items.push({
-        recommended: code > 0,
-        turnCode: code > 0 ? code : 2,
-      });
+      items.push({ recommended: code > 0, turnCode: code > 0 ? code : 2 });
     }
-    lanesBar = {
-      count,
-      currentIndex: Math.floor(count / 2),
-      items,
-    };
+    lanesBar = { count, currentIndex: Math.floor(count / 2), items };
   }
 
-  // TBT guidance
   const g1 = navi.guidanceFirst || navi.guidance || null;
   const g2 = navi.guidanceSecond || null;
   let tbt = null;
@@ -273,7 +240,6 @@ export function extractTeslaHudModel(providerSnapshot, options = {}) {
     };
   }
 
-  // Route ETA
   const route = navi.route || null;
   let eta = null;
   if (route?.present && (num(route.remainingDistanceM, 0) > 0 || num(route.remainingTimeSec, 0) > 0)) {
@@ -283,7 +249,6 @@ export function extractTeslaHudModel(providerSnapshot, options = {}) {
     };
   }
 
-  // Path & curvature
   const posX = Array.isArray(model?.position?.x) ? model.position.x : null;
   const posY = Array.isArray(model?.position?.y) ? model.position.y : null;
   const curvature = clamp(
@@ -292,24 +257,11 @@ export function extractTeslaHudModel(providerSnapshot, options = {}) {
     0.035,
   );
 
-  // Stop line & crosswalk distance
   const stopLineM = num(nooAux?.stopLineM, null)
-    ?? ((num(lp.xStop, 0) > 2.5 && num(lp.xStop, 0) < 65) ? num(lp.xStop) : null);
+    ?? ((num(lp.xStop, 0) > 2.5 && num(lp.xStop, 0) < 68) ? num(lp.xStop) : null);
   const crosswalkM = num(nooAux?.crosswalkM, null)
-    ?? (stopLineM !== null ? stopLineM + 2.4 : null);
+    ?? (stopLineM !== null ? stopLineM + 2.5 : null);
 
-  // Lane markings from modelV2.laneLines + carState line types
-  const laneLines = [];
-  if (Array.isArray(model.laneLines) && Array.isArray(model.laneLineProbs)) {
-    for (let i = 0; i < model.laneLines.length; i += 1) {
-      const prob = num(model.laneLineProbs[i], 0);
-      const line = model.laneLines[i];
-      if (prob < 0.25 || !Array.isArray(line?.x) || !Array.isArray(line?.y)) continue;
-      laneLines.push({ index: i, prob, x: line.x, y: line.y });
-    }
-  }
-
-  // Surrounding vehicles: deduplicated from radarState + modelV2.leadsV3 + liveTracks
   const vehicles = [];
   const pushVehicle = (xFwd, yRight, kind, primary, speedKphVal) => {
     if (!Number.isFinite(xFwd) || !Number.isFinite(yRight) || xFwd < 2.8 || xFwd > 92 || Math.abs(yRight) > 14) {
@@ -343,7 +295,6 @@ export function extractTeslaHudModel(providerSnapshot, options = {}) {
       const lx = Array.isArray(ld.x) ? num(ld.x[0]) : num(ld.x);
       const ly = Array.isArray(ld.y) ? num(ld.y[0], 0) : num(ld.y, 0);
       const lv = Array.isArray(ld.v) ? num(ld.v[0], 0) : num(ld.v, 0);
-      // modelV2 y is right-positive in openpilot v2 / left-positive in some schemas — radar overrides near leads
       pushVehicle(lx, ly, "car", i === 0 && vehicles.length === 0, lv * MPS_TO_KPH);
     }
   }
@@ -354,18 +305,13 @@ export function extractTeslaHudModel(providerSnapshot, options = {}) {
     if (vehicles.length >= 12) break;
     const dx = num(pt?.dRel);
     const dy = -num(pt?.yRel, 0);
-    if (dx !== null && dx > 4.0 && dx < 72.0) {
-      pushVehicle(dx, dy, "car", false, null);
-    }
+    if (dx !== null && dx > 4.0 && dx < 72.0) pushVehicle(dx, dy, "car", false, null);
   }
 
-  // WorldView intent & status
   const wvActive = Boolean(wvState?.active || wvPlan?.active);
   const wvConnected = Boolean(wvState?.connected || wvActive);
   const wvIntent = num(wvPlan?.intent, 0);
   const wvAlign = num(wvState?.alignState, 2);
-
-  // Battery SOC / Temp
   const batteryPct = num(car.fuelGauge, null);
   const cpuTemps = Array.isArray(dev.cpuTempC) ? dev.cpuTempC : [];
   const tempC = cpuTemps.length ? num(cpuTemps[0], null) : null;
@@ -374,6 +320,7 @@ export function extractTeslaHudModel(providerSnapshot, options = {}) {
     hasLiveData,
     isMetric,
     lang,
+    gear: resolveGearLetter(car.gearShifter),
     speedDisp,
     cruiseDisp,
     engaged,
@@ -386,12 +333,9 @@ export function extractTeslaHudModel(providerSnapshot, options = {}) {
     rightBlinker: Boolean(car.rightBlinker),
     leftBlindspot: Boolean(car.leftBlindspot),
     rightBlindspot: Boolean(car.rightBlindspot),
-    leftLaneLineType: num(car.leftLaneLine, 0),
-    rightLaneLineType: num(car.rightLaneLine, 0),
     roadLimitKph,
     sdiDistM,
     sdiLabel: resolveSdiLabel(naviSpeed, cm, lang),
-    speedBadge: resolveSpeedBadge(naviSpeed, cm, lang),
     light,
     lanesBar,
     tbt,
@@ -399,7 +343,6 @@ export function extractTeslaHudModel(providerSnapshot, options = {}) {
     posX,
     posY,
     curvature,
-    laneLines,
     stopLineM,
     crosswalkM,
     vehicles,
@@ -411,37 +354,31 @@ export function extractTeslaHudModel(providerSnapshot, options = {}) {
     wvAlign,
     batteryPct,
     tempC,
-    bottomPct: batteryPct !== null ? batteryPct : (engaged ? 87 : null),
+    clockOverride: null,
   };
 }
 
-/**
- * Rich demo model matching the user's reference concept for standalone visual testing
- * or when previewing without an active car link.
- */
 export function createDemoTeslaHudModel(options = {}) {
   return {
     hasLiveData: true,
     isMetric: options.isMetric !== false,
     lang: options.lang || "ko",
+    gear: "D",
     speedDisp: options.speedDisp ?? 0,
     cruiseDisp: options.cruiseDisp ?? 80,
     engaged: true,
     latActive: true,
     braking: (options.speedDisp ?? 0) < 2,
-    accelMps2: 0.05,
+    accelMps2: options.accelMps2 ?? ((options.speedDisp ?? 0) < 2 ? -1.1 : 1.45),
     steeringDeg: options.steeringDeg ?? -6,
     gap: 3,
     leftBlinker: Boolean(options.leftBlinker),
     rightBlinker: false,
     leftBlindspot: false,
     rightBlindspot: false,
-    leftLaneLineType: 3,
-    rightLaneLineType: 2,
     roadLimitKph: options.roadLimitKph ?? 60,
     sdiDistM: options.sdiDistM ?? 280,
     sdiLabel: options.sdiLabel ?? "과속단속",
-    speedBadge: options.speedBadge ?? { text: "카메라", bg: AMBER },
     light: options.light ?? { red: true, yellow: false, green: false, leftArrow: false },
     lanesBar: {
       count: 5,
@@ -464,25 +401,23 @@ export function createDemoTeslaHudModel(options = {}) {
     posX: null,
     posY: null,
     curvature: options.curvature ?? 0.0,
-    laneLines: [],
-    stopLineM: options.stopLineM !== undefined ? options.stopLineM : 14.5,
-    crosswalkM: options.crosswalkM !== undefined ? options.crosswalkM : 16.5,
+    stopLineM: options.stopLineM !== undefined ? options.stopLineM : 15.0,
+    crosswalkM: options.crosswalkM !== undefined ? options.crosswalkM : 17.5,
     vehicles: [
       { x: 26, y: 0.0, kind: "car", primary: true, speedKph: 0 },
-      { x: 36, y: -3.4, kind: "truck", primary: false, speedKph: 0 },
-      { x: 23, y: 3.1, kind: "motorcycle", primary: false, speedKph: 0 },
-      { x: 17.5, y: -4.2, kind: "pedestrian", primary: false, speedKph: 0 },
-      { x: 46, y: 3.3, kind: "car", primary: false, speedKph: 10 },
+      { x: 36, y: -3.5, kind: "truck", primary: false, speedKph: 0 },
+      { x: 23, y: 3.2, kind: "motorcycle", primary: false, speedKph: 0 },
+      { x: 18, y: -4.2, kind: "pedestrian", primary: false, speedKph: 0 },
+      { x: 46, y: 3.4, kind: "car", primary: false, speedKph: 10 },
     ],
     fcw: false,
-    laneChangeDir: "none",
+    laneChangeDir: options.wvIntent === 1 ? "left" : "none",
     wvActive: true,
     wvConnected: true,
     wvIntent: options.wvIntent ?? 0,
     wvAlign: 0,
     batteryPct: options.batteryPct ?? 18,
     tempC: options.tempC ?? 12,
-    bottomPct: 87,
     clockOverride: options.clockOverride || null,
   };
 }
@@ -491,13 +426,7 @@ export function createTeslaWorldViewRenderer({ canvas, target = globalThis } = {
   const ctx = canvas?.getContext?.("2d");
   if (!ctx) return null;
 
-  // Smooth interpolated animation state
-  const anim = {
-    speed: 0,
-    steer: 0,
-    curv: 0,
-    lastTimeMs: 0,
-  };
+  const anim = { speed: 0, steer: 0, curv: 0, accel: 0, lastTimeMs: 0 };
 
   function evalCenterX(model, yFwd) {
     if (model.posX && model.posY && model.posX.length >= 2 && model.posX.length === model.posY.length) {
@@ -518,14 +447,14 @@ export function createTeslaWorldViewRenderer({ canvas, target = globalThis } = {
   }
 
   function makeProjector(w, h, wideMode) {
-    const cx = w * 0.5;
-    const horizonY = wideMode ? h * 0.165 : h * 0.225;
-    const roadBottomY = h * 0.96;
+    // Slightly shifted center-left on wide displays so the unified Tesla Nav Card on right never crowds the road
+    const cx = wideMode ? w * 0.485 : w * 0.49;
+    const horizonY = wideMode ? h * 0.19 : h * 0.23;
+    const roadBottomY = h * 0.99;
     const camY = -7.8;
-    const camZ = wideMode ? 4.25 : 4.65;
-    const focalY = (roadBottomY - horizonY) * (wideMode ? 2.05 : 2.15);
+    const camZ = wideMode ? 4.45 : 4.75;
+    const focalY = (roadBottomY - horizonY) * (wideMode ? 2.02 : 2.12);
     const focalX = focalY * (wideMode ? 0.96 : 0.88);
-
     return {
       cx,
       horizonY,
@@ -533,10 +462,12 @@ export function createTeslaWorldViewRenderer({ canvas, target = globalThis } = {
         const dy = yFwd - camY;
         if (dy <= 0.6) return null;
         const inv = 1 / dy;
-        const sx = cx + xRight * focalX * inv;
-        const sy = horizonY + (camZ - zUp) * focalY * inv;
-        const scale = focalX * inv;
-        return { x: sx, y: sy, scale, dy };
+        return {
+          x: cx + xRight * focalX * inv,
+          y: horizonY + (camZ - zUp) * focalY * inv,
+          scale: focalX * inv,
+          dy,
+        };
       },
     };
   }
@@ -561,15 +492,24 @@ export function createTeslaWorldViewRenderer({ canvas, target = globalThis } = {
   function drawRoadScene(model, w, h, wideMode, nowSec) {
     const proj = makeProjector(w, h, wideMode);
     const laneW = 3.5;
-    const halfRoad = laneW * 2.85;
+    const halfRoad = laneW * 3.1;
 
-    // 1. Subtle obsidian asphalt surface fading smoothly into black horizon
+    // 1. Tesla deep graphite + soft cool-twilight atmospheric horizon glow
+    const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
+    bgGrad.addColorStop(0, "#090c12");
+    bgGrad.addColorStop(0.20, "#121b2d");
+    bgGrad.addColorStop(0.36, "#0d121c");
+    bgGrad.addColorStop(1, "#090c12");
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    // 2. Sculpted matte dark-slate asphalt fading seamlessly into horizon
     const bands = [
-      [-4, 15, "#101319"],
-      [15, 32, "#0d1016"],
-      [32, 54, "#0a0c11"],
-      [54, 82, "#07090d"],
-      [82, 120, "#050608"],
+      [-4, 15, "#151a23"],
+      [15, 32, "#131821"],
+      [32, 54, "#10151e"],
+      [54, 82, "#0d111a"],
+      [82, 120, "#0a0e16"],
     ];
     for (const [y0, y1, col] of bands) {
       const cx0 = evalCenterX(model, Math.max(0, y0));
@@ -582,168 +522,237 @@ export function createTeslaWorldViewRenderer({ canvas, target = globalThis } = {
       ], col);
     }
 
-    // 2. Lane lines (double yellow left median + dashed/solid white lanes)
+    // 3. Target-lane soft cyan-blue highlight carpet during lane change intent
+    const lcDir = (model.wvIntent === 1 || model.leftBlinker) ? -1
+      : ((model.wvIntent === 2 || model.rightBlinker) ? 1 : 0);
+    if (lcDir !== 0) {
+      const steps = 18;
+      const dy = 38 / steps;
+      const hw = laneW * 0.44;
+      for (let i = 0; i < steps; i += 1) {
+        const t = i / steps;
+        const y0 = 4 + dy * i;
+        const y1 = y0 + dy;
+        const a = Math.max(0, 0.24 * (1 - t * t));
+        const x0 = evalCenterX(model, y0) + lcDir * laneW;
+        const x1 = evalCenterX(model, y1) + lcDir * laneW;
+        drawQuad3D(proj, [
+          [x0 - hw, y0, 0.008],
+          [x0 + hw, y0, 0.008],
+          [x1 + hw, y1, 0.008],
+          [x1 - hw, y1, 0.008],
+        ], `rgba(56,142,255,${a.toFixed(3)})`);
+      }
+    }
+
+    // 4. Clean Tesla lane lines (double yellow median, cool silver-white ego edges, subtle outer lanes)
+    const scroll = ((anim.speed / 3.6) * nowSec * 0.42) % 11.0;
     const drawRibbon = (yStart, yEnd, steps, halfW, rgb, baseAlpha, dashed, xAt) => {
       const dy = (yEnd - yStart) / steps;
-      const scroll = dashed ? ((anim.speed / 3.6) * nowSec * 0.45) % 11.0 : 0;
       for (let i = 0; i < steps; i += 1) {
         const y0 = yStart + dy * i;
         const y1 = y0 + dy;
-        if (dashed && (((y0 + scroll) % 11.0) + 11.0) % 11.0 > 4.8) continue;
-        const fade = y0 < 36 ? 1 : clamp(1 - (y0 - 36) / Math.max(1, yEnd - 36), 0, 1);
+        if (dashed && (((y0 + scroll) % 11.0) + 11.0) % 11.0 > 4.4) continue;
+        const fade = y0 < 38 ? 1 : clamp(1 - (y0 - 38) / Math.max(1, yEnd - 38), 0, 1);
         const a = baseAlpha * fade;
         if (a < 0.03) continue;
         const x0 = xAt(y0);
         const x1 = xAt(y1);
         drawQuad3D(proj, [
-          [x0 - halfW, y0, 0.01],
-          [x0 + halfW, y0, 0.01],
-          [x1 + halfW, y1, 0.01],
-          [x1 - halfW, y1, 0.01],
+          [x0 - halfW, y0, 0.012],
+          [x0 + halfW, y0, 0.012],
+          [x1 + halfW, y1, 0.012],
+          [x1 - halfW, y1, 0.012],
         ], `rgba(${rgb},${a.toFixed(3)})`);
       }
     };
 
-    // Double yellow divider on left of ego lane (matches [Image #1])
-    for (const d of [-0.14, 0.14]) {
-      drawRibbon(-4, 96, 40, 0.068, "235,178,42", 0.94, false, (y) => evalCenterX(model, y) - 0.5 * laneW + d);
+    for (const d of [-0.13, 0.13]) {
+      drawRibbon(-4, 108, 42, 0.056, "232,182,58", 0.86, false, (y) => evalCenterX(model, y) - 1.5 * laneW + d);
     }
-    // Outer left muted curb line
-    drawRibbon(-4, 92, 34, 0.06, "132,142,160", 0.48, false, (y) => evalCenterX(model, y) - 1.5 * laneW);
-    // Ego right lane line + adjacent lane lines
-    drawRibbon(-4, 96, 42, 0.08, "232,238,248", 0.9, model.rightLaneLineType === 2 || true, (y) => evalCenterX(model, y) + 0.5 * laneW);
-    drawRibbon(-4, 92, 38, 0.075, "180,190,206", 0.55, true, (y) => evalCenterX(model, y) + 1.5 * laneW);
-    drawRibbon(-4, 88, 32, 0.06, "132,142,160", 0.42, false, (y) => evalCenterX(model, y) + 2.5 * laneW);
+    drawRibbon(-4, 108, 44, 0.068, "196,214,240", 0.82, true, (y) => evalCenterX(model, y) - 0.5 * laneW);
+    drawRibbon(-4, 108, 44, 0.068, "196,214,240", 0.82, true, (y) => evalCenterX(model, y) + 0.5 * laneW);
+    drawRibbon(-4, 102, 38, 0.062, "120,136,162", 0.48, true, (y) => evalCenterX(model, y) + 1.5 * laneW);
+    drawRibbon(-4, 96, 32, 0.055, "96,110,134", 0.34, false, (y) => evalCenterX(model, y) + 2.5 * laneW);
 
-    // 3. Stop line & zebra crosswalk
-    if (model.stopLineM !== null && model.stopLineM >= 3 && model.stopLineM <= 68) {
+    // 5. Stop line (illuminates vibrant coral-red on ego lane during red signal) & crosswalk
+    if (model.stopLineM !== null && model.stopLineM >= 3 && model.stopLineM <= 72) {
       const d = model.stopLineM;
       const cx = evalCenterX(model, d);
       drawQuad3D(proj, [
-        [cx - laneW * 2.1, d - 0.25, 0.015],
-        [cx + laneW * 2.1, d - 0.25, 0.015],
-        [cx + laneW * 2.1, d + 0.25, 0.015],
-        [cx - laneW * 2.1, d + 0.25, 0.015],
-      ], "rgba(244,247,252,0.92)");
+        [cx - laneW * 2.2, d - 0.18, 0.015],
+        [cx + laneW * 2.2, d - 0.18, 0.015],
+        [cx + laneW * 2.2, d + 0.18, 0.015],
+        [cx - laneW * 2.2, d + 0.18, 0.015],
+      ], "rgba(176,188,206,0.82)");
+      if (model.light.red) {
+        drawQuad3D(proj, [
+          [cx - laneW * 0.54, d - 0.46, 0.018],
+          [cx + laneW * 0.54, d - 0.46, 0.018],
+          [cx + laneW * 0.54, d + 0.46, 0.018],
+          [cx - laneW * 0.54, d + 0.46, 0.018],
+        ], "rgba(245,68,62,0.34)");
+        drawQuad3D(proj, [
+          [cx - laneW * 0.50, d - 0.22, 0.020],
+          [cx + laneW * 0.50, d - 0.22, 0.020],
+          [cx + laneW * 0.50, d + 0.22, 0.020],
+          [cx - laneW * 0.50, d + 0.22, 0.020],
+        ], "rgba(255,74,66,0.96)");
+      }
     }
-    if (model.crosswalkM !== null && model.crosswalkM >= 4 && model.crosswalkM <= 76) {
+    if (model.crosswalkM !== null && model.crosswalkM >= 4 && model.crosswalkM <= 78) {
       const d = model.crosswalkM;
       const cx = evalCenterX(model, d);
       for (let k = -6; k <= 6; k += 1) {
         const sx = cx + k * 1.15;
         drawQuad3D(proj, [
-          [sx - 0.30, d, 0.014],
-          [sx + 0.30, d, 0.014],
-          [sx + 0.30, d + 3.4, 0.014],
-          [sx - 0.30, d + 3.4, 0.014],
-        ], "rgba(214,222,235,0.82)");
+          [sx - 0.26, d, 0.014],
+          [sx + 0.26, d, 0.014],
+          [sx + 0.26, d + 3.2, 0.014],
+          [sx - 0.26, d + 3.2, 0.014],
+        ], "rgba(156,168,188,0.68)");
       }
     }
 
-    // 4. 3D Painted Lane Floor Arrows
+    // 6. Subtle floor directional arrows
     if (model.lanesBar?.items?.length) {
-      const y = 12.2;
+      const y = 13.0;
       const egoIdx = model.lanesBar.currentIndex;
       for (let i = 0; i < model.lanesBar.items.length; i += 1) {
         const rel = i - egoIdx;
         if (Math.abs(rel) > 2.2) continue;
-        const cx = evalCenterX(model, y) + rel * laneW;
-        drawFloorArrow3D(proj, cx, y, model.lanesBar.items[i].turnCode);
+        drawFloorArrow3D(proj, evalCenterX(model, y) + rel * laneW, y, model.lanesBar.items[i].turnCode);
       }
     }
 
-    // 5. Glowing Translucent Blue Autopilot Path Carpet
-    let maxY = 44.0;
+    // 7. Signature Tesla FSD Single-Spline Cyan-Blue Trajectory "Tentacle"
+    let maxY = 52.0;
     for (const v of model.vehicles) {
-      if (v.primary && v.x > 3.5) maxY = Math.min(maxY, Math.max(8.0, v.x - 2.4));
+      if (v.primary && v.x > 3.5) maxY = Math.min(maxY, Math.max(8.0, v.x - 2.3));
     }
     if (model.stopLineM !== null && (model.light.red || model.braking) && model.stopLineM > 7) {
-      maxY = Math.min(maxY, model.stopLineM + 0.3);
+      maxY = Math.min(maxY, model.stopLineM - 0.15);
     }
-    const yStart = 6.9;
+    const yStart = 6.5;
     if (maxY > yStart + 1.0) {
-      const carpetRgb = !model.engaged
-        ? ["96,120,152", "140,168,204", "195,214,236"]
+      const beamRgb = !model.engaged
+        ? ["76,102,138", "124,156,196", "184,208,236"]
         : model.fcw
-          ? ["220,56,44", "245,88,64", "255,196,172"]
-          : ["20,112,248", "46,158,255", "156,222,255"];
+          ? ["210,48,42", "248,74,64", "255,204,192"]
+          : ["28,108,232", "58,154,255", "180,236,255"];
       const layers = [
-        [1.36, carpetRgb[0], 0.28],
-        [1.00, carpetRgb[1], 0.62],
-        [0.48, carpetRgb[2], 0.80],
+        [2.20, beamRgb[0], 0.24],
+        [1.00, beamRgb[1], 0.80],
+        [0.40, beamRgb[2], 0.94],
       ];
-      const steps = 24;
+      const steps = 30;
       const dy = (maxY - yStart) / steps;
-      const baseHW = 1.02;
+      const baseHW = 0.48;
+      const lcShift = lcDir * laneW;
+      const pathX = (y) => {
+        const t = clamp((y - yStart) / 28.0, 0, 1);
+        const s = t * t * (3 - 2 * t);
+        return evalCenterX(model, y) + lcShift * s;
+      };
       for (const [scaleW, rgb, alphaMax] of layers) {
         for (let i = 0; i < steps; i += 1) {
           const t0 = i / steps;
           const t1 = (i + 1) / steps;
           const y0 = yStart + dy * i;
           const y1 = y0 + dy;
-          const fade = Math.max(0, 1 - t0 * t0);
-          const a = alphaMax * fade;
+          const pulse = 0.88 + 0.12 * Math.sin(y0 * 0.28 - nowSec * 4.5);
+          const a = Math.max(0, 1 - t0 * t0 * 0.82) * alphaMax * pulse;
           if (a < 0.02) continue;
-          const hw0 = baseHW * scaleW * (1 - 0.16 * t0);
-          const hw1 = baseHW * scaleW * (1 - 0.16 * t1);
-          const x0 = evalCenterX(model, y0);
-          const x1 = evalCenterX(model, y1);
+          const hw0 = baseHW * scaleW * (1 - 0.36 * t0);
+          const hw1 = baseHW * scaleW * (1 - 0.36 * t1);
+          const x0 = pathX(y0);
+          const x1 = pathX(y1);
           drawQuad3D(proj, [
-            [x0 - hw0, y0, 0.02],
-            [x0 + hw0, y0, 0.02],
-            [x1 + hw1, y1, 0.02],
-            [x1 - hw1, y1, 0.02],
+            [x0 - hw0, y0, 0.022],
+            [x0 + hw0, y0, 0.022],
+            [x1 + hw1, y1, 0.022],
+            [x1 - hw1, y1, 0.022],
           ], `rgba(${rgb},${a.toFixed(3)})`);
         }
       }
     }
 
-    // 6. Depth-sorted 3D Objects: orange reflective bollards + surrounding vehicles
-    const drawQueue = [];
-    for (let y = 1.2; y <= 48.0; y += 4.2) {
-      drawQueue.push({ y, draw: () => drawBollard3D(proj, evalCenterX(model, y) - 0.5 * laneW, y) });
-    }
-    for (const v of model.vehicles) {
-      drawQueue.push({ y: v.x, draw: () => drawSurroundingAgent3D(proj, model, v) });
-    }
-    drawQueue.sort((a, b) => b.y - a.y);
-    for (const item of drawQueue) item.draw();
+    // 8. Depth-sorted surrounding vehicles & 3D overhead traffic light gantry
+    const sorted = [...model.vehicles].sort((a, b) => b.x - a.x);
+    for (const v of sorted) drawSurroundingAgent3D(proj, model, v);
+    drawOverheadTrafficLight3D(proj, model);
 
-    // 7. Studio-Lit Pearl-White Ego EV (Rear 3/4 Heroic View with glowing crimson brake bar)
+    // 9. Studio-Lit Ego EV planted cleanly low-center (100% unobstructed — no bottom pill!)
     drawEgoCar3D(proj, model, nowSec);
 
-    // 8. Smooth Obsidian Horizon & Side Vignettes (pure seamless fade to #050608)
-    const topGrad = ctx.createLinearGradient(0, 0, 0, proj.horizonY + h * 0.14);
-    topGrad.addColorStop(0, "rgba(5,6,8,1)");
-    topGrad.addColorStop(0.55, "rgba(5,6,8,0.88)");
-    topGrad.addColorStop(1, "rgba(5,6,8,0)");
+    // 10. Soft top horizon fog fade (no harsh side curtains!)
+    const topGrad = ctx.createLinearGradient(0, 0, 0, proj.horizonY + h * 0.09);
+    topGrad.addColorStop(0, "rgba(9,12,18,0.92)");
+    topGrad.addColorStop(0.6, "rgba(12,17,28,0.45)");
+    topGrad.addColorStop(1, "rgba(9,12,18,0)");
     ctx.fillStyle = topGrad;
-    ctx.fillRect(0, 0, w, proj.horizonY + h * 0.14);
+    ctx.fillRect(0, 0, w, proj.horizonY + h * 0.09);
+  }
 
-    const sideW = wideMode ? w * 0.25 : w * 0.22;
-    const leftGrad = ctx.createLinearGradient(0, 0, sideW, 0);
-    leftGrad.addColorStop(0, "rgba(5,6,8,1)");
-    leftGrad.addColorStop(0.76, "rgba(5,6,8,0.92)");
-    leftGrad.addColorStop(1, "rgba(5,6,8,0)");
-    ctx.fillStyle = leftGrad;
-    ctx.fillRect(0, 0, sideW, h);
+  function drawOverheadTrafficLight3D(proj, model) {
+    const l = model.light;
+    if (!l.red && !l.yellow && !l.green && !l.leftArrow) return;
+    const d = (model.stopLineM !== null && model.stopLineM >= 8 && model.stopLineM <= 62)
+      ? model.stopLineM
+      : 28.0;
+    const cxWorld = evalCenterX(model, d);
+    const p = proj.project(cxWorld, d, 4.7);
+    if (!p) return;
+    const wPx = Math.max(44, p.scale * 2.25);
+    const hPx = Math.max(18, p.scale * 0.72);
+    ctx.save();
+    // Subtle vertical suspension strut fading upward
+    ctx.strokeStyle = "rgba(70,82,104,0.65)";
+    ctx.lineWidth = Math.max(1.5, wPx * 0.035);
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y - hPx * 0.5);
+    ctx.lineTo(p.x, p.y - hPx * 2.2);
+    ctx.stroke();
 
-    const rightGrad = ctx.createLinearGradient(w, 0, w - sideW, 0);
-    rightGrad.addColorStop(0, "rgba(5,6,8,1)");
-    rightGrad.addColorStop(0.76, "rgba(5,6,8,0.92)");
-    rightGrad.addColorStop(1, "rgba(5,6,8,0)");
-    ctx.fillStyle = rightGrad;
-    ctx.fillRect(w - sideW, 0, sideW, h);
+    // Sleek dark suspended gantry housing
+    roundRectPath(ctx, p.x - wPx * 0.5, p.y - hPx * 0.5, wPx, hPx, hPx * 0.45);
+    ctx.fillStyle = "#161b25";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(92,108,136,0.65)";
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    const r = hPx * 0.30;
+    const lenses = [
+      [p.x - wPx * 0.28, l.red, "#ff3e3a"],
+      [p.x, l.yellow, "#ffcc2a"],
+      [p.x + wPx * 0.28, l.green || l.leftArrow, "#30e072"],
+    ];
+    for (const [lx, active, col] of lenses) {
+      ctx.save();
+      if (active) {
+        ctx.shadowColor = col;
+        ctx.shadowBlur = 14;
+        ctx.fillStyle = col;
+      } else {
+        ctx.fillStyle = "#2d3442";
+      }
+      ctx.beginPath();
+      ctx.arc(lx, p.y, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
   }
 
   function drawFloorArrow3D(proj, cx, y, code) {
     const bits = decodeLaneTurnBits(code);
-    const col = "rgba(218,226,238,0.78)";
+    const col = "rgba(130,146,172,0.52)";
     drawQuad3D(proj, [
-      [cx - 0.14, y - 1.5, 0.018],
-      [cx + 0.14, y - 1.5, 0.018],
-      [cx + 0.14, y + 1.25, 0.018],
-      [cx - 0.14, y + 1.25, 0.018],
+      [cx - 0.12, y - 1.4, 0.018],
+      [cx + 0.12, y - 1.4, 0.018],
+      [cx + 0.12, y + 1.2, 0.018],
+      [cx - 0.12, y + 1.2, 0.018],
     ], col);
     const tri = (a, b, c) => {
       const pa = proj.project(a[0], a[1], 0.019);
@@ -758,56 +767,47 @@ export function createTeslaWorldViewRenderer({ canvas, target = globalThis } = {
       ctx.closePath();
       ctx.fill();
     };
-    if (bits.straight) {
-      tri([cx, y + 2.75], [cx - 0.56, y + 1.2], [cx + 0.56, y + 1.2]);
-    }
+    if (bits.straight) tri([cx, y + 2.55], [cx - 0.48, y + 1.15], [cx + 0.48, y + 1.15]);
     if (bits.left) {
       drawQuad3D(proj, [
-        [cx - 0.82, y + 0.55, 0.018],
+        [cx - 0.72, y + 0.55, 0.018],
         [cx + 0.10, y + 0.55, 0.018],
-        [cx + 0.10, y + 1.05, 0.018],
-        [cx - 0.82, y + 1.05, 0.018],
+        [cx + 0.10, y + 0.96, 0.018],
+        [cx - 0.72, y + 0.96, 0.018],
       ], col);
-      tri([cx - 1.38, y + 0.80], [cx - 0.62, y + 1.62], [cx - 0.62, y - 0.02]);
+      tri([cx - 1.22, y + 0.76], [cx - 0.58, y + 1.44], [cx - 0.58, y + 0.08]);
     }
     if (bits.right) {
       drawQuad3D(proj, [
         [cx - 0.10, y + 0.55, 0.018],
-        [cx + 0.82, y + 0.55, 0.018],
-        [cx + 0.82, y + 1.05, 0.018],
-        [cx - 0.10, y + 1.05, 0.018],
+        [cx + 0.72, y + 0.55, 0.018],
+        [cx + 0.72, y + 0.96, 0.018],
+        [cx - 0.10, y + 0.96, 0.018],
       ], col);
-      tri([cx + 1.38, y + 0.80], [cx + 0.62, y - 0.02], [cx + 0.62, y + 1.62]);
+      tri([cx + 1.22, y + 0.76], [cx + 0.58, y + 0.08], [cx + 0.58, y + 1.44]);
     }
-  }
-
-  function drawBollard3D(proj, x, y) {
-    const base = proj.project(x, y, 0.0);
-    const top = proj.project(x, y, 0.86);
-    if (!base || !top) return;
-    const hPx = Math.max(2, base.y - top.y);
-    const wPx = Math.max(2, base.scale * 0.15);
-    const fade = clamp(1 - Math.max(0, y - 16) / 36, 0.25, 1);
-    ctx.save();
-    ctx.globalAlpha = fade;
-    // Orange body
-    ctx.fillStyle = "#eb681e";
-    roundRectPath(ctx, top.x - wPx * 0.5, top.y, wPx, hPx, wPx * 0.28);
-    ctx.fill();
-    // White reflective bands
-    ctx.fillStyle = "#f2f5fa";
-    ctx.fillRect(top.x - wPx * 0.5, top.y + hPx * 0.20, wPx, Math.max(1.5, hPx * 0.14));
-    ctx.fillRect(top.x - wPx * 0.5, top.y + hPx * 0.48, wPx, Math.max(1.5, hPx * 0.14));
-    ctx.restore();
   }
 
   function drawSurroundingAgent3D(proj, model, v) {
     const base = proj.project(evalCenterX(model, v.x) + v.y, v.x, 0.0);
     if (!base) return;
-    const fade = clamp(1 - Math.max(0, v.x - 26) / 60, 0.30, 0.96);
+    const fade = clamp(1 - Math.max(0, v.x - 30) / 64, 0.34, 0.98);
     ctx.save();
     ctx.globalAlpha = fade;
     const s = base.scale;
+
+    // Subtle Tesla cyan floor halo under primary tracked lead vehicle
+    if (v.primary) {
+      const rw = Math.max(18, s * 2.65);
+      const rh = Math.max(6, s * 0.62);
+      const g = ctx.createRadialGradient(base.x, base.y, rw * 0.1, base.x, base.y, rw * 0.62);
+      g.addColorStop(0, "rgba(74,168,255,0.48)");
+      g.addColorStop(1, "rgba(74,168,255,0)");
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.ellipse(base.x, base.y, rw * 0.62, rh, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     if (v.kind === "pedestrian") {
       const h = Math.max(10, s * 1.72);
@@ -816,12 +816,10 @@ export function createTeslaWorldViewRenderer({ canvas, target = globalThis } = {
       ctx.beginPath();
       ctx.ellipse(base.x, base.y, w * 0.6, h * 0.08, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = "#a8b2c2";
-      // Head
+      ctx.fillStyle = "#b0bccf";
       ctx.beginPath();
       ctx.arc(base.x, base.y - h * 0.88, Math.max(2.2, w * 0.28), 0, Math.PI * 2);
       ctx.fill();
-      // Torso & legs
       roundRectPath(ctx, base.x - w * 0.36, base.y - h * 0.76, w * 0.72, h * 0.42, w * 0.18);
       ctx.fill();
       ctx.fillRect(base.x - w * 0.26, base.y - h * 0.34, w * 0.18, h * 0.34);
@@ -837,10 +835,10 @@ export function createTeslaWorldViewRenderer({ canvas, target = globalThis } = {
       ctx.beginPath();
       ctx.ellipse(base.x, base.y, w * 0.65, h * 0.10, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = "#8a94a6";
+      ctx.fillStyle = "#8e9bb0";
       roundRectPath(ctx, base.x - w * 0.34, base.y - h * 0.55, w * 0.68, h * 0.52, w * 0.22);
       ctx.fill();
-      ctx.fillStyle = "#adb7c8";
+      ctx.fillStyle = "#b4c0d4";
       roundRectPath(ctx, base.x - w * 0.28, base.y - h * 0.84, w * 0.56, h * 0.36, w * 0.2);
       ctx.fill();
       ctx.beginPath();
@@ -858,43 +856,38 @@ export function createTeslaWorldViewRenderer({ canvas, target = globalThis } = {
       ctx.ellipse(base.x, base.y + h * 0.02, w * 0.58, h * 0.08, 0, 0, Math.PI * 2);
       ctx.fill();
       const grad = ctx.createLinearGradient(base.x, base.y - h, base.x, base.y);
-      grad.addColorStop(0, "#adb6c4");
-      grad.addColorStop(0.7, "#768090");
-      grad.addColorStop(1, "#383e4a");
+      grad.addColorStop(0, "#b4c0d2");
+      grad.addColorStop(0.7, "#7a869a");
+      grad.addColorStop(1, "#384050");
       ctx.fillStyle = grad;
       roundRectPath(ctx, base.x - w * 0.5, base.y - h, w, h * 0.92, Math.max(2, w * 0.06));
       ctx.fill();
-      // Rear bumper & tail lights
-      ctx.fillStyle = "#20242d";
+      ctx.fillStyle = "#1d222c";
       ctx.fillRect(base.x - w * 0.48, base.y - h * 0.14, w * 0.96, h * 0.12);
-      ctx.fillStyle = "#e03638";
+      ctx.fillStyle = "#e83c3c";
       ctx.fillRect(base.x - w * 0.44, base.y - h * 0.12, w * 0.14, Math.max(2, h * 0.05));
       ctx.fillRect(base.x + w * 0.30, base.y - h * 0.12, w * 0.14, Math.max(2, h * 0.05));
       ctx.restore();
       return;
     }
 
-    // Standard studio-shaded 3D sedan/SUV
-    const w = Math.max(11, s * 1.96);
+    // Matte studio-lit Tesla-style sedan/SUV
+    const w = Math.max(11, s * 1.98);
     const h = Math.max(8, s * 1.38);
-    // Ground shadow
     ctx.fillStyle = "rgba(0,0,0,0.62)";
     ctx.beginPath();
     ctx.ellipse(base.x, base.y + h * 0.03, w * 0.56, h * 0.14, 0, 0, Math.PI * 2);
     ctx.fill();
-    // Wheels
-    ctx.fillStyle = "#101218";
+    ctx.fillStyle = "#10141c";
     ctx.fillRect(base.x - w * 0.46, base.y - h * 0.22, w * 0.16, h * 0.22);
     ctx.fillRect(base.x + w * 0.30, base.y - h * 0.22, w * 0.16, h * 0.22);
-    // Lower body
     const bodyGrad = ctx.createLinearGradient(base.x, base.y - h, base.x, base.y);
-    bodyGrad.addColorStop(0, v.primary ? "#cfd7e4" : "#9ba5b6");
-    bodyGrad.addColorStop(0.55, v.primary ? "#8e98aa" : "#6b7485");
-    bodyGrad.addColorStop(1, "#2c313c");
+    bodyGrad.addColorStop(0, v.primary ? "#dce4f2" : "#a0acc0");
+    bodyGrad.addColorStop(0.55, v.primary ? "#9aa7bc" : "#6c778c");
+    bodyGrad.addColorStop(1, "#2c3342");
     ctx.fillStyle = bodyGrad;
     roundRectPath(ctx, base.x - w * 0.50, base.y - h * 0.62, w, h * 0.54, Math.max(2, w * 0.12));
     ctx.fill();
-    // Cabin trapezoid
     ctx.beginPath();
     ctx.moveTo(base.x - w * 0.40, base.y - h * 0.58);
     ctx.lineTo(base.x - w * 0.30, base.y - h * 0.98);
@@ -902,8 +895,7 @@ export function createTeslaWorldViewRenderer({ canvas, target = globalThis } = {
     ctx.lineTo(base.x + w * 0.40, base.y - h * 0.58);
     ctx.closePath();
     ctx.fill();
-    // Rear window
-    ctx.fillStyle = "#151922";
+    ctx.fillStyle = "#141a24";
     ctx.beginPath();
     ctx.moveTo(base.x - w * 0.33, base.y - h * 0.61);
     ctx.lineTo(base.x - w * 0.26, base.y - h * 0.90);
@@ -911,16 +903,15 @@ export function createTeslaWorldViewRenderer({ canvas, target = globalThis } = {
     ctx.lineTo(base.x + w * 0.33, base.y - h * 0.61);
     ctx.closePath();
     ctx.fill();
-    // Tail lights
-    ctx.fillStyle = v.primary ? "#ff3b3c" : "#cf3a3a";
+    ctx.fillStyle = v.primary ? "#ff4240" : "#cf3a3a";
     ctx.fillRect(base.x - w * 0.44, base.y - h * 0.46, w * 0.20, Math.max(2, h * 0.08));
     ctx.fillRect(base.x + w * 0.24, base.y - h * 0.46, w * 0.20, Math.max(2, h * 0.08));
     ctx.restore();
   }
 
   function drawEgoCar3D(proj, model, nowSec) {
-    const rear = proj.project(0, 2.75, 0);
-    const front = proj.project(0, 6.95, 0);
+    const rear = proj.project(0, 1.9, 0);
+    const front = proj.project(0, 6.2, 0);
     if (!rear || !front) return;
 
     const rw = rear.scale * 2.02;
@@ -931,46 +922,58 @@ export function createTeslaWorldViewRenderer({ canvas, target = globalThis } = {
     const ty = front.y - front.scale * 0.45;
 
     ctx.save();
-    // Blindspot warning glowing amber arcs next to ego car
+    // Subtle Tesla-blue studio floor aura when FSD / Autopilot active
+    if (model.engaged || model.wvActive) {
+      const aura = ctx.createRadialGradient(cx, by - hPx * 0.05, rw * 0.12, cx, by - hPx * 0.05, rw * 0.95);
+      aura.addColorStop(0, "rgba(56,142,255,0.24)");
+      aura.addColorStop(0.6, "rgba(56,142,255,0.08)");
+      aura.addColorStop(1, "rgba(56,142,255,0)");
+      ctx.fillStyle = aura;
+      ctx.beginPath();
+      ctx.ellipse(cx, by, rw * 0.98, hPx * 0.36, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Blindspot red arcs
     if (model.leftBlindspot) {
       const g = ctx.createRadialGradient(cx - rw * 0.72, by - hPx * 0.3, 4, cx - rw * 0.72, by - hPx * 0.3, rw * 0.55);
-      g.addColorStop(0, "rgba(245,152,32,0.55)");
-      g.addColorStop(1, "rgba(245,152,32,0)");
+      g.addColorStop(0, "rgba(245,68,62,0.62)");
+      g.addColorStop(1, "rgba(245,68,62,0)");
       ctx.fillStyle = g;
-      ctx.fillRect(cx - rw * 1.4, by - hPx, rw * 1.0, hPx * 1.2);
+      ctx.fillRect(cx - rw * 1.4, by - hPx, rw, hPx * 1.2);
     }
     if (model.rightBlindspot) {
       const g = ctx.createRadialGradient(cx + rw * 0.72, by - hPx * 0.3, 4, cx + rw * 0.72, by - hPx * 0.3, rw * 0.55);
-      g.addColorStop(0, "rgba(245,152,32,0.55)");
-      g.addColorStop(1, "rgba(245,152,32,0)");
+      g.addColorStop(0, "rgba(245,68,62,0.62)");
+      g.addColorStop(1, "rgba(245,68,62,0)");
       ctx.fillStyle = g;
-      ctx.fillRect(cx + rw * 0.4, by - hPx, rw * 1.0, hPx * 1.2);
+      ctx.fillRect(cx + rw * 0.4, by - hPx, rw, hPx * 1.2);
     }
 
-    // Deep soft ground contact shadow
+    // Ground contact shadow
     const shGrad = ctx.createRadialGradient(cx, by + hPx * 0.04, rw * 0.1, cx, by + hPx * 0.04, rw * 0.68);
     shGrad.addColorStop(0, "rgba(0,0,0,0.92)");
-    shGrad.addColorStop(0.65, "rgba(0,0,0,0.55)");
+    shGrad.addColorStop(0.65, "rgba(0,0,0,0.52)");
     shGrad.addColorStop(1, "rgba(0,0,0,0)");
     ctx.fillStyle = shGrad;
     ctx.beginPath();
     ctx.ellipse(cx, by + hPx * 0.04, rw * 0.66, hPx * 0.22, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Rear tires
-    ctx.fillStyle = "#101218";
+    // Tires
+    ctx.fillStyle = "#10141c";
     roundRectPath(ctx, cx - rw * 0.48, by - hPx * 0.24, rw * 0.17, hPx * 0.26, rw * 0.04);
     ctx.fill();
     roundRectPath(ctx, cx + rw * 0.31, by - hPx * 0.24, rw * 0.17, hPx * 0.26, rw * 0.04);
     ctx.fill();
 
-    // Sculpted Snow White Pearl body shell (rear hatch + fenders + roof perspective)
+    // Pearl-white studio body shell with cool-blue rim
     const bodyGrad = ctx.createLinearGradient(cx, ty, cx, by);
-    bodyGrad.addColorStop(0, "#eef2f8");
-    bodyGrad.addColorStop(0.32, "#e0e6ef");
-    bodyGrad.addColorStop(0.65, "#c5cdd9");
-    bodyGrad.addColorStop(0.86, "#8c95a4");
-    bodyGrad.addColorStop(1, "#303540");
+    bodyGrad.addColorStop(0, "#f2f6fc");
+    bodyGrad.addColorStop(0.32, "#e2e9f4");
+    bodyGrad.addColorStop(0.65, "#c6d0df");
+    bodyGrad.addColorStop(0.86, "#8e99ac");
+    bodyGrad.addColorStop(1, "#303846");
     ctx.fillStyle = bodyGrad;
     ctx.beginPath();
     ctx.moveTo(cx - rw * 0.50, by - hPx * 0.16);
@@ -984,30 +987,17 @@ export function createTeslaWorldViewRenderer({ canvas, target = globalThis } = {
     ctx.fill();
 
     // Side mirrors
-    ctx.fillStyle = "#d4dce6";
+    ctx.fillStyle = "#d8e0ec";
     roundRectPath(ctx, cx - fw * 0.54, ty + hPx * 0.18, fw * 0.15, hPx * 0.09, 4);
     ctx.fill();
     roundRectPath(ctx, cx + fw * 0.39, ty + hPx * 0.18, fw * 0.15, hPx * 0.09, 4);
     ctx.fill();
 
-    // Roof glass / glossy studio highlight
-    const roofGrad = ctx.createLinearGradient(cx, ty, cx, by - hPx * 0.78);
-    roofGrad.addColorStop(0, "#eef3fa");
-    roofGrad.addColorStop(1, "#d5dde8");
-    ctx.fillStyle = roofGrad;
-    ctx.beginPath();
-    ctx.moveTo(cx - fw * 0.33, ty + hPx * 0.08);
-    ctx.lineTo(cx + fw * 0.33, ty + hPx * 0.08);
-    ctx.lineTo(cx + rw * 0.34, by - hPx * 0.80);
-    ctx.lineTo(cx - rw * 0.34, by - hPx * 0.80);
-    ctx.closePath();
-    ctx.fill();
-
-    // Dark panoramic rear windshield
+    // Panoramic dark roof & rear glass
     const winGrad = ctx.createLinearGradient(cx, by - hPx * 0.80, cx, by - hPx * 0.50);
-    winGrad.addColorStop(0, "#0e121a");
-    winGrad.addColorStop(0.5, "#1b2230");
-    winGrad.addColorStop(1, "#0d1118");
+    winGrad.addColorStop(0, "#0d121c");
+    winGrad.addColorStop(0.5, "#1b2434");
+    winGrad.addColorStop(1, "#0d121c");
     ctx.fillStyle = winGrad;
     ctx.beginPath();
     ctx.moveTo(cx - rw * 0.35, by - hPx * 0.78);
@@ -1017,8 +1007,8 @@ export function createTeslaWorldViewRenderer({ canvas, target = globalThis } = {
     ctx.closePath();
     ctx.fill();
 
-    // Dark sculpted lower rear diffuser
-    ctx.fillStyle = "#1b1f27";
+    // Lower diffuser
+    ctx.fillStyle = "#1a1f2a";
     ctx.beginPath();
     ctx.moveTo(cx - rw * 0.45, by - hPx * 0.22);
     ctx.lineTo(cx + rw * 0.45, by - hPx * 0.22);
@@ -1027,47 +1017,45 @@ export function createTeslaWorldViewRenderer({ canvas, target = globalThis } = {
     ctx.closePath();
     ctx.fill();
 
-    // Iconic Full-Width Glowing Crimson EV Rear Light Bar (like EV6 / Ioniq 5 in [Image #1])
+    // Rear LED brake bar
     const barY = by - hPx * 0.45;
-    const barH = Math.max(4, hPx * 0.075);
+    const barH = Math.max(4, hPx * 0.072);
     ctx.save();
-    ctx.shadowColor = model.braking ? "rgba(255,34,42,0.95)" : "rgba(255,40,48,0.65)";
-    ctx.shadowBlur = model.braking ? 22 : 11;
+    ctx.shadowColor = model.braking ? "rgba(255,44,48,0.95)" : "rgba(255,48,54,0.55)";
+    ctx.shadowBlur = model.braking ? 22 : 10;
     const ledGrad = ctx.createLinearGradient(cx - rw * 0.46, barY, cx + rw * 0.46, barY);
-    ledGrad.addColorStop(0, "#ff2228");
-    ledGrad.addColorStop(0.5, model.braking ? "#ff5e56" : "#ff363c");
-    ledGrad.addColorStop(1, "#ff2228");
+    ledGrad.addColorStop(0, "#ff262c");
+    ledGrad.addColorStop(0.5, model.braking ? "#ff645c" : "#ff3c42");
+    ledGrad.addColorStop(1, "#ff262c");
     ctx.strokeStyle = ledGrad;
     ctx.lineWidth = barH;
     ctx.lineCap = "round";
     ctx.beginPath();
-    ctx.moveTo(cx - rw * 0.45, barY + barH * 0.8);
-    ctx.quadraticCurveTo(cx - rw * 0.36, barY - barH * 0.3, cx, barY - barH * 0.3);
-    ctx.quadraticCurveTo(cx + rw * 0.36, barY - barH * 0.3, cx + rw * 0.45, barY + barH * 0.8);
+    ctx.moveTo(cx - rw * 0.44, barY + barH * 0.7);
+    ctx.quadraticCurveTo(cx - rw * 0.35, barY - barH * 0.3, cx, barY - barH * 0.3);
+    ctx.quadraticCurveTo(cx + rw * 0.35, barY - barH * 0.3, cx + rw * 0.44, barY + barH * 0.7);
     ctx.stroke();
     ctx.restore();
 
-    // Animated amber turn signals
     const blinkOn = Math.floor(nowSec * 2.4) % 2 === 0;
     if (model.leftBlinker && blinkOn) {
       ctx.save();
-      ctx.shadowColor = "rgba(255,168,20,0.95)";
+      ctx.shadowColor = "rgba(255,168,24,0.95)";
       ctx.shadowBlur = 14;
-      ctx.fillStyle = "#ffac20";
-      roundRectPath(ctx, cx - rw * 0.46, barY + barH * 0.9, rw * 0.16, barH * 0.9, 3);
+      ctx.fillStyle = "#ffac24";
+      roundRectPath(ctx, cx - rw * 0.46, barY + barH * 0.85, rw * 0.16, barH * 0.88, 3);
       ctx.fill();
       ctx.restore();
     }
     if (model.rightBlinker && blinkOn) {
       ctx.save();
-      ctx.shadowColor = "rgba(255,168,20,0.95)";
+      ctx.shadowColor = "rgba(255,168,24,0.95)";
       ctx.shadowBlur = 14;
-      ctx.fillStyle = "#ffac20";
-      roundRectPath(ctx, cx + rw * 0.30, barY + barH * 0.9, rw * 0.16, barH * 0.9, 3);
+      ctx.fillStyle = "#ffac24";
+      roundRectPath(ctx, cx + rw * 0.30, barY + barH * 0.85, rw * 0.16, barH * 0.88, 3);
       ctx.fill();
       ctx.restore();
     }
-
     ctx.restore();
   }
 
@@ -1129,7 +1117,7 @@ export function createTeslaWorldViewRenderer({ canvas, target = globalThis } = {
     ctx.save();
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
-    ctx.lineWidth = Math.max(2.5, s * 0.075);
+    ctx.lineWidth = Math.max(2.4, s * 0.072);
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
     ctx.beginPath();
@@ -1139,8 +1127,8 @@ export function createTeslaWorldViewRenderer({ canvas, target = globalThis } = {
     if (bits.straight) {
       ctx.beginPath();
       ctx.moveTo(shaftX, cy - s * 0.36);
-      ctx.lineTo(shaftX - s * 0.15, cy - s * 0.15);
-      ctx.lineTo(shaftX + s * 0.15, cy - s * 0.15);
+      ctx.lineTo(shaftX - s * 0.14, cy - s * 0.15);
+      ctx.lineTo(shaftX + s * 0.14, cy - s * 0.15);
       ctx.closePath();
       ctx.fill();
     }
@@ -1148,12 +1136,12 @@ export function createTeslaWorldViewRenderer({ canvas, target = globalThis } = {
       const by = bits.straight ? cy - s * 0.01 : cy - s * 0.06;
       ctx.beginPath();
       ctx.moveTo(shaftX, by);
-      ctx.lineTo(shaftX - s * 0.18, by);
+      ctx.lineTo(shaftX - s * 0.17, by);
       ctx.stroke();
       ctx.beginPath();
-      ctx.moveTo(shaftX - s * 0.33, by);
-      ctx.lineTo(shaftX - s * 0.14, by - s * 0.13);
-      ctx.lineTo(shaftX - s * 0.14, by + s * 0.13);
+      ctx.moveTo(shaftX - s * 0.32, by);
+      ctx.lineTo(shaftX - s * 0.14, by - s * 0.12);
+      ctx.lineTo(shaftX - s * 0.14, by + s * 0.12);
       ctx.closePath();
       ctx.fill();
     }
@@ -1161,12 +1149,12 @@ export function createTeslaWorldViewRenderer({ canvas, target = globalThis } = {
       const by = bits.straight ? cy - s * 0.01 : cy - s * 0.06;
       ctx.beginPath();
       ctx.moveTo(shaftX, by);
-      ctx.lineTo(shaftX + s * 0.18, by);
+      ctx.lineTo(shaftX + s * 0.17, by);
       ctx.stroke();
       ctx.beginPath();
-      ctx.moveTo(shaftX + s * 0.33, by);
-      ctx.lineTo(shaftX + s * 0.14, by - s * 0.13);
-      ctx.lineTo(shaftX + s * 0.14, by + s * 0.13);
+      ctx.moveTo(shaftX + s * 0.32, by);
+      ctx.lineTo(shaftX + s * 0.14, by - s * 0.12);
+      ctx.lineTo(shaftX + s * 0.14, by + s * 0.12);
       ctx.closePath();
       ctx.fill();
     }
@@ -1174,395 +1162,306 @@ export function createTeslaWorldViewRenderer({ canvas, target = globalThis } = {
   }
 
   function drawOverlay(model, w, h, wideMode) {
-    // Unified scale unit `u` anchored to height (on wide 480px -> u=1.0; on tablet 900px -> u~1.38)
     const u = wideMode
       ? clamp(Math.min(w / 1920, h / 480), 0.48, 1.5)
-      : clamp(Math.min(w / 1380, h / 780), 0.62, 1.45);
-    const padX = Math.round(22 * u);
-    const leftW = Math.round(366 * u);
-    const leftCx = padX + leftW * 0.5;
+      : clamp(Math.min(w / 1400, h / 820), 0.65, 1.45);
+    const padX = Math.round(26 * u);
+    const railW = Math.round(356 * u);
+    const rightRailX = padX + railW;
     const ko = model.lang === "ko";
 
-    // --- 1. TOP-LEFT TRAFFIC LIGHT PILL ---
+    // === 1. LEFT FLOATING TESLA DRIVING RAIL ===
     {
-      const px = padX;
-      const py = Math.round(16 * u);
-      const pw = Math.round(98 * u);
-      const ph = Math.round(38 * u);
-      roundRectPath(ctx, px, py, pw, ph, ph * 0.5);
-      ctx.fillStyle = "rgba(22,26,34,0.92)";
-      ctx.fill();
-      ctx.strokeStyle = "rgba(56,64,80,0.8)";
-      ctx.lineWidth = 1.2 * u;
-      ctx.stroke();
-
-      const cy = py + ph * 0.5;
-      const lenses = [
-        [px + 20 * u, model.light.red, RED_LIGHT],
-        [px + 49 * u, model.light.yellow, YELLOW_LIGHT],
-        [px + 78 * u, model.light.green || model.light.leftArrow, GREEN],
-      ];
-      for (const [lx, active, col] of lenses) {
-        ctx.save();
+      // 1a. PRND Gear Strip
+      const gears = ["P", "R", "N", "D"];
+      const gearY = Math.round(34 * u);
+      for (let i = 0; i < gears.length; i += 1) {
+        const g = gears[i];
+        const gx = padX + 12 * u + i * 34 * u;
+        const active = model.gear === g;
+        ctx.font = `${active ? 700 : 500} ${Math.round((active ? 26 : 22) * u)}px ${FONT_NUM}`;
+        ctx.fillStyle = active ? WHITE : DIM;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(g, gx, gearY);
         if (active) {
-          ctx.shadowColor = col;
-          ctx.shadowBlur = 12 * u;
-          ctx.fillStyle = col;
-        } else {
-          ctx.fillStyle = "#303540";
+          roundRectPath(ctx, gx - 9 * u, gearY + 16 * u, 18 * u, 3 * u, 1.5 * u);
+          ctx.fillStyle = TESLA_BLUE;
+          ctx.fill();
         }
-        ctx.beginPath();
-        ctx.arc(lx, cy, 9.2 * u, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
       }
-      if (model.light.leftArrow) {
-        const lx = px + 78 * u;
-        ctx.strokeStyle = "#08120c";
-        ctx.fillStyle = "#08120c";
-        ctx.lineWidth = 2 * u;
-        ctx.beginPath();
-        ctx.moveTo(lx + 4.5 * u, cy);
-        ctx.lineTo(lx - 2.5 * u, cy);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.moveTo(lx - 6 * u, cy);
-        ctx.lineTo(lx - 1.5 * u, cy - 3.8 * u);
-        ctx.lineTo(lx - 1.5 * u, cy + 3.8 * u);
-        ctx.closePath();
-        ctx.fill();
-      }
-    }
 
-    // --- 2. LEFT TELEMETRY COLUMN (Speed limit badge, giant speed, cruise row, scale bar, gap bar, status) ---
-    {
-      const topOffset = wideMode ? 0 : Math.round((h - 480 * u) * 0.16);
-      const badgeY = Math.round(74 * u) + topOffset;
-
+      // 1b. Clean Tesla LIMIT Plate (top-right of left rail)
       if (model.roadLimitKph !== null && model.roadLimitKph > 0) {
         const limDisp = Math.round(model.isMetric ? model.roadLimitKph : model.roadLimitKph * KPH_TO_MPH);
         const limTxt = String(limDisp);
-        ctx.font = `700 ${Math.round(32 * u)}px ${FONT_NUM}`;
+        const pw = 72 * u;
+        const ph = 66 * u;
+        const px = rightRailX - pw;
+        const py = 16 * u;
+        const over = (anim.speed > limDisp + 4);
+        roundRectPath(ctx, px, py, pw, ph, 10 * u);
+        ctx.fillStyle = "#f4f7fc";
+        ctx.fill();
+        ctx.strokeStyle = over ? CORAL : "#c6ceda";
+        ctx.lineWidth = (over ? 3 : 2) * u;
+        ctx.stroke();
+        ctx.font = `700 ${Math.round(11 * u)}px ${FONT_NUM}`;
+        ctx.fillStyle = "#4c5462";
+        ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        const lw = ctx.measureText(limTxt).width;
-        if (model.speedBadge) {
-          ctx.font = `700 ${Math.round(19 * u)}px ${FONT_SANS}`;
-          const bw = ctx.measureText(model.speedBadge.text).width;
-          const pillW = bw + 20 * u;
-          const pillH = 30 * u;
-          const totalW = lw + 12 * u + pillW;
-          const x0 = leftCx - totalW * 0.5;
-          ctx.font = `700 ${Math.round(32 * u)}px ${FONT_NUM}`;
-          ctx.fillStyle = WHITE;
-          ctx.textAlign = "left";
-          ctx.fillText(limTxt, x0, badgeY);
-          roundRectPath(ctx, x0 + lw + 12 * u, badgeY - pillH * 0.5, pillW, pillH, 7 * u);
-          ctx.fillStyle = model.speedBadge.bg;
-          ctx.fill();
-          ctx.font = `700 ${Math.round(19 * u)}px ${FONT_SANS}`;
-          ctx.fillStyle = "#101216";
-          ctx.textAlign = "center";
-          ctx.fillText(model.speedBadge.text, x0 + lw + 12 * u + pillW * 0.5, badgeY + 0.5 * u);
-        } else {
-          ctx.fillStyle = MUTED;
-          ctx.textAlign = "center";
-          ctx.fillText(limTxt, leftCx, badgeY);
-        }
+        ctx.fillText("LIMIT", px + pw * 0.5, py + 15 * u);
+        ctx.font = `800 ${Math.round((limTxt.length >= 3 ? 30 : 36) * u)}px ${FONT_NUM}`;
+        ctx.fillStyle = "#0e121a";
+        ctx.fillText(limTxt, px + pw * 0.5, py + 44 * u);
       }
 
-      // Giant Speed Numeral
-      const speedY = Math.round(172 * u) + topOffset;
-      ctx.font = `700 ${Math.round(138 * u)}px ${FONT_NUM}`;
+      // 1c. Hero Speed Numeral + Unit
+      const topShift = wideMode ? 0 : Math.round(20 * u);
+      const speedY = Math.round(146 * u) + topShift;
+      ctx.font = `300 ${Math.round(132 * u)}px ${FONT_NUM}`;
       ctx.fillStyle = WHITE;
-      ctx.textAlign = "center";
+      ctx.textAlign = "left";
       ctx.textBaseline = "middle";
-      ctx.fillText(String(Math.max(0, Math.round(anim.speed))), leftCx, speedY);
+      ctx.fillText(String(Math.max(0, Math.round(anim.speed))), padX + 4 * u, speedY);
+      ctx.font = `500 ${Math.round(20 * u)}px ${FONT_NUM}`;
+      ctx.fillStyle = MUTED;
+      ctx.fillText(model.isMetric ? "km/h" : "mph", padX + 10 * u, speedY + 72 * u);
 
-      // Cruise Control Row: [v] [^]   80   (steering wheel)
-      const rowY = Math.round(284 * u) + topOffset;
-      const accelOn = model.engaged && !model.braking;
-
-      // Down chevron circle
-      const dcx = padX + 24 * u;
-      ctx.fillStyle = model.braking ? "#e67026" : "#20242e";
-      ctx.beginPath();
-      ctx.arc(dcx, rowY, 20 * u, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = model.braking ? WHITE : "#828a98";
-      ctx.lineWidth = 3 * u;
-      ctx.lineCap = "round";
-      ctx.lineJoin = "round";
-      ctx.beginPath();
-      ctx.moveTo(dcx - 7 * u, rowY - 3 * u);
-      ctx.lineTo(dcx, rowY + 4 * u);
-      ctx.lineTo(dcx + 7 * u, rowY - 3 * u);
-      ctx.stroke();
-
-      // Up chevron circle
-      const ucx = padX + 76 * u;
+      // 1d. Tesla Blue Autosteer Wheel + MAX Cruise Capsule
+      const wcx = rightRailX - 36 * u;
+      const wcy = Math.round(126 * u) + topShift;
+      const wr = 25 * u;
       ctx.save();
-      if (accelOn) {
-        ctx.shadowColor = "rgba(50,215,106,0.55)";
-        ctx.shadowBlur = 14 * u;
-        ctx.fillStyle = GREEN;
+      if (model.latActive) {
+        ctx.shadowColor = "rgba(56,142,255,0.55)";
+        ctx.shadowBlur = 16 * u;
+        ctx.fillStyle = TESLA_BLUE;
       } else {
-        ctx.fillStyle = "#20242e";
+        ctx.fillStyle = "#1c222e";
       }
       ctx.beginPath();
-      ctx.arc(ucx, rowY, 20 * u, 0, Math.PI * 2);
+      ctx.arc(wcx, wcy, wr, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
-      ctx.strokeStyle = accelOn ? WHITE : "#828a98";
-      ctx.lineWidth = 3 * u;
-      ctx.beginPath();
-      ctx.moveTo(ucx - 7 * u, rowY + 3 * u);
-      ctx.lineTo(ucx, rowY - 4 * u);
-      ctx.lineTo(ucx + 7 * u, rowY + 3 * u);
-      ctx.stroke();
 
-      // Set speed
-      const cruiseStr = model.cruiseDisp !== null ? String(Math.round(model.cruiseDisp)) : "--";
-      ctx.font = `700 ${Math.round(56 * u)}px ${FONT_NUM}`;
-      ctx.fillStyle = model.engaged ? GREEN : MUTED;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText(cruiseStr, leftCx, rowY + 1 * u);
-
-      // Rotated Steering Wheel
-      const wcx = padX + leftW - 36 * u;
-      const wr = 23 * u;
-      const wCol = model.latActive ? GREEN : "#666e7c";
       ctx.save();
-      ctx.translate(wcx, rowY);
+      ctx.translate(wcx, wcy);
       ctx.rotate((-anim.steer * Math.PI) / 180);
-      if (model.latActive) {
-        ctx.shadowColor = "rgba(50,215,106,0.5)";
-        ctx.shadowBlur = 10 * u;
-      }
-      ctx.strokeStyle = wCol;
-      ctx.lineWidth = 3.8 * u;
+      const wFg = model.latActive ? WHITE : MUTED;
+      ctx.strokeStyle = wFg;
+      ctx.fillStyle = wFg;
+      ctx.lineWidth = 3.2 * u;
       ctx.beginPath();
-      ctx.arc(0, 0, wr, 0, Math.PI * 2);
+      ctx.arc(0, 0, wr * 0.62, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.fillStyle = wCol;
       ctx.beginPath();
-      ctx.arc(0, 0, 4.6 * u, 0, Math.PI * 2);
+      ctx.arc(0, 0, 3.6 * u, 0, Math.PI * 2);
       ctx.fill();
       for (const deg of [0, 180, 90]) {
         const rad = (deg * Math.PI) / 180;
         ctx.beginPath();
         ctx.moveTo(0, 0);
-        ctx.lineTo(Math.cos(rad) * (wr - 2 * u), Math.sin(rad) * (wr - 2 * u));
+        ctx.lineTo(Math.cos(rad) * (wr * 0.58), Math.sin(rad) * (wr * 0.58));
         ctx.stroke();
       }
       ctx.restore();
 
-      // Speed Scale Bar
-      const barY = Math.round(334 * u) + topOffset;
-      const maxScale = model.isMetric ? 200 : 120;
-      roundRectPath(ctx, padX, barY, leftW, 5 * u, 2.5 * u);
-      ctx.fillStyle = "#242a36";
+      // MAX Cruise Capsule
+      const capW = 88 * u;
+      const capH = 56 * u;
+      const capX = rightRailX - capW;
+      const capY = Math.round(170 * u) + topShift;
+      roundRectPath(ctx, capX, capY, capW, capH, 12 * u);
+      ctx.fillStyle = GLASS_BG;
       ctx.fill();
-      const sFrac = clamp(anim.speed / maxScale, 0, 1);
-      if (sFrac > 0.005) {
-        roundRectPath(ctx, padX, barY, Math.max(6 * u, leftW * sFrac), 5 * u, 2.5 * u);
-        ctx.fillStyle = model.engaged ? "#2e86ff" : "#8c98aa";
-        ctx.fill();
-      }
-      if (model.roadLimitKph !== null && model.roadLimitKph > 0) {
-        const lDisp = model.isMetric ? model.roadLimitKph : model.roadLimitKph * KPH_TO_MPH;
-        const lx = padX + leftW * clamp(lDisp / maxScale, 0, 1);
-        roundRectPath(ctx, lx - 2 * u, barY - 4 * u, 4 * u, 13 * u, 1.5 * u);
-        ctx.fillStyle = CRIMSON;
-        ctx.fill();
-      }
-      if (model.cruiseDisp !== null && model.cruiseDisp > 0) {
-        const cxTick = padX + leftW * clamp(model.cruiseDisp / maxScale, 0, 1);
-        roundRectPath(ctx, cxTick - 2 * u, barY - 5 * u, 4 * u, 15 * u, 1.5 * u);
-        ctx.fillStyle = WHITE;
-        ctx.fill();
-      }
-      const ticks = model.isMetric ? ["0", "50", "100", "150", "200"] : ["0", "30", "60", "90", "120"];
-      ctx.font = `600 ${Math.round(15 * u)}px ${FONT_NUM}`;
-      ctx.fillStyle = DIM;
-      ctx.textBaseline = "middle";
-      for (let i = 0; i < ticks.length; i += 1) {
-        ctx.textAlign = i === 0 ? "left" : (i === 4 ? "right" : "center");
-        ctx.fillText(ticks[i], padX + leftW * (i / 4), barY + 21 * u);
-      }
-
-      // 4-Segment Follow Gap Bar
-      const gapY = Math.round(382 * u) + topOffset;
-      const segGap = 10 * u;
-      const segW = (leftW - segGap * 3) / 4;
-      for (let i = 0; i < 4; i += 1) {
-        const sx = padX + i * (segW + segGap);
-        roundRectPath(ctx, sx, gapY, segW, 13 * u, 6.5 * u);
-        ctx.fillStyle = (i + 1) <= model.gap ? SKY : "#262b36";
-        ctx.fill();
-      }
-
-      // Bottom-Left Status + Right %
-      const statusY = wideMode ? Math.round(436 * u) : Math.min(h - 32 * u, gapY + 56 * u);
-      let statusLabel = ko ? "주행 대기" : "Standby";
-      if (model.wvActive) {
-        const intentMap = ko
-          ? ["월드뷰 주행", "좌측 차로변경", "우측 차로변경", "자동 좌회전", "자동 우회전", "신호·정지 제어"]
-          : ["WorldView", "Lane Left", "Lane Right", "Auto Left", "Auto Right", "Stop Control"];
-        statusLabel = intentMap[model.wvIntent] || intentMap[0];
-      } else if (model.engaged || model.latActive) {
-        statusLabel = ko ? "자동주행" : "Autopilot";
-      }
-      ctx.font = `600 ${Math.round(24 * u)}px ${FONT_SANS}`;
-      ctx.fillStyle = model.wvActive ? SKY : (model.engaged ? "#d4dce8" : MUTED);
-      ctx.textAlign = "left";
-      ctx.textBaseline = "middle";
-      ctx.fillText(statusLabel, padX, statusY);
-
-      if (model.bottomPct !== null) {
-        ctx.font = `700 ${Math.round(28 * u)}px ${FONT_NUM}`;
-        ctx.fillStyle = WHITE;
-        ctx.textAlign = "right";
-        ctx.fillText(`${Math.round(clamp(model.bottomPct, 0, 100))}%`, padX + leftW, statusY);
-      }
-    }
-
-    // --- 3. MID-LEFT FLOATING SPEED LIMIT / CAMERA SIGN ---
-    if (model.roadLimitKph !== null && model.roadLimitKph > 0) {
-      const scx = wideMode ? Math.round(520 * u) : Math.round(padX + leftW + Math.min(82 * u, w * 0.062));
-      const scy = wideMode ? Math.round(180 * u) : Math.round(h * 0.25);
-      const r = (wideMode ? 62 : 56) * u;
-
-      ctx.save();
-      ctx.shadowColor = "rgba(228,36,72,0.38)";
-      ctx.shadowBlur = 18 * u;
-      ctx.fillStyle = CRIMSON;
-      ctx.beginPath();
-      ctx.arc(scx, scy, r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-
-      ctx.fillStyle = "#f8fafc";
-      ctx.beginPath();
-      ctx.arc(scx, scy, r - 13 * u, 0, Math.PI * 2);
-      ctx.fill();
-
-      const limStr = String(Math.round(model.isMetric ? model.roadLimitKph : model.roadLimitKph * KPH_TO_MPH));
-      ctx.font = `800 ${Math.round((limStr.length >= 3 ? 46 : 56) * u)}px ${FONT_NUM}`;
-      ctx.fillStyle = "#12161c";
+      ctx.strokeStyle = model.engaged ? TESLA_BLUE : GLASS_BORDER;
+      ctx.lineWidth = (model.engaged ? 2 : 1.2) * u;
+      ctx.stroke();
+      ctx.font = `700 ${Math.round(12 * u)}px ${FONT_NUM}`;
+      ctx.fillStyle = model.engaged ? TESLA_CYAN : DIM;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(limStr, scx, scy + 2 * u);
+      ctx.fillText("MAX", capX + capW * 0.5, capY + 14 * u);
+      ctx.font = `700 ${Math.round(28 * u)}px ${FONT_NUM}`;
+      ctx.fillStyle = model.engaged ? WHITE : MUTED;
+      ctx.fillText(model.cruiseDisp !== null ? String(Math.round(model.cruiseDisp)) : "--", capX + capW * 0.5, capY + 39 * u);
 
-      if (model.sdiDistM !== null && model.sdiDistM > 0) {
-        const dParts = formatDistanceParts(model.sdiDistM, model.isMetric);
-        ctx.font = `700 ${Math.round(40 * u)}px ${FONT_NUM}`;
-        ctx.fillStyle = WHITE;
-        ctx.fillText(`${dParts.num}${dParts.unit}`, scx, scy + 92 * u);
-        ctx.font = `600 ${Math.round(21 * u)}px ${FONT_SANS}`;
-        ctx.fillStyle = MUTED;
-        ctx.fillText(model.sdiLabel, scx, scy + 132 * u);
-      } else {
-        ctx.font = `600 ${Math.round(21 * u)}px ${FONT_SANS}`;
-        ctx.fillStyle = MUTED;
-        ctx.fillText(ko ? "제한속도" : "LIMIT", scx, scy + 90 * u);
-      }
-    }
-
-    // --- 4. TOP-CENTER FLOATING LANE GUIDANCE BAR ---
-    if (model.lanesBar?.items?.length) {
-      const items = model.lanesBar.items;
-      const cellW = 54 * u;
-      const cellH = 60 * u;
-      const gap = 8 * u;
-      const totalW = items.length * cellW + (items.length - 1) * gap;
-      const x0 = w * 0.5 - totalW * 0.5;
-      const y0 = 14 * u;
-      for (let i = 0; i < items.length; i += 1) {
-        const it = items[i];
-        const x = x0 + i * (cellW + gap);
-        if (it.recommended) {
-          ctx.save();
-          ctx.shadowColor = "rgba(28,124,255,0.45)";
-          ctx.shadowBlur = 12 * u;
-          roundRectPath(ctx, x, y0, cellW, cellH, 10 * u);
-          ctx.fillStyle = BLUE;
-          ctx.fill();
-          ctx.restore();
-        }
-        drawLaneArrow(x + cellW * 0.5, y0 + cellH * 0.5, cellW, it.turnCode, it.recommended ? WHITE : "#7c8494");
-        if (i === model.lanesBar.currentIndex) {
-          roundRectPath(ctx, x + 12 * u, y0 + cellH + 4 * u, cellW - 24 * u, 3.5 * u, 2 * u);
-          ctx.fillStyle = it.recommended ? "#bee2ff" : SKY;
-          ctx.fill();
-        }
-      }
-    }
-
-    // --- 5. BOTTOM-CENTER FLOATING FROSTED ETA / WORLDVIEW PILL ---
-    {
-      const pillW = Math.min(w * 0.44, 438 * u);
-      const pillH = 54 * u;
-      const px = w * 0.5 - pillW * 0.5;
-      const py = h - pillH - 14 * u;
-      const midY = py + pillH * 0.5;
-      roundRectPath(ctx, px, py, pillW, pillH, 14 * u);
-      ctx.fillStyle = "rgba(20,24,32,0.92)";
+      // 1e. Authentic Tesla Bidirectional EV Power / Regen Bar
+      const prY = Math.round(252 * u) + topShift;
+      const prH = 7 * u;
+      const midX = padX + railW * 0.5;
+      roundRectPath(ctx, padX, prY, railW, prH, 3.5 * u);
+      ctx.fillStyle = "#1c222e";
       ctx.fill();
-      ctx.strokeStyle = "rgba(62,72,90,0.85)";
+      const accelVal = model.braking ? Math.min(-0.8, anim.accel) : anim.accel;
+      const prFrac = clamp(accelVal / 3.0, -1, 1);
+      if (prFrac > 0.02) {
+        const bw = Math.max(6 * u, railW * 0.5 * prFrac);
+        roundRectPath(ctx, midX, prY, bw, prH, 3.5 * u);
+        ctx.fillStyle = TESLA_CYAN;
+        ctx.fill();
+      } else if (prFrac < -0.02) {
+        const bw = Math.max(6 * u, railW * 0.5 * (-prFrac));
+        roundRectPath(ctx, midX - bw, prY, bw, prH, 3.5 * u);
+        ctx.fillStyle = REGEN_GREEN;
+        ctx.fill();
+      }
+      roundRectPath(ctx, midX - 1.5 * u, prY - 3 * u, 3 * u, prH + 6 * u, 1.5 * u);
+      ctx.fillStyle = "#bcc6d6";
+      ctx.fill();
+      ctx.font = `600 ${Math.round(13 * u)}px ${FONT_SANS}`;
+      ctx.fillStyle = DIM;
+      ctx.textAlign = "left";
+      ctx.fillText(ko ? "회생" : "REGEN", padX, prY + 20 * u);
+      ctx.textAlign = "right";
+      ctx.fillText(ko ? "출력" : "POWER", rightRailX, prY + 20 * u);
+
+      // 1f. WorldView-NOO Status + Gap Card
+      const cardY = Math.round(296 * u) + topShift;
+      const cardH = 92 * u;
+      const accent = model.wvActive
+        ? (model.wvIntent === 1 || model.wvIntent === 2 ? TESLA_CYAN : (model.wvIntent === 5 ? AMBER : TESLA_BLUE))
+        : (model.engaged ? TESLA_BLUE : DIM);
+      roundRectPath(ctx, padX, cardY, railW, cardH, 14 * u);
+      ctx.fillStyle = GLASS_BG;
+      ctx.fill();
+      ctx.strokeStyle = model.wvActive ? accent : GLASS_BORDER;
       ctx.lineWidth = 1.2 * u;
       ctx.stroke();
 
-      ctx.textBaseline = "middle";
-      if (model.eta) {
-        const now = new Date();
-        const arrival = new Date(now.getTime() + model.eta.remainingTimeSec * 1000);
-        const etaStr = model.clockOverride ? "8:18" : formatClockHM(arrival);
-        const mins = Math.max(1, Math.round(model.eta.remainingTimeSec / 60));
-        const dur = mins >= 60
-          ? (ko ? `(${Math.floor(mins / 60)}시간 ${mins % 60}분)` : `(${Math.floor(mins / 60)}h ${mins % 60}m)`)
-          : (ko ? `(${mins}분)` : `(${mins}m)`);
-        const dist = formatDistanceParts(model.eta.remainingDistanceM, model.isMetric);
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.arc(padX + 20 * u, cardY + 26 * u, 5.5 * u, 0, Math.PI * 2);
+      ctx.fill();
 
-        ctx.font = `600 ${Math.round(21 * u)}px ${FONT_SANS}`;
-        ctx.fillStyle = MUTED;
-        ctx.textAlign = "left";
-        ctx.fillText(ko ? "도착" : "ETA", px + 30 * u, midY + 1 * u);
+      const intentLabels = ko
+        ? ["월드뷰 FSD", "좌측 차로변경", "우측 차로변경", "교차로 좌회전", "교차로 우회전", "신호 · 정지 제어"]
+        : ["WorldView FSD", "Lane Change L", "Lane Change R", "Left Turn", "Right Turn", "Stop Control"];
+      const modeLbl = model.wvActive
+        ? (intentLabels[model.wvIntent] || intentLabels[0])
+        : (model.engaged ? (ko ? "오토파일럿" : "Autopilot") : (ko ? "주행 대기" : "Standby"));
+      ctx.font = `600 ${Math.round(22 * u)}px ${FONT_SANS}`;
+      ctx.fillStyle = WHITE;
+      ctx.textAlign = "left";
+      ctx.fillText(modeLbl, padX + 36 * u, cardY + 26 * u);
 
-        ctx.font = `700 ${Math.round(29 * u)}px ${FONT_NUM}`;
-        ctx.fillStyle = WHITE;
-        ctx.fillText(etaStr, px + 84 * u, midY);
-
-        ctx.font = `500 ${Math.round(21 * u)}px ${FONT_SANS}`;
-        ctx.fillStyle = MUTED;
-        ctx.fillText(dur, px + 168 * u, midY + 1 * u);
-
-        ctx.font = `700 ${Math.round(29 * u)}px ${FONT_NUM}`;
-        ctx.fillStyle = WHITE;
-        ctx.textAlign = "right";
-        ctx.fillText(dist.num, px + pillW - 68 * u, midY);
-
-        ctx.font = `500 ${Math.round(20 * u)}px ${FONT_SANS}`;
-        ctx.fillStyle = MUTED;
-        ctx.fillText(dist.unit, px + pillW - 26 * u, midY + 2 * u);
-      } else {
-        const modeTxt = model.wvActive
-          ? (ko ? "월드뷰 주행" : "WorldView Active")
-          : (model.hasLiveData ? (ko ? "전방 인식 주행" : "Autopilot View") : (ko ? "주행 데이터 대기 중" : "Waiting for data"));
-        const info = `${modeTxt}  ·  ${ko ? `전방 ${model.vehicles.length}대` : `${model.vehicles.length} Objects`}`;
-        ctx.font = `600 ${Math.round(22 * u)}px ${FONT_SANS}`;
-        ctx.fillStyle = "#d6deea";
+      if (model.wvConnected) {
+        const alignTxt = model.wvAlign === 0 ? "MAP" : (model.wvAlign === 1 ? "COARSE" : "VISION");
+        roundRectPath(ctx, rightRailX - 82 * u, cardY + 13 * u, 68 * u, 26 * u, 6 * u);
+        ctx.fillStyle = GLASS_INNER;
+        ctx.fill();
+        ctx.font = `700 ${Math.round(13 * u)}px ${FONT_NUM}`;
+        ctx.fillStyle = TESLA_CYAN;
         ctx.textAlign = "center";
-        ctx.fillText(info, w * 0.5, midY);
+        ctx.fillText(alignTxt, rightRailX - 48 * u, cardY + 26 * u);
+      }
+
+      // Row 2: Gap ticks + Lead distance
+      ctx.font = `600 ${Math.round(15 * u)}px ${FONT_SANS}`;
+      ctx.fillStyle = MUTED;
+      ctx.textAlign = "left";
+      ctx.fillText(ko ? "차간" : "GAP", padX + 18 * u, cardY + 66 * u);
+      for (let i = 0; i < 4; i += 1) {
+        const gx = padX + 62 * u + i * 28 * u;
+        roundRectPath(ctx, gx, cardY + 60 * u, 22 * u, 10 * u, 4 * u);
+        ctx.fillStyle = (i + 1) <= model.gap ? TESLA_BLUE : "#242c3a";
+        ctx.fill();
+      }
+      const lead = model.vehicles.find((v) => v.primary);
+      if (lead) {
+        const dp = formatDistanceParts(lead.x, model.isMetric);
+        ctx.font = `600 ${Math.round(18 * u)}px ${FONT_SANS}`;
+        ctx.fillStyle = SILVER;
+        ctx.textAlign = "right";
+        ctx.fillText(ko ? `선행 ${dp.num}${dp.unit}` : `Lead ${dp.num}${dp.unit}`, rightRailX - 16 * u, cardY + 66 * u);
+      }
+
+      // 1g. Bottom-Left: Authentic Tesla Horizontal EV Battery Capsule + Signal Note
+      const botY = wideMode ? Math.round(436 * u) : Math.round(h - 36 * u);
+      if (model.batteryPct !== null) {
+        const pct = Math.round(clamp(model.batteryPct, 0, 100));
+        const bw = 44 * u;
+        const bh = 22 * u;
+        roundRectPath(ctx, padX, botY - bh * 0.5, bw, bh, 5 * u);
+        ctx.fillStyle = "#12161e";
+        ctx.fill();
+        ctx.strokeStyle = "#949eae";
+        ctx.lineWidth = 1.6 * u;
+        ctx.stroke();
+        roundRectPath(ctx, padX + bw + 1 * u, botY - 5 * u, 4 * u, 10 * u, 1.5 * u);
+        ctx.fillStyle = "#949eae";
+        ctx.fill();
+        const fw = Math.max(4 * u, (bw - 6 * u) * clamp(pct / 100, 0.06, 1));
+        roundRectPath(ctx, padX + 3 * u, botY - bh * 0.5 + 3 * u, fw, bh - 6 * u, 3 * u);
+        ctx.fillStyle = pct < 20 ? AMBER : REGEN_GREEN;
+        ctx.fill();
+        ctx.font = `600 ${Math.round(23 * u)}px ${FONT_NUM}`;
+        ctx.fillStyle = WHITE;
+        ctx.textAlign = "left";
+        ctx.fillText(`${pct}%`, padX + bw + 14 * u, botY);
+      }
+
+      let sigTxt = "";
+      let sigCol = MUTED;
+      if (model.light.red) { sigTxt = ko ? "적신호 정지" : "Red Signal"; sigCol = CORAL; }
+      else if (model.light.yellow) { sigTxt = ko ? "황신호 주의" : "Yellow"; sigCol = AMBER; }
+      else if (model.light.leftArrow) { sigTxt = ko ? "직진 · 좌회전" : "Green + Left"; sigCol = REGEN_GREEN; }
+      else if (model.light.green) { sigTxt = ko ? "녹신호 진행" : "Green Signal"; sigCol = REGEN_GREEN; }
+      if (sigTxt) {
+        ctx.font = `600 ${Math.round(18 * u)}px ${FONT_SANS}`;
+        ctx.fillStyle = sigCol;
+        ctx.textAlign = "right";
+        ctx.fillText(sigTxt, rightRailX, botY);
       }
     }
 
-    // --- 6. TOP-RIGHT COMPACT STRIP (EV% | Temp | Clock) ---
+    // === 2. TOP-CENTER DYNAMIC ALERT PILL (Only on Active Maneuver or Speed Camera) ===
     {
-      const cy = 34 * u;
+      let alertTxt = null;
+      let accent = TESLA_BLUE;
+      if (model.wvActive && model.wvIntent > 0) {
+        const msgs = ko
+          ? ["", "좌측 차로변경 진행", "우측 차로변경 진행", "교차로 좌회전 진행", "교차로 우회전 진행", "정지선 감속 · 양보"]
+          : ["", "Changing Lane Left", "Changing Lane Right", "Turning Left", "Turning Right", "Stopping for Control"];
+        alertTxt = msgs[model.wvIntent] || null;
+        accent = model.wvIntent >= 5 ? AMBER : TESLA_BLUE;
+      } else if (model.sdiDistM !== null && model.sdiDistM > 0) {
+        const dp = formatDistanceParts(model.sdiDistM, model.isMetric);
+        const limStr = model.roadLimitKph ? ` ${Math.round(model.isMetric ? model.roadLimitKph : model.roadLimitKph * KPH_TO_MPH)}` : "";
+        alertTxt = `${model.sdiLabel}${limStr}  ·  ${dp.num}${dp.unit}`;
+        accent = CORAL;
+      }
+      if (alertTxt) {
+        ctx.font = `600 ${Math.round(20 * u)}px ${FONT_SANS}`;
+        const tw = ctx.measureText(alertTxt).width;
+        const pw = clamp(tw + 60 * u, 240 * u, 500 * u);
+        const ph = 42 * u;
+        const px = (wideMode ? w * 0.485 : w * 0.49) - pw * 0.5;
+        const py = 14 * u;
+        roundRectPath(ctx, px, py, pw, ph, ph * 0.5);
+        ctx.fillStyle = GLASS_BG;
+        ctx.fill();
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 1.4 * u;
+        ctx.stroke();
+        ctx.fillStyle = accent;
+        ctx.beginPath();
+        ctx.arc(px + 22 * u, py + ph * 0.5, 5.5 * u, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = WHITE;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText(alertTxt, px + 36 * u, py + ph * 0.5);
+      }
+    }
+
+    // === 3. TOP-RIGHT MINIMAL STATUS BAR (Temp · Clock) ===
+    {
+      const cy = 32 * u;
       let rx = w - padX;
       const clockStr = model.clockOverride || formatClockHM(new Date());
-      ctx.font = `700 ${Math.round(28 * u)}px ${FONT_NUM}`;
+      ctx.font = `600 ${Math.round(25 * u)}px ${FONT_NUM}`;
       ctx.fillStyle = WHITE;
       ctx.textAlign = "right";
       ctx.textBaseline = "middle";
@@ -1570,159 +1469,157 @@ export function createTeslaWorldViewRenderer({ canvas, target = globalThis } = {
       rx -= ctx.measureText(clockStr).width + 16 * u;
 
       if (model.tempC !== null) {
-        ctx.strokeStyle = "#404856";
-        ctx.lineWidth = 1.5 * u;
+        ctx.fillStyle = DIM;
         ctx.beginPath();
-        ctx.moveTo(rx, cy - 11 * u);
-        ctx.lineTo(rx, cy + 11 * u);
-        ctx.stroke();
-        rx -= 14 * u;
-
-        const tStr = `${Math.round(model.tempC)}°`;
-        ctx.fillStyle = WHITE;
-        ctx.fillText(tStr, rx, cy);
-        rx -= ctx.measureText(tStr).width + 14 * u;
-
-        // Thermometer icon
-        ctx.strokeStyle = "#b0bac8";
-        ctx.lineWidth = 3.8 * u;
-        ctx.lineCap = "round";
-        ctx.beginPath();
-        ctx.moveTo(rx, cy - 10 * u);
-        ctx.lineTo(rx, cy + 5 * u);
-        ctx.stroke();
-        ctx.fillStyle = "#b0bac8";
-        ctx.beginPath();
-        ctx.arc(rx, cy + 7.5 * u, 5 * u, 0, Math.PI * 2);
+        ctx.arc(rx + 4 * u, cy, 2.5 * u, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = SKY;
-        ctx.beginPath();
-        ctx.arc(rx, cy + 7.5 * u, 2.5 * u, 0, Math.PI * 2);
-        ctx.fill();
-        rx -= 20 * u;
-      }
-
-      if (model.batteryPct !== null) {
-        ctx.strokeStyle = "#404856";
-        ctx.lineWidth = 1.5 * u;
-        ctx.beginPath();
-        ctx.moveTo(rx, cy - 11 * u);
-        ctx.lineTo(rx, cy + 11 * u);
-        ctx.stroke();
-        rx -= 14 * u;
-
-        const soc = Math.round(clamp(model.batteryPct, 0, 100));
-        const sStr = `${soc}%`;
-        ctx.fillStyle = WHITE;
-        ctx.fillText(sStr, rx, cy);
-        rx -= ctx.measureText(sStr).width + 20 * u;
-
-        // EV ring + bolt
-        const br = 13 * u;
-        ctx.strokeStyle = "#2c323e";
-        ctx.lineWidth = 3 * u;
-        ctx.beginPath();
-        ctx.arc(rx, cy, br, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.strokeStyle = soc < 20 ? AMBER : GREEN;
-        ctx.beginPath();
-        ctx.arc(rx, cy, br, -Math.PI * 0.5, -Math.PI * 0.5 + (Math.max(0.06, soc / 100) * Math.PI * 2));
-        ctx.stroke();
-        ctx.fillStyle = WHITE;
-        ctx.beginPath();
-        ctx.moveTo(rx + 1.5 * u, cy - 7 * u);
-        ctx.lineTo(rx - 4.5 * u, cy + 0.5 * u);
-        ctx.lineTo(rx + 0.5 * u, cy + 0.5 * u);
-        ctx.lineTo(rx - 1.5 * u, cy + 7 * u);
-        ctx.lineTo(rx + 4.5 * u, cy - 0.5 * u);
-        ctx.lineTo(rx - 0.5 * u, cy - 0.5 * u);
-        ctx.closePath();
-        ctx.fill();
+        rx -= 12 * u;
+        ctx.fillStyle = SILVER;
+        ctx.fillText(`${Math.round(model.tempC)}°`, rx, cy);
       }
     }
 
-    // --- 7. MID-RIGHT TBT NAVIGATION BLOCK ---
-    const rightX = w - Math.round(396 * u);
-    if (model.tbt) {
-      const tbtY = wideMode ? 124 * u : Math.round(134 * u);
-      drawTurnArrowVector(model.tbt.turnType, rightX + 34 * u, tbtY + 6 * u, 54 * u, WHITE);
-
-      const dParts = formatDistanceParts(model.tbt.distanceM, model.isMetric);
-      ctx.font = `700 ${Math.round(54 * u)}px ${FONT_NUM}`;
-      ctx.fillStyle = WHITE;
-      ctx.textAlign = "left";
-      ctx.textBaseline = "middle";
-      ctx.fillText(dParts.num, rightX + 86 * u, tbtY - 4 * u);
-      const dw = ctx.measureText(dParts.num).width;
-      ctx.font = `600 ${Math.round(26 * u)}px ${FONT_SANS}`;
-      ctx.fillStyle = MUTED;
-      ctx.fillText(dParts.unit, rightX + 86 * u + dw + 4 * u, tbtY + 5 * u);
-
-      if (model.tbt.next) {
-        const nx = w - Math.round(118 * u);
-        drawTurnArrowVector(model.tbt.next.turnType, nx - 12 * u, tbtY - 4 * u, 24 * u, "#d4dce8");
-        const np = formatDistanceParts(model.tbt.next.distanceM, model.isMetric);
-        ctx.font = `600 ${Math.round(23 * u)}px ${FONT_NUM}`;
-        ctx.fillStyle = WHITE;
-        ctx.textAlign = "left";
-        ctx.fillText(`${np.num}${np.unit}`, nx + 10 * u, tbtY - 4 * u);
-      }
-
-      if (model.tbt.text) {
-        ctx.font = `600 ${Math.round(24 * u)}px ${FONT_SANS}`;
-        ctx.fillStyle = "#cad2de";
-        ctx.textAlign = "left";
-        ctx.fillText(model.tbt.text, rightX + 86 * u, tbtY + 42 * u, 290 * u);
-      }
-    }
-
-    // --- 8. COMPACT RIGHT CONTEXT PILL (Lead / WorldView Intent) ---
+    // === 4. UNIFIED TESLA DARK-GLASS NAVIGATION CARD (Right Side) ===
     {
-      const lead = model.vehicles.find((v) => v.primary);
-      const py = wideMode ? Math.round(342 * u) : Math.round(h - 126 * u);
-      const pw = Math.round(364 * u);
-      const ph = Math.round(46 * u);
-      const px = w - padX - pw;
-      const midY = py + ph * 0.5;
-      let pillLabel = null;
-      let accent = null;
-      if (model.wvActive && model.wvIntent > 0) {
-        const map = ko
-          ? ["", "좌측 차로변경", "우측 차로변경", "교차로 좌회전", "교차로 우회전", "정지 / 양보"]
-          : ["", "Left Lane Change", "Right Lane Change", "Left Turn", "Right Turn", "Stop / Yield"];
-        pillLabel = map[model.wvIntent] || null;
-        accent = model.wvIntent >= 5 ? AMBER : SKY;
-      } else if (lead) {
-        const dp = formatDistanceParts(lead.x, model.isMetric);
-        pillLabel = ko ? `선행차  ${dp.num}${dp.unit}` : `Lead  ${dp.num}${dp.unit}`;
-      }
-      if (pillLabel) {
-        roundRectPath(ctx, px, py, pw, ph, 12 * u);
-        ctx.fillStyle = "rgba(18,22,30,0.92)";
+      const cardW = Math.round(404 * u);
+      const cardX = w - padX - cardW;
+      const cardY = Math.round(62 * u);
+      const hasNav = Boolean(model.tbt || model.lanesBar || model.eta);
+
+      if (!hasNav) {
+        const cardH = Math.round(146 * u);
+        roundRectPath(ctx, cardX, cardY, cardW, cardH, 18 * u);
+        ctx.fillStyle = GLASS_BG;
         ctx.fill();
-        ctx.strokeStyle = accent ? accent : "rgba(54,64,82,0.85)";
+        ctx.strokeStyle = GLASS_BORDER;
         ctx.lineWidth = 1.2 * u;
         ctx.stroke();
-        if (accent) {
-          ctx.fillStyle = accent;
-          ctx.beginPath();
-          ctx.arc(px + 20 * u, midY, 5.5 * u, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        ctx.font = `600 ${Math.round(21 * u)}px ${FONT_SANS}`;
-        ctx.fillStyle = accent ? WHITE : "#c4cedc";
         ctx.textAlign = "left";
         ctx.textBaseline = "middle";
-        ctx.fillText(pillLabel, px + (accent ? 36 * u : 18 * u), midY);
+        ctx.font = `600 ${Math.round(19 * u)}px ${FONT_SANS}`;
+        ctx.fillStyle = MUTED;
+        ctx.fillText(ko ? "월드뷰 주행 정보" : "WorldView Telemetry", cardX + 22 * u, cardY + 32 * u);
+        ctx.font = `600 ${Math.round(23 * u)}px ${FONT_SANS}`;
+        ctx.fillStyle = WHITE;
+        ctx.fillText(ko ? `인식 객체 ${model.vehicles.length}대` : `${model.vehicles.length} Tracked Objects`, cardX + 22 * u, cardY + 78 * u);
+        ctx.font = `500 ${Math.round(18 * u)}px ${FONT_SANS}`;
+        ctx.fillStyle = TESLA_CYAN;
+        ctx.fillText(ko ? "경로 안내 대기 중" : "No Active Route", cardX + 22 * u, cardY + 114 * u);
+        return;
       }
 
-      if (model.wvConnected) {
-        const alignTxt = model.wvAlign === 0 ? "WV MAP LOCKED" : (model.wvAlign === 1 ? "WV MAP COARSE" : "WV VISION");
-        ctx.font = `600 ${Math.round(17 * u)}px ${FONT_NUM}`;
-        ctx.fillStyle = DIM;
-        ctx.textAlign = "right";
+      const cardH = Math.round(396 * u);
+      roundRectPath(ctx, cardX, cardY, cardW, cardH, 18 * u);
+      ctx.fillStyle = GLASS_BG;
+      ctx.fill();
+      ctx.strokeStyle = GLASS_BORDER;
+      ctx.lineWidth = 1.2 * u;
+      ctx.stroke();
+
+      // Section 1: Primary TBT
+      if (model.tbt) {
+        drawTurnArrowVector(model.tbt.turnType, cardX + 54 * u, cardY + 68 * u, 54 * u, WHITE);
+        const dp = formatDistanceParts(model.tbt.distanceM, model.isMetric);
+        ctx.font = `700 ${Math.round(52 * u)}px ${FONT_NUM}`;
+        ctx.fillStyle = WHITE;
+        ctx.textAlign = "left";
         ctx.textBaseline = "middle";
-        ctx.fillText(alignTxt, w - padX, wideMode ? Math.round(438 * u) : h - 32 * u);
+        ctx.fillText(dp.num, cardX + 108 * u, cardY + 54 * u);
+        const dw = ctx.measureText(dp.num).width;
+        ctx.font = `600 ${Math.round(25 * u)}px ${FONT_SANS}`;
+        ctx.fillStyle = MUTED;
+        ctx.fillText(dp.unit, cardX + 108 * u + dw + 5 * u, cardY + 64 * u);
+        if (model.tbt.text) {
+          ctx.font = `600 ${Math.round(22 * u)}px ${FONT_SANS}`;
+          ctx.fillStyle = SILVER;
+          ctx.fillText(model.tbt.text, cardX + 108 * u, cardY + 102 * u, cardW - 126 * u);
+        }
+      }
+
+      // Hairline divider
+      ctx.strokeStyle = "rgba(62,74,96,0.55)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(cardX + 20 * u, cardY + 142 * u);
+      ctx.lineTo(cardX + cardW - 20 * u, cardY + 142 * u);
+      ctx.stroke();
+
+      // Section 2: Integrated Lane Guidance inside Nav Card
+      if (model.lanesBar?.items?.length) {
+        const items = model.lanesBar.items;
+        const cellW = Math.min(58 * u, (cardW - 48 * u) / items.length);
+        const cellH = 56 * u;
+        const totalW = items.length * cellW;
+        const lx0 = cardX + (cardW - totalW) * 0.5;
+        const ly0 = cardY + 158 * u;
+        for (let i = 0; i < items.length; i += 1) {
+          const it = items[i];
+          const x = lx0 + i * cellW;
+          if (it.recommended) {
+            roundRectPath(ctx, x + 3 * u, ly0, cellW - 6 * u, cellH, 9 * u);
+            ctx.fillStyle = GLASS_INNER;
+            ctx.fill();
+            ctx.strokeStyle = TESLA_BLUE;
+            ctx.lineWidth = 1.4 * u;
+            ctx.stroke();
+          }
+          drawLaneArrow(x + cellW * 0.5, ly0 + cellH * 0.5, cellW * 0.92, it.turnCode, it.recommended ? WHITE : DIM);
+          if (i === model.lanesBar.currentIndex) {
+            roundRectPath(ctx, x + 12 * u, ly0 + cellH + 6 * u, cellW - 24 * u, 3.5 * u, 2 * u);
+            ctx.fillStyle = TESLA_CYAN;
+            ctx.fill();
+          }
+        }
+      }
+
+      // Section 3: Next Turn Sub-Strip
+      const nextY = cardY + 248 * u;
+      roundRectPath(ctx, cardX + 16 * u, nextY, cardW - 32 * u, 52 * u, 11 * u);
+      ctx.fillStyle = GLASS_INNER;
+      ctx.fill();
+      ctx.textBaseline = "middle";
+      if (model.tbt?.next) {
+        ctx.font = `600 ${Math.round(17 * u)}px ${FONT_SANS}`;
+        ctx.fillStyle = MUTED;
+        ctx.textAlign = "left";
+        ctx.fillText(ko ? "다음" : "THEN", cardX + 32 * u, nextY + 26 * u);
+        drawTurnArrowVector(model.tbt.next.turnType, cardX + 106 * u, nextY + 26 * u, 26 * u, WHITE);
+        const np = formatDistanceParts(model.tbt.next.distanceM, model.isMetric);
+        ctx.font = `600 ${Math.round(22 * u)}px ${FONT_NUM}`;
+        ctx.fillStyle = WHITE;
+        ctx.fillText(`${np.num}${np.unit}`, cardX + 136 * u, nextY + 26 * u);
+      } else {
+        ctx.font = `500 ${Math.round(18 * u)}px ${FONT_SANS}`;
+        ctx.fillStyle = MUTED;
+        ctx.textAlign = "left";
+        ctx.fillText(ko ? "경로 안내 중" : "Following Route", cardX + 32 * u, nextY + 26 * u);
+      }
+
+      // Section 4: Integrated Trip ETA Footer
+      if (model.eta) {
+        const now = new Date();
+        const arrival = new Date(now.getTime() + model.eta.remainingTimeSec * 1000);
+        const etaStr = model.clockOverride ? "8:18" : formatClockHM(arrival);
+        const mins = Math.max(1, Math.round(model.eta.remainingTimeSec / 60));
+        const dur = mins >= 60
+          ? (ko ? `${Math.floor(mins / 60)}시간 ${mins % 60}분` : `${Math.floor(mins / 60)}h ${mins % 60}m`)
+          : (ko ? `${mins}분` : `${mins} min`);
+        const dist = formatDistanceParts(model.eta.remainingDistanceM, model.isMetric);
+
+        ctx.font = `700 ${Math.round(26 * u)}px ${FONT_SANS}`;
+        ctx.fillStyle = WHITE;
+        ctx.textAlign = "left";
+        ctx.fillText(dur, cardX + 22 * u, cardY + 340 * u);
+
+        ctx.font = `600 ${Math.round(24 * u)}px ${FONT_NUM}`;
+        ctx.fillStyle = SILVER;
+        ctx.textAlign = "right";
+        ctx.fillText(`${dist.num} ${dist.unit}`, cardX + cardW - 22 * u, cardY + 340 * u);
+
+        ctx.font = `500 ${Math.round(17 * u)}px ${FONT_SANS}`;
+        ctx.fillStyle = MUTED;
+        ctx.textAlign = "left";
+        ctx.fillText(ko ? `${etaStr} 도착 예정` : `Arrival ${etaStr}`, cardX + 22 * u, cardY + 372 * u);
       }
     }
   }
@@ -1744,10 +1641,11 @@ export function createTeslaWorldViewRenderer({ canvas, target = globalThis } = {
     anim.speed = lerp(anim.speed, model.speedDisp || 0, smooth);
     anim.steer = lerp(anim.steer, model.steeringDeg || 0, smooth);
     anim.curv = lerp(anim.curv, model.curvature || 0, smooth);
+    anim.accel = lerp(anim.accel, model.accelMps2 || 0, smooth);
 
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = OBSIDIAN;
+    ctx.fillStyle = STUDIO_BG;
     ctx.fillRect(0, 0, cssW, cssH);
 
     const wideMode = cssW / Math.max(1, cssH) >= 2.05;

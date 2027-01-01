@@ -1,9 +1,8 @@
-//! Mode 8 (`CLUSTER_SCREEN_MODE_TESLA_WORLDVIEW`): studio-lit 3D `WorldView` scene
-//! inspired by Tesla FSD visualization — pure obsidian horizon fade, crisp lane
-//! markings (double yellow, dashed/solid white), 3D crosswalk & stop line,
-//! painted lane arrows, reflective bollards along yellow dividers, glowing blue
-//! autopilot path carpet, studio-shaded ego EV with glowing LED brake bar, and
-//! 3D surrounding vehicles.
+//! Mode 8 (`CLUSTER_SCREEN_MODE_TESLA_WORLDVIEW`): original Tesla FSD-inspired
+//! 3D `WorldView` scene — deep graphite studio atmosphere, full-height road with
+//! unobstructed ego framing, animated cyan-blue FSD trajectory tentacle with
+//! lane-change highlight carpet, 3D floating intersection traffic light & glowing
+//! red stop bar, studio-lit ego EV with blindspot arcs, and depth-sorted vehicles.
 #![allow(
     clippy::cast_precision_loss,
     clippy::too_many_arguments,
@@ -20,8 +19,8 @@ use num_traits::ToPrimitive;
 use std::path::Path;
 
 const MODELS_DIR: &str = "openpilot/selfdrive/carrot/cluster/assets/models";
-const OBSIDIAN_BG: [u8; 3] = [5, 6, 9];
-const STUDIO_LIGHT: [f64; 3] = [-0.28, -0.52, 0.81];
+const STUDIO_BG: [u8; 3] = [9, 12, 18];
+const STUDIO_LIGHT: [f64; 3] = [-0.24, -0.46, 0.85];
 
 fn ego_model_key(fingerprint: &str) -> &'static str {
     match fingerprint {
@@ -45,18 +44,18 @@ fn ego_model_relpath(key: &str) -> String {
 
 fn ego_material(name: &str) -> [u8; 4] {
     match name {
-        "body" => [246, 248, 252, 255],
+        "body" => [244, 247, 252, 255],
         "wheel" | "Material.003" | "Material.004" | "Material.005" | "Material.006" => {
-            [18, 20, 24, 255]
+            [18, 21, 27, 255]
         }
-        "besi_roda" => [58, 64, 72, 255],
-        "light" => [212, 236, 255, 255],
-        "stop_light" => [255, 36, 40, 255],
-        "riting" => [255, 162, 28, 255],
-        "Material" => [186, 192, 202, 255],
-        "Material.002" => [72, 76, 86, 255],
-        "other_body" => [188, 194, 204, 255],
-        "cabin" => [22, 26, 34, 255],
+        "besi_roda" => [66, 74, 86, 255],
+        "light" => [206, 232, 255, 255],
+        "stop_light" => [255, 42, 46, 255],
+        "riting" => [255, 166, 28, 255],
+        "Material" => [186, 194, 206, 255],
+        "Material.002" => [72, 78, 90, 255],
+        "other_body" => [190, 198, 210, 255],
+        "cabin" => [20, 26, 36, 255],
         _ => name
             .strip_prefix("rgb_")
             .filter(|hex| hex.len() == 6)
@@ -64,20 +63,20 @@ fn ego_material(name: &str) -> [u8; 4] {
                 let ch = |at: usize| u8::from_str_radix(hex.get(at..at + 2)?, 16).ok();
                 Some([ch(0)?, ch(2)?, ch(4)?, 255])
             })
-            .unwrap_or([210, 216, 224, 255]),
+            .unwrap_or([208, 216, 226, 255]),
     }
 }
 
 fn traffic_material(name: &str) -> [u8; 4] {
     match name {
-        "body" | "other_body" => [132, 140, 152, 255],
-        "cabin" => [24, 28, 35, 255],
+        "body" | "other_body" => [138, 148, 164, 255],
+        "cabin" => [24, 30, 40, 255],
         "wheel" | "Material.003" | "Material.004" | "Material.005" | "Material.006" => {
-            [16, 18, 22, 255]
+            [16, 19, 24, 255]
         }
-        "stop_light" => [186, 46, 46, 255],
-        "light" => [170, 198, 224, 255],
-        _ => [102, 110, 122, 255],
+        "stop_light" => [196, 48, 48, 255],
+        "light" => [178, 206, 234, 255],
+        _ => [108, 118, 134, 255],
     }
 }
 
@@ -94,6 +93,17 @@ fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
+fn lerp_rgb(bg: [u8; 3], fg: [u8; 3], t: f64) -> [u8; 4] {
+    let k = t.clamp(0.0, 1.0);
+    let mix = |a: u8, b: u8| {
+        (f64::from(a) + (f64::from(b) - f64::from(a)) * k)
+            .round()
+            .to_u8()
+            .unwrap_or(a)
+    };
+    [mix(bg[0], fg[0]), mix(bg[1], fg[1]), mix(bg[2], fg[2]), 255]
+}
+
 fn bake_studio_shading(mesh: &mut ObjMesh) {
     let light = normalize3(STUDIO_LIGHT);
     let view = normalize3([0.0, -0.82, 0.57]);
@@ -105,7 +115,6 @@ fn bake_studio_shading(mesh: &mut ObjMesh) {
             f64::from(mesh.colors[i * 4 + 1]) / 255.0,
             f64::from(mesh.colors[i * 4 + 2]) / 255.0,
         ];
-        // Keep emissive crimson tail lights vivid and un-darkened.
         if base[0] > 0.72 && base[1] < 0.25 && base[2] < 0.25 {
             continue;
         }
@@ -115,13 +124,16 @@ fn bake_studio_shading(mesh: &mut ObjMesh) {
             f64::from(mesh.normals[i * 3 + 2]),
         ]);
         let ndl = dot3(n, light).max(0.0);
-        let fill = (-dot3(n, [0.55, 0.35, -0.45])).max(0.0);
-        let spec = dot3(n, half).max(0.0).powf(24.0);
-        let fresnel = (1.0 - dot3(n, view).abs()).powf(3.0);
+        let rim = (1.0 - dot3(n, view).abs()).powf(2.6);
+        let spec = dot3(n, half).max(0.0).powf(26.0);
         let lum = 0.2126 * base[0] + 0.7152 * base[1] + 0.0722 * base[2];
-        let shade = 0.62 + 0.44 * ndl + 0.16 * fill;
+        let shade = 0.58 + 0.44 * ndl;
+        // Subtle cool-blue Tesla studio rim highlight
+        let rim_tint = [0.76, 0.88, 1.0];
         for (c, &base_c) in base.iter().enumerate() {
-            let v = base_c * shade + spec * (0.10 + 0.30 * lum) + fresnel * 0.14 * lum;
+            let v = base_c * shade
+                + spec * (0.12 + 0.28 * lum)
+                + rim * 0.16 * lum * rim_tint[c];
             mesh.colors[i * 4 + c] = (v.clamp(0.0, 1.0) * 255.0)
                 .round()
                 .to_u8()
@@ -150,7 +162,6 @@ fn road_center_x(state: &ClusterUiState, y_fwd: f64) -> f64 {
     if !state.worldview_traj_x.is_empty()
         && state.worldview_traj_x.len() == state.worldview_traj_y.len()
     {
-        // WorldView traj is rear-axle x-forward, y-left -> cluster 3D x is right-positive (-y).
         let xs = &state.worldview_traj_x;
         let ys = &state.worldview_traj_y;
         if y_fwd <= xs[0] {
@@ -176,8 +187,7 @@ fn road_center_x(state: &ClusterUiState, y_fwd: f64) -> f64 {
                 return a.lateral_m + (b.lateral_m - a.lateral_m) * t;
             }
         }
-        let last = &pts[pts.len() - 1];
-        return last.lateral_m;
+        return pts[pts.len() - 1].lateral_m;
     }
     let curv = state
         .planned_curvature_m_inv
@@ -235,7 +245,7 @@ impl ClusterUiRenderer {
         }
     }
 
-    /// Renders the full-width 3D Tesla `WorldView` scene for Mode 8.
+    /// Renders the original Tesla FSD-inspired 3D `WorldView` scene for Mode 8.
     pub(crate) fn render_tesla_world(
         &mut self,
         state: &ClusterUiState,
@@ -243,32 +253,58 @@ impl ClusterUiRenderer {
         lights: (bool, bool),
     ) -> Result<()> {
         self.ensure_tesla_models(&state.car_fingerprint);
-        self.gfx.clear(OBSIDIAN_BG)?;
+        self.gfx.clear(STUDIO_BG)?;
 
+        // Soft Tesla twilight horizon backdrop (all opaque RGB bands, FBO alpha stays 255).
+        self.draw_studio_backdrop()?;
+
+        // Elevated Tesla FSD chase camera: spacious forward vista with ego planted low-center.
         let camera = CameraSpec {
-            position: Vec3::new(0.0, -7.2, 4.05),
-            target: Vec3::new(0.0, 18.0, 0.35),
-            fovy_deg: 37.5,
+            position: Vec3::new(0.0, -7.8, 4.45),
+            target: Vec3::new(0.0, 21.0, 0.30),
+            fovy_deg: 36.5,
         };
         let lane_w = state.lane_width_m.clamp(3.0, 4.2);
 
         self.gfx.begin_mode3d(&camera)?;
         let res = (|| -> Result<()> {
             self.draw_tesla_asphalt(state, lane_w)?;
-            self.draw_tesla_lane_lines(state, lane_w)?;
+            self.draw_tesla_lane_change_carpet(state, lane_w)?;
+            self.draw_tesla_lane_lines(state, lane_w, clock.perf_counter)?;
             self.draw_tesla_crosswalk_and_stopline(state, lane_w)?;
             self.draw_tesla_floor_arrows(state, lane_w)?;
-            self.draw_tesla_autopilot_carpet(state, lane_w)?;
-            self.draw_tesla_bollards(state, lane_w)?;
+            self.draw_tesla_fsd_tentacle(state, lane_w, clock.perf_counter)?;
+            self.draw_tesla_overhead_traffic_light(state)?;
             self.draw_tesla_ego(state, lights, clock.perf_counter)?;
             self.draw_tesla_surrounding_agents(state, lane_w)?;
             Ok(())
         })();
         let end = self.gfx.end_mode3d();
-        res.and(end)?;
+        res.and(end)
+    }
 
-        // Soft 2D horizon & side vignette so distant road dissolves cleanly into obsidian black.
-        self.draw_tesla_vignette()
+    fn draw_studio_backdrop(&mut self) -> Result<()> {
+        self.gfx.push_matrix()?;
+        let res = (|| -> Result<()> {
+            self.gfx
+                .scale(self.width / 1920.0, self.height / 480.0, 1.0)?;
+            // Silky-smooth 48-step twilight horizon glow band (all opaque RGB, FBO alpha=255).
+            let horizon_y = 112.0_f64;
+            let spread = 78.0_f64;
+            let steps = 48usize;
+            let step_h = 224.0 / (steps as f64);
+            for i in 0..steps {
+                let y = (i as f64) * step_h;
+                let dy = (y + step_h * 0.5 - horizon_y) / spread;
+                let glow = (-dy * dy * 1.8).exp();
+                let col = lerp_rgb(STUDIO_BG, [19, 29, 48], glow);
+                self.gfx
+                    .rectangle(Rect::new(0.0, y, 1920.0, step_h + 1.0), col)?;
+            }
+            Ok(())
+        })();
+        let pop = self.gfx.pop_matrix();
+        res.and(pop)
     }
 
     fn draw_quad_flat(&mut self, pts: [Vec3; 4], color: [u8; 4]) -> Result<()> {
@@ -277,15 +313,16 @@ impl ClusterUiRenderer {
     }
 
     fn draw_tesla_asphalt(&mut self, state: &ClusterUiState, lane_w: f64) -> Result<()> {
-        let half_road = lane_w * 2.8;
-        // Pure opaque RGB fade into OBSIDIAN_BG so FBO alpha always stays 255.
-        let bands: [(f64, f64, [u8; 4]); 6] = [
-            (-5.0, 16.0, [13, 15, 19, 255]),
-            (16.0, 34.0, [11, 13, 17, 255]),
-            (34.0, 56.0, [9, 10, 14, 255]),
-            (56.0, 82.0, [7, 8, 11, 255]),
-            (82.0, 112.0, [6, 7, 10, 255]),
-            (112.0, 145.0, [5, 6, 9, 255]),
+        let half_road = lane_w * 3.1;
+        // Soft matte Tesla dark-slate road smoothly dissolving into studio horizon.
+        let bands: [(f64, f64, [u8; 4]); 7] = [
+            (-5.0, 14.0, [21, 26, 35, 255]),
+            (14.0, 28.0, [19, 24, 33, 255]),
+            (28.0, 46.0, [17, 21, 30, 255]),
+            (46.0, 68.0, [14, 18, 27, 255]),
+            (68.0, 96.0, [12, 16, 24, 255]),
+            (96.0, 128.0, [10, 14, 21, 255]),
+            (128.0, 165.0, [9, 12, 18, 255]),
         ];
         for (y0, y1, col) in bands {
             let cx0 = road_center_x(state, y0.max(0.0));
@@ -303,6 +340,41 @@ impl ClusterUiRenderer {
         Ok(())
     }
 
+    /// Highlights the target adjacent lane in soft Tesla cyan-blue during lane change intent.
+    fn draw_tesla_lane_change_carpet(&mut self, state: &ClusterUiState, lane_w: f64) -> Result<()> {
+        let dir = if state.worldview_intent == 1 || state.left_signal {
+            -1.0_f64
+        } else if state.worldview_intent == 2 || state.right_signal {
+            1.0_f64
+        } else {
+            return Ok(());
+        };
+        let steps = 18usize;
+        let y_start = 4.0;
+        let y_end = 42.0;
+        let dy = (y_end - y_start) / (steps as f64);
+        let hw = lane_w * 0.44;
+        for i in 0..steps {
+            let t = (i as f64) / (steps as f64);
+            let y0 = y_start + dy * (i as f64);
+            let y1 = y0 + dy;
+            let fade = (1.0 - t * t) * 0.34;
+            let col = lerp_rgb([18, 23, 32], [44, 138, 255], fade);
+            let x0 = road_center_x(state, y0) + dir * lane_w;
+            let x1 = road_center_x(state, y1) + dir * lane_w;
+            self.draw_quad_flat(
+                [
+                    Vec3::new(x0 - hw, y0, 0.008),
+                    Vec3::new(x0 + hw, y0, 0.008),
+                    Vec3::new(x1 + hw, y1, 0.008),
+                    Vec3::new(x1 - hw, y1, 0.008),
+                ],
+                col,
+            )?;
+        }
+        Ok(())
+    }
+
     fn draw_ribbon(
         &mut self,
         y_start: f64,
@@ -311,8 +383,9 @@ impl ClusterUiRenderer {
         half_w: f64,
         z: f64,
         color: [u8; 3],
-        base_alpha: u8,
+        strength_max: f64,
         dashed: bool,
+        scroll_m: f64,
         mut x_at: impl FnMut(f64) -> f64,
     ) -> Result<()> {
         let dy = (y_end - y_start) / (steps as f64);
@@ -320,29 +393,23 @@ impl ClusterUiRenderer {
             let y0 = y_start + dy * (i as f64);
             let y1 = y0 + dy;
             if dashed {
-                let phase = y0.rem_euclid(11.0);
-                if phase > 4.6 {
+                let phase = (y0 + scroll_m).rem_euclid(11.0);
+                if phase > 4.4 {
                     continue;
                 }
             }
-            let fade = if y0 < 38.0 {
+            let fade = if y0 < 40.0 {
                 1.0
             } else {
-                (1.0 - (y0 - 38.0) / (y_end - 38.0).max(1.0)).clamp(0.0, 1.0)
+                (1.0 - (y0 - 40.0) / (y_end - 40.0).max(1.0)).clamp(0.0, 1.0)
             };
-            let strength = (f64::from(base_alpha) / 255.0) * fade;
-            if strength < 0.03 {
+            let s = strength_max * fade;
+            if s < 0.04 {
                 continue;
             }
             let x0 = x_at(y0);
             let x1 = x_at(y1);
-            let bg = [10.0_f64, 12.0, 16.0];
-            let c = [
-                (bg[0] + (f64::from(color[0]) - bg[0]) * strength).round().to_u8().unwrap_or(10),
-                (bg[1] + (f64::from(color[1]) - bg[1]) * strength).round().to_u8().unwrap_or(12),
-                (bg[2] + (f64::from(color[2]) - bg[2]) * strength).round().to_u8().unwrap_or(16),
-                255,
-            ];
+            let c = lerp_rgb([16, 20, 29], color, s);
             self.draw_quad_flat(
                 [
                     Vec3::new(x0 - half_w, y0, z),
@@ -356,10 +423,16 @@ impl ClusterUiRenderer {
         Ok(())
     }
 
-    fn draw_tesla_lane_lines(&mut self, state: &ClusterUiState, lane_w: f64) -> Result<()> {
-        let yellow = [235, 178, 42];
-        let white = [228, 234, 244];
-        let muted_white = [152, 162, 178];
+    fn draw_tesla_lane_lines(
+        &mut self,
+        state: &ClusterUiState,
+        lane_w: f64,
+        t_sec: f64,
+    ) -> Result<()> {
+        let yellow = [232, 182, 58];
+        let ego_edge = [188, 206, 232];
+        let outer_edge = [98, 112, 134];
+        let scroll = (state.speed_kph.max(0.0) / 3.6) * t_sec * 0.4;
 
         let left_is_yellow = state.noo_left_line == 3
             || state
@@ -368,16 +441,26 @@ impl ClusterUiRenderer {
                 .any(|l| l.visible && l.offset < 0.0 && l.color[0] > 180 && l.color[2] < 100);
 
         if state.lanes.is_empty() {
-            // Clean default multi-lane fallback when standby/no lane_lines yet.
-            for delta in [-0.14, 0.14] {
-                self.draw_ribbon(-4.0, 96.0, 36, 0.065, 0.014, yellow, 220, false, |y| {
+            // Subtle crisp multi-lane Tesla layout when standby/no lane_lines yet.
+            for delta in [-0.13, 0.13] {
+                self.draw_ribbon(-4.0, 108.0, 42, 0.055, 0.014, yellow, 0.85, false, 0.0, |y| {
                     road_center_x(state, y) - 1.5 * lane_w + delta
                 })?;
             }
-            for offset in [-0.5, 0.5, 1.5] {
-                self.draw_ribbon(-4.0, 96.0, 38, 0.08, 0.014, white, 210, true, |y| {
-                    road_center_x(state, y) + offset * lane_w
-                })?;
+            for (offset, strength) in [(-0.5_f64, 0.82), (0.5, 0.82), (1.5, 0.50), (2.5, 0.34)] {
+                let dashed = offset.abs() < 2.0;
+                self.draw_ribbon(
+                    -4.0,
+                    108.0,
+                    44,
+                    0.068,
+                    0.014,
+                    if offset.abs() < 1.0 { ego_edge } else { outer_edge },
+                    strength,
+                    dashed,
+                    scroll,
+                    |y| road_center_x(state, y) + offset * lane_w,
+                )?;
             }
         } else {
             for lane in &state.lanes {
@@ -390,21 +473,22 @@ impl ClusterUiRenderer {
                 let col = if is_yellow {
                     yellow
                 } else if lane.offset.abs() <= 0.75 {
-                    white
+                    ego_edge
                 } else {
-                    muted_white
+                    outer_edge
                 };
                 if is_yellow {
-                    for delta in [-0.14, 0.14] {
+                    for delta in [-0.13, 0.13] {
                         self.draw_ribbon(
                             -4.0,
-                            96.0,
-                            40,
-                            0.065,
+                            108.0,
+                            42,
+                            0.058,
                             0.014,
                             col,
-                            235,
+                            0.88,
                             false,
+                            0.0,
                             |y| {
                                 eval_lane_x(
                                     state,
@@ -419,13 +503,14 @@ impl ClusterUiRenderer {
                 } else {
                     self.draw_ribbon(
                         -4.0,
-                        96.0,
-                        42,
-                        if dashed { 0.085 } else { 0.075 },
+                        108.0,
+                        44,
+                        if dashed { 0.072 } else { 0.065 },
                         0.014,
                         col,
-                        if lane.offset.abs() <= 0.75 { 225 } else { 150 },
+                        if lane.offset.abs() <= 0.75 { 0.85 } else { 0.48 },
                         dashed,
+                        scroll,
                         |y| {
                             eval_lane_x(
                                 state,
@@ -438,63 +523,6 @@ impl ClusterUiRenderer {
                     )?;
                 }
             }
-        }
-
-        // Subtle outer road boundaries.
-        let left_edge = state.left_road_edge_offset.unwrap_or(-2.2);
-        let right_edge = state.right_road_edge_offset.unwrap_or(2.2);
-        for (edge_off, pts, shift) in [
-            (
-                left_edge,
-                state.left_road_edge_points.as_slice(),
-                state.left_road_edge_lateral_shift_m,
-            ),
-            (
-                right_edge,
-                state.right_road_edge_points.as_slice(),
-                state.right_road_edge_lateral_shift_m,
-            ),
-        ] {
-            self.draw_ribbon(-4.0, 92.0, 32, 0.055, 0.011, [74, 86, 102], 140, false, |y| {
-                eval_lane_x(state, edge_off, pts, shift, y)
-            })?;
-        }
-        Ok(())
-    }
-
-    fn draw_tesla_bollards(&mut self, state: &ClusterUiState, lane_w: f64) -> Result<()> {
-        let left_yellow = state.noo_left_line == 3
-            || state
-                .lanes
-                .iter()
-                .any(|l| l.visible && l.offset < 0.0 && l.color[0] > 180 && l.color[2] < 100);
-        if !left_yellow {
-            return Ok(());
-        }
-        let target_lane = state
-            .lanes
-            .iter()
-            .find(|l| l.visible && l.offset < -0.25 && l.offset > -0.95);
-        let orange = [242, 106, 36, 255];
-        let band = [244, 246, 250, 255];
-        for i in 0..8 {
-            let y = 1.8 + f64::from(i) * 5.2;
-            let x = match target_lane {
-                Some(lane) => eval_lane_x(
-                    state,
-                    lane.offset,
-                    &lane.model_points,
-                    lane.model_lateral_shift_m,
-                    y,
-                ),
-                None => road_center_x(state, y) - 0.5 * lane_w,
-            };
-            self.gfx
-                .cube_v(Vec3::new(x, y, 0.44), Vec3::new(0.11, 0.11, 0.88), orange)?;
-            self.gfx
-                .cube_v(Vec3::new(x, y, 0.66), Vec3::new(0.125, 0.125, 0.12), band)?;
-            self.gfx
-                .cube_v(Vec3::new(x, y, 0.36), Vec3::new(0.125, 0.125, 0.10), band)?;
         }
         Ok(())
     }
@@ -511,41 +539,60 @@ impl ClusterUiRenderer {
                 .and_then(|n| n.traffic_light.as_ref())
                 .and_then(|tl| tl.distance_m)
                 .map(|d| d as f64)
-                .filter(|&d| (3.0..=68.0).contains(&d))
+                .filter(|&d| d > 2.5 && d < 65.0)
         });
         let cw_m = state
             .noo_crosswalk_m
-            .or_else(|| stop_m.map(|s| s + 4.8).filter(|&d| d < 72.0));
+            .or_else(|| stop_m.map(|d| d + 2.5));
 
-        if let Some(d) = stop_m.filter(|&d| (2.5..=68.0).contains(&d)) {
+        if let Some(d) = stop_m.filter(|&d| (2.5..=72.0).contains(&d)) {
             let cx = road_center_x(state, d);
-            let span = lane_w * 2.1;
-            let bar_col = if state.noo_light == 1 || state.traffic_state == 1 {
-                [242, 245, 252, 245]
-            } else {
-                [215, 224, 236, 200]
-            };
+            let span = lane_w * 2.2;
+            let red_stop = state.noo_light == 1 || state.traffic_state == 1;
+            // Tesla signature: active red stop bar illuminates across ego's lane in coral-red!
+            let base_col = [168, 180, 198, 255];
             self.draw_quad_flat(
                 [
-                    Vec3::new(cx - span, d - 0.24, 0.018),
-                    Vec3::new(cx + span, d - 0.24, 0.018),
-                    Vec3::new(cx + span, d + 0.24, 0.018),
-                    Vec3::new(cx - span, d + 0.24, 0.018),
+                    Vec3::new(cx - span, d - 0.18, 0.018),
+                    Vec3::new(cx + span, d - 0.18, 0.018),
+                    Vec3::new(cx + span, d + 0.18, 0.018),
+                    Vec3::new(cx - span, d + 0.18, 0.018),
                 ],
-                bar_col,
+                base_col,
             )?;
+            if red_stop {
+                // Illuminated Tesla crimson stop bar on ego lane
+                self.draw_quad_flat(
+                    [
+                        Vec3::new(cx - lane_w * 0.52, d - 0.42, 0.020),
+                        Vec3::new(cx + lane_w * 0.52, d - 0.42, 0.020),
+                        Vec3::new(cx + lane_w * 0.52, d + 0.42, 0.020),
+                        Vec3::new(cx - lane_w * 0.52, d + 0.42, 0.020),
+                    ],
+                    [110, 28, 32, 255],
+                )?;
+                self.draw_quad_flat(
+                    [
+                        Vec3::new(cx - lane_w * 0.50, d - 0.22, 0.022),
+                        Vec3::new(cx + lane_w * 0.50, d - 0.22, 0.022),
+                        Vec3::new(cx + lane_w * 0.50, d + 0.22, 0.022),
+                        Vec3::new(cx - lane_w * 0.50, d + 0.22, 0.022),
+                    ],
+                    [255, 68, 62, 255],
+                )?;
+            }
         }
-        if let Some(d) = cw_m.filter(|&d| (4.0..=76.0).contains(&d)) {
+        if let Some(d) = cw_m.filter(|&d| (4.0..=78.0).contains(&d)) {
             let cx = road_center_x(state, d);
-            let col = [212, 220, 232, 210];
+            let col = [148, 160, 178, 255];
             for k in -6..=6 {
                 let x = cx + f64::from(k) * 1.15;
                 self.draw_quad_flat(
                     [
-                        Vec3::new(x - 0.30, d, 0.017),
-                        Vec3::new(x + 0.30, d, 0.017),
-                        Vec3::new(x + 0.30, d + 3.4, 0.017),
-                        Vec3::new(x - 0.30, d + 3.4, 0.017),
+                        Vec3::new(x - 0.26, d, 0.017),
+                        Vec3::new(x + 0.26, d, 0.017),
+                        Vec3::new(x + 0.26, d + 3.2, 0.017),
+                        Vec3::new(x - 0.26, d + 3.2, 0.017),
                     ],
                     col,
                 )?;
@@ -574,8 +621,8 @@ impl ClusterUiRenderer {
         } else {
             count / 2
         };
-        let y = 12.5;
-        let col = [218, 226, 238, 175];
+        let y = 13.5;
+        let col = [112, 126, 146, 255];
         for idx in 0..count {
             let rel = (idx - ego_idx) as f64;
             if rel.abs() > 2.2 {
@@ -593,61 +640,58 @@ impl ClusterUiRenderer {
     }
 
     fn draw_floor_arrow(&mut self, cx: f64, y: f64, code: i64, col: [u8; 4]) -> Result<()> {
-        // Keep floor arrows crisp and opaque against dark asphalt.
-        let c = [col[0], col[1], col[2], 255];
         self.gfx.culling(false)?;
         let res = (|| -> Result<()> {
-            // Stem
             self.draw_quad_flat(
                 [
-                    Vec3::new(cx - 0.14, y - 1.5, 0.019),
-                    Vec3::new(cx + 0.14, y - 1.5, 0.019),
-                    Vec3::new(cx + 0.14, y + 1.3, 0.019),
-                    Vec3::new(cx - 0.14, y + 1.3, 0.019),
+                    Vec3::new(cx - 0.12, y - 1.4, 0.019),
+                    Vec3::new(cx + 0.12, y - 1.4, 0.019),
+                    Vec3::new(cx + 0.12, y + 1.2, 0.019),
+                    Vec3::new(cx - 0.12, y + 1.2, 0.019),
                 ],
-                c,
+                col,
             )?;
             let (has_left, has_straight, has_right) = decode_lane_turn_bits(code);
             if has_straight {
                 self.gfx.triangle3d(
-                    Vec3::new(cx, y + 2.7, 0.020),
-                    Vec3::new(cx - 0.54, y + 1.20, 0.020),
-                    Vec3::new(cx + 0.54, y + 1.20, 0.020),
-                    c,
+                    Vec3::new(cx, y + 2.55, 0.020),
+                    Vec3::new(cx - 0.48, y + 1.15, 0.020),
+                    Vec3::new(cx + 0.48, y + 1.15, 0.020),
+                    col,
                 )?;
             }
             if has_left {
                 self.draw_quad_flat(
                     [
-                        Vec3::new(cx - 0.78, y + 0.60, 0.019),
-                        Vec3::new(cx + 0.10, y + 0.60, 0.019),
-                        Vec3::new(cx + 0.10, y + 1.05, 0.019),
-                        Vec3::new(cx - 0.78, y + 1.05, 0.019),
+                        Vec3::new(cx - 0.72, y + 0.55, 0.019),
+                        Vec3::new(cx + 0.10, y + 0.55, 0.019),
+                        Vec3::new(cx + 0.10, y + 0.96, 0.019),
+                        Vec3::new(cx - 0.72, y + 0.96, 0.019),
                     ],
-                    c,
+                    col,
                 )?;
                 self.gfx.triangle3d(
-                    Vec3::new(cx - 1.30, y + 0.82, 0.020),
-                    Vec3::new(cx - 0.62, y + 1.55, 0.020),
-                    Vec3::new(cx - 0.62, y + 0.10, 0.020),
-                    c,
+                    Vec3::new(cx - 1.22, y + 0.76, 0.020),
+                    Vec3::new(cx - 0.58, y + 1.44, 0.020),
+                    Vec3::new(cx - 0.58, y + 0.08, 0.020),
+                    col,
                 )?;
             }
             if has_right {
                 self.draw_quad_flat(
                     [
-                        Vec3::new(cx - 0.10, y + 0.60, 0.019),
-                        Vec3::new(cx + 0.78, y + 0.60, 0.019),
-                        Vec3::new(cx + 0.78, y + 1.05, 0.019),
-                        Vec3::new(cx - 0.10, y + 1.05, 0.019),
+                        Vec3::new(cx - 0.10, y + 0.55, 0.019),
+                        Vec3::new(cx + 0.72, y + 0.55, 0.019),
+                        Vec3::new(cx + 0.72, y + 0.96, 0.019),
+                        Vec3::new(cx - 0.10, y + 0.96, 0.019),
                     ],
-                    c,
+                    col,
                 )?;
                 self.gfx.triangle3d(
-                    Vec3::new(cx + 1.30, y + 0.82, 0.020),
-                    Vec3::new(cx + 0.62, y + 0.10, 0.020),
-                    Vec3::new(cx + 0.62, y + 1.55, 0.020),
-                    c,
+                    Vec3::new(cx + 1.22, y + 0.76, 0.020),
+                    Vec3::new(cx + 0.58, y + 0.08, 0.020),
+                    Vec3::new(cx + 0.58, y + 1.44, 0.020),
+                    col,
                 )?;
             }
             Ok(())
@@ -656,16 +700,22 @@ impl ClusterUiRenderer {
         res.and(cull)
     }
 
-    fn draw_tesla_autopilot_carpet(&mut self, state: &ClusterUiState, lane_w: f64) -> Result<()> {
-        let mut max_y = 44.0_f64;
+    /// Signature Tesla FSD v12/v13 single-spline luminous cyan-blue trajectory "tentacle".
+    fn draw_tesla_fsd_tentacle(
+        &mut self,
+        state: &ClusterUiState,
+        lane_w: f64,
+        t_sec: f64,
+    ) -> Result<()> {
+        let mut max_y = 52.0_f64;
         for v in &state.detected_vehicles {
-            if v.primary && v.longitudinal_m > 3.0 {
-                max_y = max_y.min((v.longitudinal_m - 2.4).max(5.5));
+            if v.primary && v.longitudinal_m > 3.5 {
+                max_y = max_y.min((v.longitudinal_m - 2.3).max(6.0));
             }
         }
         if let Some(stop_m) = state.noo_stop_line_m {
-            if (state.noo_light == 1 || state.should_stop) && stop_m > 4.0 {
-                max_y = max_y.min(stop_m);
+            if (state.noo_light == 1 || state.should_stop) && stop_m > 5.0 {
+                max_y = max_y.min(stop_m - 0.15);
             }
         }
         let engaged = matches!(
@@ -674,28 +724,40 @@ impl ClusterUiRenderer {
         ) || state.lfa_active.unwrap_or(false)
             || state.worldview_active;
         let danger = state.longitudinal_plan_fcw;
-        // Tesla FSD keeps the autopilot path vivid luminous blue even while holding at a stop line;
-        // only switch to red on active FCW warning.
-        let (outer_rgb, body_rgb, core_rgb) = if !engaged {
-            ([44, 62, 88], [76, 102, 138], [136, 166, 204])
+        let (halo_rgb, beam_rgb, core_rgb) = if !engaged {
+            ([44, 60, 84], [84, 112, 148], [148, 176, 212])
         } else if danger {
-            ([215, 52, 42], [242, 82, 58], [255, 196, 172])
+            ([185, 42, 38], [248, 72, 62], [255, 198, 186])
         } else {
-            ([14, 72, 176], [28, 128, 248], [116, 196, 255])
+            // Iconic Tesla FSD cyan-blue luminous spline
+            ([24, 92, 212], [58, 152, 255], [176, 232, 255])
         };
 
         let y_start = EGO_FORWARD_M + 2.35;
-        let steps = 28usize;
+        let steps = 32usize;
         if max_y <= y_start + 1.0 {
             return Ok(());
         }
-        // Blend RGB cleanly into dark asphalt with opaque alpha=255 so FBO alpha never degrades.
-        let bg = [11.0_f64, 13.0, 17.0];
-        let base_half_w = (lane_w * 0.28).clamp(0.86, 1.12);
-        for (layer_scale, rgb, strength, z) in [
-            (1.32, outer_rgb, 0.34_f64, 0.024),
-            (0.98, body_rgb, 0.72_f64, 0.027),
-            (0.46, core_rgb, 0.88_f64, 0.030),
+        let road_bg = [19, 24, 33];
+        // Narrower, sleeker Tesla FSD tentacle (tapers gently toward horizon)
+        let base_half_w = (lane_w * 0.14).clamp(0.42, 0.56);
+        let lc_shift = if state.worldview_intent == 1 {
+            -lane_w
+        } else if state.worldview_intent == 2 {
+            lane_w
+        } else {
+            0.0
+        };
+        let path_x = |y: f64| {
+            let t = ((y - y_start) / 28.0).clamp(0.0, 1.0);
+            let s = t * t * (3.0 - 2.0 * t);
+            road_center_x(state, y) + lc_shift * s
+        };
+
+        for (scale_w, rgb, strength, z) in [
+            (2.15, halo_rgb, 0.28_f64, 0.023),
+            (1.00, beam_rgb, 0.86_f64, 0.026),
+            (0.40, core_rgb, 0.96_f64, 0.029),
         ] {
             let dy = (max_y - y_start) / (steps as f64);
             for i in 0..steps {
@@ -703,20 +765,14 @@ impl ClusterUiRenderer {
                 let t1 = ((i + 1) as f64) / (steps as f64);
                 let y0 = y_start + dy * (i as f64);
                 let y1 = y0 + dy;
-                let fade = ((1.0 - t0 * t0) * strength).clamp(0.0, 1.0);
-                if fade < 0.04 {
-                    continue;
-                }
-                let col = [
-                    (bg[0] + (f64::from(rgb[0]) - bg[0]) * fade).round().to_u8().unwrap_or(11),
-                    (bg[1] + (f64::from(rgb[1]) - bg[1]) * fade).round().to_u8().unwrap_or(13),
-                    (bg[2] + (f64::from(rgb[2]) - bg[2]) * fade).round().to_u8().unwrap_or(17),
-                    255,
-                ];
-                let hw0 = base_half_w * layer_scale * (1.0 - 0.16 * t0);
-                let hw1 = base_half_w * layer_scale * (1.0 - 0.16 * t1);
-                let x0 = road_center_x(state, y0);
-                let x1 = road_center_x(state, y1);
+                // Subtle animated pulse flowing forward along the tentacle
+                let pulse = 0.88 + 0.12 * ((y0 * 0.28 - t_sec * 4.5).sin());
+                let fade = (1.0 - t0 * t0 * 0.82).clamp(0.0, 1.0) * strength * pulse;
+                let col = lerp_rgb(road_bg, rgb, fade);
+                let hw0 = base_half_w * scale_w * (1.0 - 0.36 * t0);
+                let hw1 = base_half_w * scale_w * (1.0 - 0.36 * t1);
+                let x0 = path_x(y0);
+                let x1 = path_x(y1);
                 self.draw_quad_flat(
                     [
                         Vec3::new(x0 - hw0, y0, z),
@@ -731,6 +787,47 @@ impl ClusterUiRenderer {
         Ok(())
     }
 
+    /// Signature Tesla FSD 3D floating intersection traffic light suspended over the stop line.
+    fn draw_tesla_overhead_traffic_light(&mut self, state: &ClusterUiState) -> Result<()> {
+        let (red_on, yellow_on, green_on, left_arrow) =
+            super::super::hud::tesla::resolve_traffic_light(state);
+        if !red_on && !yellow_on && !green_on && !left_arrow {
+            return Ok(());
+        }
+        let d = state
+            .noo_stop_line_m
+            .filter(|&v| (8.0..=62.0).contains(&v))
+            .unwrap_or(28.0);
+        let cx = road_center_x(state, d);
+        let housing_z = 4.6;
+
+        // Sleek dark suspended horizontal Tesla FSD traffic light gantry bar
+        self.gfx.cube_v(
+            Vec3::new(cx, d, housing_z),
+            Vec3::new(2.15, 0.28, 0.68),
+            [20, 24, 32, 255],
+        )?;
+        // Thin vertical suspension mast fading up
+        self.gfx.cube_v(
+            Vec3::new(cx, d + 0.05, housing_z + 0.95),
+            Vec3::new(0.10, 0.10, 1.35),
+            [36, 42, 54, 255],
+        )?;
+
+        let lenses = [
+            (cx - 0.66, red_on, [255, 62, 58, 255]),
+            (cx, yellow_on, [255, 204, 42, 255]),
+            (cx + 0.66, green_on || left_arrow, [48, 224, 114, 255]),
+        ];
+        for (lx, active, col) in lenses {
+            let c = if active { col } else { [46, 52, 64, 255] };
+            let r = if active { 0.24 } else { 0.19 };
+            self.gfx
+                .sphere(Vec3::new(lx, d - 0.16, housing_z), r, 10, 12, c)?;
+        }
+        Ok(())
+    }
+
     fn draw_tesla_ego(
         &mut self,
         state: &ClusterUiState,
@@ -739,16 +836,50 @@ impl ClusterUiRenderer {
     ) -> Result<()> {
         let ego_y = EGO_FORWARD_M;
         let ego_x = 0.0;
-        // Soft ground shadow directly beneath ego car.
+
+        // Clean tapered studio ground shadow directly beneath the tires & chassis
         self.draw_quad_flat(
             [
-                Vec3::new(ego_x - 1.24, ego_y - 2.55, 0.022),
-                Vec3::new(ego_x + 1.24, ego_y - 2.55, 0.022),
-                Vec3::new(ego_x + 1.24, ego_y + 2.55, 0.022),
-                Vec3::new(ego_x - 1.24, ego_y + 2.55, 0.022),
+                Vec3::new(ego_x - 1.18, ego_y - 2.35, 0.018),
+                Vec3::new(ego_x + 1.18, ego_y - 2.35, 0.018),
+                Vec3::new(ego_x + 1.18, ego_y + 2.35, 0.018),
+                Vec3::new(ego_x - 1.18, ego_y + 2.35, 0.018),
             ],
-            [0, 0, 0, 195],
+            [11, 14, 20, 255],
         )?;
+        self.draw_quad_flat(
+            [
+                Vec3::new(ego_x - 1.02, ego_y - 2.15, 0.020),
+                Vec3::new(ego_x + 1.02, ego_y - 2.15, 0.020),
+                Vec3::new(ego_x + 1.02, ego_y + 2.15, 0.020),
+                Vec3::new(ego_x - 1.02, ego_y + 2.15, 0.020),
+            ],
+            [6, 8, 12, 255],
+        )?;
+
+        // 3D Tesla Blindspot red arc beside ego rear quarter
+        if state.left_blindspot {
+            self.draw_quad_flat(
+                [
+                    Vec3::new(ego_x - 2.1, ego_y - 2.4, 0.025),
+                    Vec3::new(ego_x - 1.35, ego_y - 2.4, 0.025),
+                    Vec3::new(ego_x - 1.35, ego_y + 1.2, 0.025),
+                    Vec3::new(ego_x - 2.1, ego_y + 1.2, 0.025),
+                ],
+                [225, 48, 48, 255],
+            )?;
+        }
+        if state.right_blindspot {
+            self.draw_quad_flat(
+                [
+                    Vec3::new(ego_x + 1.35, ego_y - 2.4, 0.025),
+                    Vec3::new(ego_x + 2.1, ego_y - 2.4, 0.025),
+                    Vec3::new(ego_x + 2.1, ego_y + 1.2, 0.025),
+                    Vec3::new(ego_x + 1.35, ego_y + 1.2, 0.025),
+                ],
+                [225, 48, 48, 255],
+            )?;
+        }
 
         if let Some((key, Some(model))) = self.world.tesla_ego.as_ref() {
             let scale = if key == "ev6" {
@@ -771,50 +902,48 @@ impl ClusterUiRenderer {
             self.gfx.cube_v(
                 Vec3::new(ego_x, ego_y, 0.72),
                 Vec3::new(1.92, 4.55, 1.38),
-                [228, 232, 238, 255],
+                [230, 236, 244, 255],
             )?;
         }
 
-        // Signature EV continuous glowing crimson rear light bar (brighter when braking/stopped).
+        // Illuminated rear LED brake bar
         let braking = state.brake > 0.04
             || state.should_stop
             || state.longitudinal_plan_should_stop
             || state.speed_kph < 1.5;
         let rear_y = ego_y - 2.26;
-        // Opaque luminous crimson core + deep crimson outer bevel (keeps FBO alpha=255)
         let outer_col = if braking {
-            [180, 18, 24, 255]
+            [185, 20, 26, 255]
         } else {
-            [115, 16, 20, 255]
+            [110, 18, 22, 255]
         };
         let core_col = if braking {
-            [255, 42, 46, 255]
+            [255, 48, 48, 255]
         } else {
-            [218, 36, 40, 255]
+            [216, 38, 42, 255]
         };
         self.gfx.cube_v(
             Vec3::new(ego_x, rear_y - 0.015, 0.90),
-            Vec3::new(1.74, 0.07, 0.16),
+            Vec3::new(1.72, 0.07, 0.15),
             outer_col,
         )?;
         self.gfx.cube_v(
             Vec3::new(ego_x, rear_y - 0.03, 0.90),
-            Vec3::new(1.66, 0.06, 0.085),
+            Vec3::new(1.64, 0.06, 0.08),
             core_col,
         )?;
-        // Animated amber turn-signal bars on left/right rear corners.
         if lights.0 {
             self.gfx.cube_v(
                 Vec3::new(ego_x - 0.76, rear_y - 0.04, 0.78),
                 Vec3::new(0.28, 0.08, 0.10),
-                [255, 172, 24, 255],
+                [255, 174, 24, 255],
             )?;
         }
         if lights.1 {
             self.gfx.cube_v(
                 Vec3::new(ego_x + 0.76, rear_y - 0.04, 0.78),
                 Vec3::new(0.28, 0.08, 0.10),
-                [255, 172, 24, 255],
+                [255, 174, 24, 255],
             )?;
         }
         Ok(())
@@ -827,59 +956,63 @@ impl ClusterUiRenderer {
     ) -> Result<()> {
         let mut drawn: Vec<(f64, f64)> = Vec::new();
         for v in &state.detected_vehicles {
-            if v.longitudinal_m < -6.0 || v.longitudinal_m > 92.0 || v.lateral_m.abs() > 14.0 {
+            if !v.longitudinal_m.is_finite()
+                || !v.lateral_m.is_finite()
+                || v.longitudinal_m < 2.8
+                || v.longitudinal_m > 95.0
+                || v.lateral_m.abs() > lane_w * 3.5
+            {
                 continue;
             }
             let y = EGO_FORWARD_M + v.longitudinal_m;
-            let x = v.lateral_m;
+            let x = road_center_x(state, y) + v.lateral_m;
             drawn.push((x, y));
 
-            let fade = if v.longitudinal_m < 42.0 {
-                1.0
-            } else {
-                (1.0 - (v.longitudinal_m - 42.0) / 55.0).clamp(0.25, 1.0)
-            };
-            let a = (255.0 * fade).round().to_u8().unwrap_or(255);
-            let label = v.label.to_ascii_lowercase();
-            if label.contains("ped") || label.contains("person") {
-                self.draw_stylized_pedestrian(x, y, a)?;
-                continue;
+            let fade = (1.0 - (v.longitudinal_m - 32.0).max(0.0) / 68.0).clamp(0.35, 1.0);
+            let lbl = v.label.to_ascii_lowercase();
+
+            // Subtle Tesla cyan target floor bracket under the primary tracked lead vehicle
+            if v.primary {
+                self.draw_quad_flat(
+                    [
+                        Vec3::new(x - 1.38, y - 2.65, 0.018),
+                        Vec3::new(x + 1.38, y - 2.65, 0.018),
+                        Vec3::new(x + 1.38, y + 2.45, 0.018),
+                        Vec3::new(x - 1.38, y + 2.45, 0.018),
+                    ],
+                    lerp_rgb([18, 23, 32], [58, 162, 255], 0.55 * fade),
+                )?;
             }
-            if label.contains("moto") || label.contains("bike") || label.contains("cycle") {
-                self.draw_stylized_motorcycle(x, y, a)?;
-                continue;
-            }
-            let is_truck = label.contains("truck") || label.contains("bus");
 
             // Ground shadow
             self.draw_quad_flat(
                 [
-                    Vec3::new(x - 1.15, y - 2.4, 0.021),
-                    Vec3::new(x + 1.15, y - 2.4, 0.021),
-                    Vec3::new(x + 1.15, y + 2.4, 0.021),
-                    Vec3::new(x - 1.15, y + 2.4, 0.021),
+                    Vec3::new(x - 1.10, y - 2.25, 0.020),
+                    Vec3::new(x + 1.10, y - 2.25, 0.020),
+                    Vec3::new(x + 1.10, y + 2.25, 0.020),
+                    Vec3::new(x - 1.10, y + 2.25, 0.020),
                 ],
-                [0, 0, 0, (165.0 * fade).round().to_u8().unwrap_or(0)],
+                [8, 10, 15, 255],
             )?;
 
-            if is_truck {
+            if lbl.contains("ped") || lbl.contains("person") {
+                self.draw_stylized_pedestrian(x, y, fade)?;
+            } else if lbl.contains("moto") || lbl.contains("bike") || lbl.contains("cyc") {
+                self.draw_stylized_motorcycle(x, y, fade)?;
+            } else if lbl.contains("truck") || lbl.contains("bus") {
+                let c = lerp_rgb([14, 18, 26], [158, 168, 184], fade);
+                self.gfx
+                    .cube_v(Vec3::new(x, y, 1.48), Vec3::new(2.44, 6.4, 2.75), c)?;
                 self.gfx.cube_v(
-                    Vec3::new(x, y, 1.38),
-                    Vec3::new(2.35, 6.2, 2.55),
-                    [126, 134, 146, a],
-                )?;
-                self.gfx.cube_v(
-                    Vec3::new(x, y - 3.12, 0.72),
-                    Vec3::new(2.10, 0.08, 0.14),
-                    [220, 56, 52, a],
+                    Vec3::new(x, y - 3.22, 0.65),
+                    Vec3::new(2.15, 0.08, 0.16),
+                    [235, 52, 52, 255],
                 )?;
             } else if let Some(model) = self.world.tesla_traffic.as_ref() {
-                let tint = if v.cut_in {
-                    [255, 206, 160, a]
-                } else if v.primary {
-                    [228, 236, 248, a]
+                let tint = if v.primary {
+                    lerp_rgb([16, 20, 28], [228, 236, 248], fade)
                 } else {
-                    [196, 204, 218, a]
+                    lerp_rgb([16, 20, 28], [164, 174, 190], fade)
                 };
                 self.gfx.culling(false)?;
                 let draw = self.gfx.draw_model_ex(
@@ -887,49 +1020,35 @@ impl ClusterUiRenderer {
                     Vec3::new(x, y, 0.04),
                     Vec3::new(0.0, 0.0, 1.0),
                     0.0,
-                    Vec3::new(2.04, 4.52, 1.44),
+                    Vec3::new(1.98, 4.46, 1.40),
                     tint,
                 );
                 let cull = self.gfx.culling(true);
                 draw.and(cull)?;
-                // Lead braking tail glow when decelerating
-                if v.primary && v.acceleration_mps2.is_some_and(|acc| acc < -0.6) {
-                    self.gfx.cube_v(
-                        Vec3::new(x, y - 2.26, 0.86),
-                        Vec3::new(1.52, 0.08, 0.11),
-                        [255, 52, 48, a],
-                    )?;
-                }
             } else {
-                self.gfx.cube_v(
-                    Vec3::new(x, y, 0.70),
-                    Vec3::new(1.88, 4.45, 1.36),
-                    [140, 148, 160, a],
-                )?;
+                let c = lerp_rgb([16, 20, 28], [170, 180, 196], fade);
+                self.gfx
+                    .cube_v(Vec3::new(x, y, 0.72), Vec3::new(1.88, 4.35, 1.36), c)?;
             }
         }
 
-        // Render unmerged adjacent radar tracks cleanly as subtle matte silver cars.
+        // Additional radar-only tracks beyond detected_vehicles
         let mut extra = 0usize;
         for pt in &state.radar_points {
-            if extra >= 8 || pt.longitudinal_m < 2.5 || pt.longitudinal_m > 75.0 {
+            if extra >= 8 || pt.longitudinal_m < 4.0 || pt.longitudinal_m > 75.0 {
                 continue;
             }
             let y = EGO_FORWARD_M + pt.longitudinal_m;
-            let x = pt.lateral_m;
-            if x.abs() > lane_w * 2.6 {
-                continue;
-            }
+            let x = road_center_x(state, y) + pt.lateral_m;
             if drawn
                 .iter()
-                .any(|(dx, dy)| (dx - x).hypot(dy - y) < 3.4)
+                .any(|(dx, dy)| (dx - x).abs() < 2.2 && (dy - y).abs() < 4.2)
             {
                 continue;
             }
             drawn.push((x, y));
             extra += 1;
-            let fade = (1.0 - (pt.longitudinal_m - 25.0).max(0.0) / 55.0).clamp(0.28, 0.88);
-            let a = (225.0 * fade).round().to_u8().unwrap_or(160);
+            let fade = (1.0 - (pt.longitudinal_m - 25.0).max(0.0) / 55.0).clamp(0.32, 0.88);
             if let Some(model) = self.world.tesla_traffic.as_ref() {
                 self.gfx.culling(false)?;
                 let draw = self.gfx.draw_model_ex(
@@ -937,8 +1056,8 @@ impl ClusterUiRenderer {
                     Vec3::new(x, y, 0.04),
                     Vec3::new(0.0, 0.0, 1.0),
                     0.0,
-                    Vec3::new(1.94, 4.32, 1.38),
-                    [172, 180, 194, a],
+                    Vec3::new(1.92, 4.30, 1.36),
+                    lerp_rgb([16, 20, 28], [156, 166, 182], fade),
                 );
                 let cull = self.gfx.culling(true);
                 draw.and(cull)?;
@@ -947,8 +1066,9 @@ impl ClusterUiRenderer {
         Ok(())
     }
 
-    fn draw_stylized_pedestrian(&mut self, x: f64, y: f64, a: u8) -> Result<()> {
-        let body = [164, 172, 184, a];
+    fn draw_stylized_pedestrian(&mut self, x: f64, y: f64, fade: f64) -> Result<()> {
+        let body = lerp_rgb([16, 20, 28], [176, 186, 202], fade);
+        let head = lerp_rgb([16, 20, 28], [202, 212, 226], fade);
         self.gfx
             .cube_v(Vec3::new(x, y, 0.92), Vec3::new(0.42, 0.28, 0.72), body)?;
         self.gfx
@@ -956,37 +1076,18 @@ impl ClusterUiRenderer {
         self.gfx
             .cube_v(Vec3::new(x + 0.10, y, 0.32), Vec3::new(0.14, 0.16, 0.64), body)?;
         self.gfx
-            .sphere(Vec3::new(x, y, 1.48), 0.16, 10, 12, [186, 194, 206, a])
+            .sphere(Vec3::new(x, y, 1.48), 0.16, 10, 12, head)
     }
 
-    fn draw_stylized_motorcycle(&mut self, x: f64, y: f64, a: u8) -> Result<()> {
-        let body = [148, 156, 168, a];
+    fn draw_stylized_motorcycle(&mut self, x: f64, y: f64, fade: f64) -> Result<()> {
+        let body = lerp_rgb([16, 20, 28], [156, 166, 182], fade);
+        let rider = lerp_rgb([16, 20, 28], [188, 198, 214], fade);
         self.gfx
             .cube_v(Vec3::new(x, y, 0.52), Vec3::new(0.68, 1.95, 0.74), body)?;
         self.gfx
-            .cube_v(Vec3::new(x, y - 0.12, 1.12), Vec3::new(0.54, 0.45, 0.68), [172, 180, 194, a])?;
+            .cube_v(Vec3::new(x, y - 0.12, 1.12), Vec3::new(0.54, 0.45, 0.68), rider)?;
         self.gfx
-            .sphere(Vec3::new(x, y - 0.10, 1.62), 0.19, 10, 12, [190, 198, 210, a])
-    }
-
-    fn draw_tesla_vignette(&mut self) -> Result<()> {
-        self.gfx.push_matrix()?;
-        let res = (|| -> Result<()> {
-            self.gfx
-                .scale(self.width / 1920.0, self.height / 480.0, 1.0)?;
-            // Pure opaque obsidian curtains behind left/right HUD telemetry columns.
-            // (Avoid semi-transparent overlays on FBO so alpha channel always stays 255.)
-            self.gfx
-                .rectangle(Rect::new(0.0, 0.0, 404.0, 480.0), [5, 6, 9, 255])?;
-            self.gfx
-                .rectangle(Rect::new(1504.0, 0.0, 416.0, 480.0), [5, 6, 9, 255])?;
-            // Clean obsidian top band behind the lane guidance pills.
-            self.gfx
-                .rectangle(Rect::new(404.0, 0.0, 1100.0, 82.0), [5, 6, 9, 255])?;
-            Ok(())
-        })();
-        let pop = self.gfx.pop_matrix();
-        res.and(pop)
+            .sphere(Vec3::new(x, y - 0.10, 1.62), 0.19, 10, 12, rider)
     }
 }
 

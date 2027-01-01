@@ -1,5 +1,17 @@
-//! Mode 8 (`CLUSTER_SCREEN_MODE_TESLA_WORLDVIEW`): pixel-crafted Tesla FSD-inspired
+//! Mode 8 (`CLUSTER_SCREEN_MODE_TESLA_WORLDVIEW`): original Tesla FSD-inspired
 //! 2D HUD overlay on the `1920 x 480` wide cluster canvas.
+//!
+//! Layout philosophy (authentic Tesla Model S/3 FSD instrument cluster):
+//! - Left floating rail: PRND gear strip + crisp speed limit plate, large speed
+//!   numeral + bidirectional EV Power/Regen bar, Tesla-blue Autosteer wheel +
+//!   `MAX` set-speed capsule + gap bars, horizontal EV battery capsule + live
+//!   `WorldView` status pill.
+//! - Center: unobstructed full-height 3D studio `WorldView` road (no bottom bar
+//!   cutting across the ego car; traffic light lives in 3D over the stop line).
+//! - Right floating glass navigation card: minimalist top status (temp · clock),
+//!   unified dark-glass Tesla Nav card (primary TBT + road name + integrated
+//!   lane-guidance bar + next turn + ETA/distance footer), plus dynamic speed
+//!   camera / `WorldView` decision alert chip when active.
 #![allow(
     clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
@@ -14,316 +26,360 @@ use crate::{
 };
 use chrono::{FixedOffset, TimeZone, Utc};
 
-const WHITE: [u8; 3] = [244, 247, 252];
-const MUTED: [u8; 3] = [148, 156, 170];
-const DIM: [u8; 3] = [94, 102, 116];
-const GREEN: [u8; 3] = [50, 215, 106];
-const BLUE: [u8; 3] = [28, 124, 255];
-const SKY: [u8; 3] = [78, 168, 255];
-const AMBER: [u8; 3] = [245, 168, 38];
-const CRIMSON: [u8; 3] = [228, 36, 72];
-const RED_LIGHT: [u8; 3] = [245, 58, 54];
-const YELLOW_LIGHT: [u8; 3] = [250, 196, 36];
+const WHITE: [u8; 3] = [244, 248, 255];
+const SILVER: [u8; 3] = [204, 214, 228];
+const MUTED: [u8; 3] = [138, 149, 168];
+const DIM: [u8; 3] = [82, 92, 110];
+const TESLA_BLUE: [u8; 3] = [56, 142, 255];
+const TESLA_CYAN: [u8; 3] = [96, 188, 255];
+const REGEN_GREEN: [u8; 3] = [48, 214, 118];
+const AMBER: [u8; 3] = [255, 168, 38];
+const CORAL: [u8; 3] = [245, 68, 62];
+const GLASS_BG: [u8; 4] = [18, 22, 31, 255];
+const GLASS_INNER: [u8; 4] = [26, 32, 44, 255];
+const GLASS_BORDER: [u8; 4] = [46, 56, 74, 255];
 
 impl ClusterUiRenderer {
-    /// Draws the complete Mode 8 Tesla `WorldView` HUD overlay (called inside scaled 1920x480 space).
+    /// Draws the complete original Tesla FSD-style Mode 8 `WorldView` HUD overlay.
     pub(crate) fn draw_tesla_worldview_hud(
         &mut self,
         state: &ClusterUiState,
         clock: FrameClock,
     ) -> Result<()> {
-        self.draw_tesla_traffic_light_pill(state)?;
-        self.draw_tesla_left_speed_cluster(state)?;
-        self.draw_tesla_camera_sign(state)?;
-        self.draw_tesla_top_lane_bar(state)?;
-        self.draw_tesla_bottom_eta_pill(state, clock.wall_time)?;
-        self.draw_tesla_top_right_strip(state, clock.wall_time)?;
-        self.draw_tesla_right_navigation(state)?;
-        self.draw_tesla_right_context_card(state)?;
+        self.draw_tesla_left_driving_rail(state)?;
+        self.draw_tesla_top_center_alert(state)?;
+        self.draw_tesla_right_status_bar(state, clock.wall_time)?;
+        self.draw_tesla_right_nav_card(state, clock.wall_time)?;
         Ok(())
     }
 
-    fn draw_tesla_traffic_light_pill(&mut self, state: &ClusterUiState) -> Result<()> {
-        let (red_on, yellow_on, green_on, left_arrow) = resolve_traffic_light(state);
-        // Pill container top-left (18, 14) -> 98 x 38 (opaque dark surface)
-        self.rounded_rect(
-            Rect::new(18.0, 14.0, 98.0, 38.0),
-            19.0,
-            [20, 23, 30, 255],
-            Some([44, 50, 62, 255]),
-            1.2,
-        )?;
-
-        let cy = 33.0;
-        let lenses = [
-            (38.0, red_on, RED_LIGHT),
-            (67.0, yellow_on, YELLOW_LIGHT),
-            (96.0, green_on || left_arrow, GREEN),
-        ];
-        for (cx, active, col) in lenses {
-            if active {
-                // Opaque subtle halo tinted toward pill background (no FBO alpha bleed)
-                let halo = [
-                    (20 + u16::from(col[0]) / 3).min(255) as u8,
-                    (23 + u16::from(col[1]) / 3).min(255) as u8,
-                    (30 + u16::from(col[2]) / 3).min(255) as u8,
-                    255,
-                ];
-                self.gfx.circle(Point::new(cx, cy), 13.0, halo)?;
-                self.gfx.circle(Point::new(cx, cy), 9.5, col)?;
-            } else {
-                self.gfx.circle(Point::new(cx, cy), 9.0, [48, 53, 64, 255])?;
-            }
-        }
-        if left_arrow {
-            // Crisp dark left-arrow carved inside the glowing green lens (CCW winding).
-            self.draw_navi_round_line(
-                Point::new(100.5, cy),
-                Point::new(93.5, cy),
-                2.2,
-                [8, 18, 12],
-            )?;
-            self.gfx.triangle(
-                Point::new(90.5, cy),
-                Point::new(95.5, cy + 4.2),
-                Point::new(95.5, cy - 4.2),
-                [8, 18, 12],
-            )?;
-        }
-        Ok(())
-    }
-
-    fn draw_tesla_left_speed_cluster(&mut self, state: &ClusterUiState) -> Result<()> {
+    /// Left Tesla cluster column: PRND + Limit plate, Speed + Power/Regen bar,
+    /// Autosteer + MAX capsule + gap ticks, Battery capsule + WorldView mode pill.
+    fn draw_tesla_left_driving_rail(&mut self, state: &ClusterUiState) -> Result<()> {
         let ko = self.language == "ko";
-        let center_x = 196.0;
+        let x0 = 26.0;
+        let rail_w = 356.0;
+        let right_x = x0 + rail_w;
 
-        // 1) Road limit + amber badge right above primary speed numeral ("60 [카메라]")
-        let limit = state
-            .navi_live
-            .as_ref()
-            .and_then(|n| n.speed.as_ref())
-            .and_then(|s| s.sdi_speed_limit_kph.or(s.road_limit_kph))
-            .or(state.speed_limit_kph)
-            .filter(|&v| v > 0);
-        let badge = resolve_speed_badge(state, ko);
-        if let Some(limit_v) = limit {
-            let limit_text = format!(
-                "{:.0}",
-                display::display_speed(limit_v as f64, self.is_metric).round()
-            );
-            let (lw, _) = self.measure_text(&limit_text, 34.0, None)?;
-            let top_cy = 74.0;
-            if let Some((badge_txt, badge_bg)) = badge {
-                let (bw, _) = self.measure_text(badge_txt, 20.0, None)?;
-                let pill_w = bw + 20.0;
-                let total_w = lw + 12.0 + pill_w;
-                let x0 = center_x - total_w * 0.5;
-                self.draw_text(&limit_text, x0, top_cy, 34.0, WHITE, Anchor::Left)?;
+        // 1) Top Row: Tesla PRND Gear Strip (left) + Speed Limit Plate (right)
+        let active_gear = state
+            .gear_text
+            .as_deref()
+            .map(str::trim)
+            .filter(|g| !g.is_empty())
+            .unwrap_or("D");
+        let gears = ["P", "R", "N", "D"];
+        for (i, g) in gears.iter().enumerate() {
+            let gx = x0 + 12.0 + (i as f64) * 34.0;
+            let is_active = active_gear.eq_ignore_ascii_case(g);
+            let col = if is_active { WHITE } else { DIM };
+            self.draw_text(g, gx, 34.0, if is_active { 26.0 } else { 22.0 }, col, Anchor::Center)?;
+            if is_active {
                 self.rounded_rect(
-                    Rect::new(x0 + lw + 12.0, top_cy - 16.0, pill_w, 32.0),
-                    7.0,
-                    [badge_bg[0], badge_bg[1], badge_bg[2], 255],
+                    Rect::new(gx - 9.0, 50.0, 18.0, 3.0),
+                    1.5,
+                    [TESLA_BLUE[0], TESLA_BLUE[1], TESLA_BLUE[2], 255],
                     None,
                     0.0,
                 )?;
-                self.draw_text(
-                    badge_txt,
-                    x0 + lw + 12.0 + pill_w * 0.5,
-                    top_cy,
-                    20.0,
-                    [16, 18, 22],
-                    Anchor::Center,
-                )?;
-            } else {
-                self.draw_text(&limit_text, center_x, top_cy, 34.0, MUTED, Anchor::Center)?;
             }
         }
 
-        // 2) Giant ultra-clean primary speed numeral ("0", "82", ...) — vertically centered at y=174
+        // Crisp Tesla Speed Limit Sign Plate (top-right of left rail)
+        let sdi = state.navi_live.as_ref().and_then(|n| n.speed.as_ref());
+        let limit = sdi
+            .and_then(|s| s.sdi_speed_limit_kph.or(s.road_limit_kph))
+            .or(state.speed_limit_kph)
+            .filter(|&v| v > 0);
+        if let Some(lim_v) = limit {
+            let lim_disp = display::display_speed(lim_v as f64, self.is_metric).round();
+            let lim_txt = format!("{lim_disp:.0}");
+            let plate_w = 72.0;
+            let plate_h = 66.0;
+            let px = right_x - plate_w;
+            let py = 16.0;
+            let over = state.speed_kph > (lim_v as f64) + 4.0;
+            let border = if over {
+                [CORAL[0], CORAL[1], CORAL[2], 255]
+            } else {
+                [198, 206, 218, 255]
+            };
+            self.rounded_rect(
+                Rect::new(px, py, plate_w, plate_h),
+                10.0,
+                [244, 247, 252, 255],
+                Some(border),
+                if over { 3.0 } else { 2.0 },
+            )?;
+            self.draw_text(
+                "LIMIT",
+                px + plate_w * 0.5,
+                py + 15.0,
+                11.0,
+                [76, 84, 98],
+                Anchor::Center,
+            )?;
+            self.draw_text(
+                &lim_txt,
+                px + plate_w * 0.5,
+                py + 44.0,
+                if lim_txt.len() >= 3 { 30.0 } else { 36.0 },
+                [14, 18, 26],
+                Anchor::Center,
+            )?;
+        }
+
+        // 2) Giant Tesla Speed Numeral + Unit
         let speed_raw = state.display_speed_kph.unwrap_or(state.speed_kph);
         let speed_disp = display::display_speed(speed_raw, self.is_metric)
             .round()
             .max(0.0);
         let speed_str = format!("{speed_disp:.0}");
-        self.draw_text(&speed_str, center_x, 174.0, 140.0, WHITE, Anchor::Center)?;
-
-        // 3) Cruise controls row (cy = 286): [v] [^]   80   (steering wheel)
-        let row_cy = 286.0;
-        let engaged = matches!(state.cruise_display_state, CruiseDisplayState::Engaged);
-        let braking = state.brake > 0.05 || state.accel_mps2 < -0.6;
-        let accel_on = engaged && !braking;
-
-        // Down chevron circle (decel)
-        let decel_fill = if braking {
-            [230, 112, 38, 255]
-        } else {
-            [32, 36, 46, 255]
-        };
-        let decel_icon = if braking { WHITE } else { [130, 138, 152] };
-        self.gfx.circle(Point::new(42.0, row_cy), 20.0, decel_fill)?;
-        self.draw_chevron(Point::new(42.0, row_cy), 7.5, false, decel_icon)?;
-
-        // Up chevron circle (accel / active cruise)
-        let accel_fill = if accel_on {
-            [44, 214, 104, 255]
-        } else {
-            [32, 36, 46, 255]
-        };
-        let accel_icon = if accel_on { WHITE } else { [130, 138, 152] };
-        if accel_on {
-            self.gfx
-                .circle(Point::new(94.0, row_cy), 24.0, [18, 62, 36, 255])?;
-        }
-        self.gfx.circle(Point::new(94.0, row_cy), 20.0, accel_fill)?;
-        self.draw_chevron(Point::new(94.0, row_cy), 7.5, true, accel_icon)?;
-
-        // Set cruise speed — aligned on exact same row_cy midline!
-        let cruise_text = state
-            .cruise_kph
-            .filter(|&v| v > 0)
-            .map_or_else(
-                || "--".into(),
-                |v| {
-                    format!(
-                        "{:.0}",
-                        display::display_speed(v as f64, self.is_metric).round()
-                    )
-                },
-            );
-        let cruise_col = if engaged { GREEN } else { MUTED };
-        self.draw_text(&cruise_text, 200.0, row_cy, 58.0, cruise_col, Anchor::Center)?;
-
-        // Vector Steering Wheel icon (rotated by -steering_angle_deg)
-        let lat_on = state.lfa_active.unwrap_or(engaged);
-        let wheel_col = if lat_on { GREEN } else { [102, 110, 124] };
-        self.draw_steering_wheel(
-            Point::new(338.0, row_cy),
-            24.0,
-            -state.steering_angle_deg.unwrap_or(0.0),
-            lat_on,
-            wheel_col,
+        self.draw_text(&speed_str, x0 + 6.0, 146.0, 132.0, WHITE, Anchor::Left)?;
+        self.draw_text(
+            display::speed_unit(self.is_metric),
+            x0 + 10.0,
+            218.0,
+            20.0,
+            MUTED,
+            Anchor::Left,
         )?;
 
-        // 4) Horizontal Speed / Speed-Limit Scale Bar (x = 20..388, y = 336)
-        let bar_x = 20.0;
-        let bar_w = 368.0;
-        let bar_y = 336.0;
-        let max_scale = if self.is_metric { 200.0 } else { 120.0 };
+        // Right of speed numeral: Tesla Autosteer Blue Wheel + MAX Cruise Capsule
+        let engaged = matches!(state.cruise_display_state, CruiseDisplayState::Engaged);
+        let lat_on = state.lfa_active.unwrap_or(engaged);
+        let wheel_center = Point::new(right_x - 36.0, 128.0);
+        self.draw_tesla_autosteer_wheel(
+            wheel_center,
+            26.0,
+            -state.steering_angle_deg.unwrap_or(0.0),
+            lat_on,
+        )?;
+
+        // MAX Set-Speed Capsule directly below Autosteer wheel
+        let cap_w = 88.0;
+        let cap_h = 56.0;
+        let cap_x = right_x - cap_w;
+        let cap_y = 172.0;
+        let cap_border = if engaged {
+            [TESLA_BLUE[0], TESLA_BLUE[1], TESLA_BLUE[2], 255]
+        } else {
+            GLASS_BORDER
+        };
         self.rounded_rect(
-            Rect::new(bar_x, bar_y, bar_w, 5.0),
-            2.5,
-            [36, 42, 54, 255],
+            Rect::new(cap_x, cap_y, cap_w, cap_h),
+            12.0,
+            GLASS_BG,
+            Some(cap_border),
+            if engaged { 2.0 } else { 1.2 },
+        )?;
+        self.draw_text(
+            "MAX",
+            cap_x + cap_w * 0.5,
+            cap_y + 14.0,
+            12.0,
+            if engaged { TESLA_CYAN } else { DIM },
+            Anchor::Center,
+        )?;
+        let cruise_str = state.cruise_kph.filter(|&v| v > 0).map_or_else(
+            || "--".into(),
+            |v| {
+                format!(
+                    "{:.0}",
+                    display::display_speed(v as f64, self.is_metric).round()
+                )
+            },
+        );
+        self.draw_text(
+            &cruise_str,
+            cap_x + cap_w * 0.5,
+            cap_y + 39.0,
+            28.0,
+            if engaged { WHITE } else { MUTED },
+            Anchor::Center,
+        )?;
+
+        // 3) Authentic Tesla Bidirectional EV Power / Regen Bar (y = 252)
+        let pr_y = 252.0;
+        let pr_h = 7.0;
+        let mid_x = x0 + rail_w * 0.5;
+        self.rounded_rect(
+            Rect::new(x0, pr_y, rail_w, pr_h),
+            3.5,
+            [28, 34, 46, 255],
             None,
             0.0,
         )?;
-        let speed_frac = (speed_disp / max_scale).clamp(0.0, 1.0);
-        if speed_frac > 0.005 {
-            let fill_col = if engaged {
-                [46, 134, 255, 255]
-            } else {
-                [140, 152, 170, 255]
-            };
-            self.rounded_rect(
-                Rect::new(bar_x, bar_y, (bar_w * speed_frac).max(6.0), 5.0),
-                2.5,
-                fill_col,
-                None,
-                0.0,
-            )?;
-        }
-        // Speed limit red tick
-        if let Some(lim) = limit {
-            let lim_disp = display::display_speed(lim as f64, self.is_metric);
-            let lx = bar_x + bar_w * (lim_disp / max_scale).clamp(0.0, 1.0);
-            self.rounded_rect(
-                Rect::new(lx - 2.0, bar_y - 4.0, 4.0, 13.0),
-                1.5,
-                [CRIMSON[0], CRIMSON[1], CRIMSON[2], 255],
-                None,
-                0.0,
-            )?;
-        }
-        // Cruise set-speed white cursor tick
-        if let Some(cruise_v) = state.cruise_kph.filter(|&v| v > 0) {
-            let c_disp = display::display_speed(cruise_v as f64, self.is_metric);
-            let cx = bar_x + bar_w * (c_disp / max_scale).clamp(0.0, 1.0);
-            self.rounded_rect(
-                Rect::new(cx - 2.0, bar_y - 5.0, 4.0, 15.0),
-                1.5,
-                [244, 247, 252, 255],
-                None,
-                0.0,
-            )?;
-        }
-        // Scale tick labels: 0   50   100   150   200 (cleanly below bar)
-        let labels = if self.is_metric {
-            ["0", "50", "100", "150", "200"]
+        // Normalized accel: positive = power right (white/blue), negative = regen left (emerald)
+        let accel = if state.brake > 0.05 {
+            -(state.brake * 2.4).max(-state.accel_mps2)
         } else {
-            ["0", "30", "60", "90", "120"]
+            state.accel_mps2
         };
-        for (i, txt) in labels.iter().enumerate() {
-            let frac = (i as f64) / 4.0;
-            let anchor = match i {
-                0 => Anchor::Left,
-                4 => Anchor::Right,
-                _ => Anchor::Center,
-            };
-            self.draw_text(txt, bar_x + bar_w * frac, bar_y + 22.0, 16.0, DIM, anchor)?;
+        let frac = (accel / 3.0).clamp(-1.0, 1.0);
+        if frac > 0.02 {
+            let w = (rail_w * 0.5 * frac).max(6.0);
+            self.rounded_rect(
+                Rect::new(mid_x, pr_y, w, pr_h),
+                3.5,
+                [TESLA_CYAN[0], TESLA_CYAN[1], TESLA_CYAN[2], 255],
+                None,
+                0.0,
+            )?;
+        } else if frac < -0.02 {
+            let w = (rail_w * 0.5 * (-frac)).max(6.0);
+            self.rounded_rect(
+                Rect::new(mid_x - w, pr_y, w, pr_h),
+                3.5,
+                [REGEN_GREEN[0], REGEN_GREEN[1], REGEN_GREEN[2], 255],
+                None,
+                0.0,
+            )?;
         }
+        // Center zero notch
+        self.rounded_rect(
+            Rect::new(mid_x - 1.5, pr_y - 3.0, 3.0, pr_h + 6.0),
+            1.5,
+            [188, 198, 214, 255],
+            None,
+            0.0,
+        )?;
+        self.draw_text(
+            if ko { "회생" } else { "REGEN" },
+            x0,
+            pr_y + 20.0,
+            13.0,
+            DIM,
+            Anchor::Left,
+        )?;
+        self.draw_text(
+            if ko { "출력" } else { "POWER" },
+            right_x,
+            pr_y + 20.0,
+            13.0,
+            DIM,
+            Anchor::Right,
+        )?;
 
-        // 5) 4-Segment Follow Distance / Gap Bar (x = 20..388, y = 384)
-        let gap = state.cruise_gap.unwrap_or(3).clamp(1, 4);
-        let seg_gap = 10.0;
-        let seg_w = (bar_w - seg_gap * 3.0) / 4.0;
-        for i in 0..4 {
-            let active = (i + 1) <= gap;
-            let sx = bar_x + (i as f64) * (seg_w + seg_gap);
-            let col = if active {
-                [SKY[0], SKY[1], SKY[2], 255]
-            } else {
-                [38, 43, 54, 255]
-            };
-            self.rounded_rect(Rect::new(sx, 384.0, seg_w, 13.0), 6.5, col, None, 0.0)?;
-        }
-
-        // 6) Bottom-Left Status Label + Right Percentage ("자동주행 / 월드뷰 주행     87%")
-        let status_label = resolve_bottom_status_label(state, ko);
-        let status_col = if state.worldview_active {
-            SKY
+        // 4) Compact WorldView-NOO Status + Follow Distance Card (y = 296..388)
+        let card_y = 296.0;
+        let card_h = 92.0;
+        let wv_accent = if state.worldview_active {
+            match state.worldview_intent {
+                1 | 2 => TESLA_CYAN,
+                5 => AMBER,
+                _ => TESLA_BLUE,
+            }
         } else if engaged {
-            [212, 220, 232]
+            TESLA_BLUE
         } else {
-            MUTED
+            DIM
         };
-        self.draw_text(status_label, bar_x, 438.0, 25.0, status_col, Anchor::Left)?;
-
-        let pct = resolve_bottom_percent(state);
-        if let Some(p) = pct {
-            let pct_txt = format!("{p:.0}%");
-            self.draw_text(
-                &pct_txt,
-                bar_x + bar_w,
-                438.0,
-                29.0,
-                WHITE,
-                Anchor::Right,
+        self.rounded_rect(
+            Rect::new(x0, card_y, rail_w, card_h),
+            14.0,
+            GLASS_BG,
+            Some(if state.worldview_active {
+                [wv_accent[0], wv_accent[1], wv_accent[2], 255]
+            } else {
+                GLASS_BORDER
+            }),
+            1.2,
+        )?;
+        // Row 1 inside card: Status dot + WorldView / FSD mode + align tag
+        self.gfx
+            .circle(Point::new(x0 + 20.0, card_y + 26.0), 5.5, wv_accent)?;
+        let mode_lbl = resolve_worldview_mode_label(state, ko);
+        self.draw_text(mode_lbl, x0 + 36.0, card_y + 26.0, 22.0, WHITE, Anchor::Left)?;
+        if state.worldview_connected {
+            let align = match state.worldview_align {
+                0 => "MAP",
+                1 => "COARSE",
+                _ => "VISION",
+            };
+            self.rounded_rect(
+                Rect::new(right_x - 84.0, card_y + 13.0, 70.0, 26.0),
+                6.0,
+                GLASS_INNER,
+                None,
+                0.0,
             )?;
+            self.draw_text(
+                align,
+                right_x - 49.0,
+                card_y + 26.0,
+                14.0,
+                TESLA_CYAN,
+                Anchor::Center,
+            )?;
+        }
+
+        // Row 2 inside card: Follow gap ticks (left) + Lead distance or Auto% (right)
+        let gap = state.cruise_gap.unwrap_or(3).clamp(1, 4);
+        self.draw_text(
+            if ko { "차간" } else { "GAP" },
+            x0 + 18.0,
+            card_y + 66.0,
+            15.0,
+            MUTED,
+            Anchor::Left,
+        )?;
+        for i in 0..4 {
+            let gx = x0 + 62.0 + (i as f64) * 28.0;
+            let active = (i + 1) <= gap;
+            self.rounded_rect(
+                Rect::new(gx, card_y + 60.0, 22.0, 10.0),
+                4.0,
+                if active {
+                    [TESLA_BLUE[0], TESLA_BLUE[1], TESLA_BLUE[2], 255]
+                } else {
+                    [36, 44, 58, 255]
+                },
+                None,
+                0.0,
+            )?;
+        }
+        if let Some(lead) = state.detected_vehicles.iter().find(|v| v.primary) {
+            let d = format_distance_compact(lead.longitudinal_m.round() as i64, self.is_metric);
+            let txt = if ko {
+                format!("선행 {d}")
+            } else {
+                format!("Lead {d}")
+            };
+            self.draw_text(&txt, right_x - 16.0, card_y + 66.0, 18.0, SILVER, Anchor::Right)?;
+        } else if let Some(pct) = resolve_auto_percent(state) {
+            let txt = format!("{pct:.0}%");
+            self.draw_text(&txt, right_x - 16.0, card_y + 66.0, 18.0, SILVER, Anchor::Right)?;
+        }
+
+        // 5) Bottom-Left: Authentic Tesla Horizontal EV Battery Capsule + Signal Text
+        let bot_y = 436.0;
+        if let Some(soc) = state.fuel_gauge.filter(|v| v.is_finite()) {
+            let pct = soc.round().clamp(0.0, 100.0);
+            self.draw_tesla_battery_capsule(Point::new(x0, bot_y - 12.0), pct / 100.0)?;
+            let soc_txt = format!("{pct:.0}%");
+            self.draw_text(&soc_txt, x0 + 58.0, bot_y, 24.0, WHITE, Anchor::Left)?;
+        }
+        // Subtle live traffic-light or flash-state tag at bottom-right of left rail
+        let sig_txt = resolve_signal_note(state, ko);
+        if !sig_txt.is_empty() {
+            let sig_col = if state.noo_light == 1 || state.traffic_state == 1 {
+                CORAL
+            } else if state.noo_light == 2 || state.traffic_state == 2 {
+                REGEN_GREEN
+            } else {
+                AMBER
+            };
+            self.draw_text(sig_txt, right_x, bot_y, 19.0, sig_col, Anchor::Right)?;
         }
         Ok(())
     }
 
-    fn draw_tesla_camera_sign(&mut self, state: &ClusterUiState) -> Result<()> {
+    /// Top-center sleek Tesla dynamic alert pill: shows ONLY when a speed camera,
+    /// red-light stop, or active WorldView lane-change/turn maneuver is occurring.
+    fn draw_tesla_top_center_alert(&mut self, state: &ClusterUiState) -> Result<()> {
         let ko = self.language == "ko";
         let sdi = state.navi_live.as_ref().and_then(|n| n.speed.as_ref());
-        let cam_limit = sdi
-            .and_then(|s| s.sdi_speed_limit_kph)
-            .filter(|&v| v > 0)
-            .or_else(|| {
-                sdi.filter(|s| s.section_active)
-                    .and_then(|s| s.section_speed_limit_kph)
-                    .filter(|&v| v > 0)
-            })
-            .or_else(|| state.speed_limit_kph.filter(|&v| v > 0));
         let cam_dist = sdi
             .and_then(|s| s.sdi_distance_m)
             .filter(|&d| d > 0)
@@ -333,274 +389,64 @@ impl ClusterUiRenderer {
                     .map(|d| d.round() as i64)
                     .filter(|&d| d > 0)
             });
+        let cam_lim = sdi
+            .and_then(|s| s.sdi_speed_limit_kph)
+            .filter(|&v| v > 0)
+            .or_else(|| {
+                sdi.filter(|s| s.section_active)
+                    .and_then(|s| s.section_speed_limit_kph)
+                    .filter(|&v| v > 0)
+            });
 
-        let Some(limit_v) = cam_limit else {
-            return Ok(());
-        };
-        let cx = 520.0;
-        let cy = 180.0;
-        let radius = 64.0;
-
-        // Opaque subtle deep-crimson outer ring + vivid crimson ring + pure white center
-        self.gfx
-            .circle(Point::new(cx, cy), radius + 3.5, [58, 14, 24, 255])?;
-        self.gfx.circle(Point::new(cx, cy), radius, CRIMSON)?;
-        self.gfx
-            .circle(Point::new(cx, cy), radius - 13.5, [248, 250, 252, 255])?;
-        let lim_text = format!(
-            "{:.0}",
-            display::display_speed(limit_v as f64, self.is_metric).round()
-        );
-        let text_size = if lim_text.len() >= 3 { 48.0 } else { 60.0 };
-        self.draw_text(
-            &lim_text,
-            cx,
-            cy + 2.0,
-            text_size,
-            [18, 22, 28],
-            Anchor::Center,
-        )?;
-
-        // Distance & camera type directly underneath sign ("280m" / "과속단속")
-        if let Some(dist_m) = cam_dist {
-            let dist_txt = format_distance_compact(dist_m, self.is_metric);
-            self.draw_text(&dist_txt, cx, cy + 92.0, 42.0, WHITE, Anchor::Center)?;
+        let banner = if state.worldview_active && state.worldview_intent > 0 {
+            let txt = match state.worldview_intent {
+                1 => if ko { "좌측 차로변경 진행" } else { "Changing Lane Left" },
+                2 => if ko { "우측 차로변경 진행" } else { "Changing Lane Right" },
+                3 => if ko { "교차로 좌회전 진행" } else { "Turning Left" },
+                4 => if ko { "교차로 우회전 진행" } else { "Turning Right" },
+                _ => if ko { "정지선 감속 · 양보" } else { "Stopping for Control" },
+            };
+            Some((txt.to_owned(), TESLA_BLUE))
+        } else if let Some(dist_m) = cam_dist {
             let label = resolve_sdi_label(sdi, ko);
-            self.draw_text(label, cx, cy + 136.0, 22.0, MUTED, Anchor::Center)?;
+            let dist = format_distance_compact(dist_m, self.is_metric);
+            let msg = if let Some(lv) = cam_lim {
+                let d_lim = display::display_speed(lv as f64, self.is_metric).round();
+                format!("{label} {d_lim:.0}  ·  {dist}")
+            } else {
+                format!("{label}  ·  {dist}")
+            };
+            Some((msg, CORAL))
         } else {
-            let label = if ko { "제한속도" } else { "LIMIT" };
-            self.draw_text(label, cx, cy + 96.0, 22.0, MUTED, Anchor::Center)?;
-        }
-        Ok(())
-    }
+            None
+        };
 
-    fn draw_tesla_top_lane_bar(&mut self, state: &ClusterUiState) -> Result<()> {
-        let Some(lane) = state
-            .navi_live
-            .as_ref()
-            .and_then(|n| n.lane_current.as_ref().or_else(|| n.lane_ahead.first()))
-        else {
+        let Some((text, accent)) = banner else {
             return Ok(());
         };
-        let count = lane
-            .count
-            .max(i64::try_from(lane.available.len()).unwrap_or(0))
-            .max(i64::try_from(lane.turn_info.len()).unwrap_or(0))
-            .clamp(0, 7);
-        if count <= 0 {
-            return Ok(());
-        }
-        let cell_w = 54.0;
-        let cell_h = 60.0;
-        let gap = 8.0;
-        let total_w = (count as f64) * cell_w + ((count - 1) as f64) * gap;
-        let x0 = 960.0 - total_w * 0.5;
-        let y0 = 14.0;
-        let current = if (1..=count).contains(&lane.current_lane) {
-            lane.current_lane - 1
-        } else {
-            -1
-        };
-
-        for idx in 0..count {
-            let i = usize::try_from(idx).unwrap_or(0);
-            let recommended = lane.available.get(i).is_some_and(|&v| v > 0);
-            let turn_code = lane.turn_info.get(i).copied().unwrap_or(2);
-            let x = x0 + (idx as f64) * (cell_w + gap);
-
-            if recommended {
-                self.rounded_rect(
-                    Rect::new(x, y0, cell_w, cell_h),
-                    10.0,
-                    [BLUE[0], BLUE[1], BLUE[2], 255],
-                    Some([82, 162, 255, 255]),
-                    1.0,
-                )?;
-            }
-            let arrow_col = if recommended { WHITE } else { [124, 132, 148] };
-            self.draw_lane_pill_arrow(x + cell_w * 0.5, y0 + cell_h * 0.5, turn_code, arrow_col)?;
-
-            if idx == current {
-                self.rounded_rect(
-                    Rect::new(x + 12.0, y0 + cell_h + 4.0, cell_w - 24.0, 3.5),
-                    2.0,
-                    if recommended {
-                        [190, 226, 255, 255]
-                    } else {
-                        [SKY[0], SKY[1], SKY[2], 255]
-                    },
-                    None,
-                    0.0,
-                )?;
-            }
-        }
-        Ok(())
-    }
-
-    fn draw_lane_pill_arrow(&mut self, cx: f64, cy: f64, code: i64, col: [u8; 3]) -> Result<()> {
-        let (has_left, has_straight, has_right) = decode_lane_turn_bits(code);
-        let w = 4.0;
-        // Main vertical shaft
-        let shaft_x = if has_left && !has_straight && !has_right {
-            cx + 4.0
-        } else if has_right && !has_straight && !has_left {
-            cx - 4.0
-        } else {
-            cx
-        };
-        self.draw_navi_round_line(
-            Point::new(shaft_x, cy + 17.0),
-            Point::new(shaft_x, if has_straight { cy - 10.0 } else { cy - 4.0 }),
-            w,
-            col,
-        )?;
-        // Raylib 2D triangles require CCW winding in Y-down screen space!
-        if has_straight {
-            self.gfx.triangle(
-                Point::new(shaft_x, cy - 20.0),
-                Point::new(shaft_x - 8.5, cy - 8.5),
-                Point::new(shaft_x + 8.5, cy - 8.5),
-                col,
-            )?;
-        }
-        if has_left {
-            let branch_y = if has_straight { cy - 1.0 } else { cy - 4.0 };
-            self.draw_navi_round_line(
-                Point::new(shaft_x, branch_y),
-                Point::new(shaft_x - 10.0, branch_y),
-                w,
-                col,
-            )?;
-            self.gfx.triangle(
-                Point::new(shaft_x - 18.0, branch_y),
-                Point::new(shaft_x - 8.0, branch_y + 7.5),
-                Point::new(shaft_x - 8.0, branch_y - 7.5),
-                col,
-            )?;
-        }
-        if has_right {
-            let branch_y = if has_straight { cy - 1.0 } else { cy - 4.0 };
-            self.draw_navi_round_line(
-                Point::new(shaft_x, branch_y),
-                Point::new(shaft_x + 10.0, branch_y),
-                w,
-                col,
-            )?;
-            self.gfx.triangle(
-                Point::new(shaft_x + 18.0, branch_y),
-                Point::new(shaft_x + 8.0, branch_y - 7.5),
-                Point::new(shaft_x + 8.0, branch_y + 7.5),
-                col,
-            )?;
-        }
-        Ok(())
-    }
-
-    fn draw_tesla_bottom_eta_pill(
-        &mut self,
-        state: &ClusterUiState,
-        wall_time: f64,
-    ) -> Result<()> {
-        let ko = self.language == "ko";
-        let pill_w = 438.0;
-        let pill_h = 54.0;
-        let px = 960.0 - pill_w * 0.5;
-        let py = 412.0;
-        let mid_y = py + pill_h * 0.5;
-
+        let (tw, _) = self.measure_text(&text, 22.0, None)?;
+        let pw = (tw + 60.0).clamp(240.0, 520.0);
+        let ph = 42.0;
+        let px = 940.0 - pw * 0.5;
+        let py = 14.0;
         self.rounded_rect(
-            Rect::new(px, py, pill_w, pill_h),
-            14.0,
-            [20, 24, 32, 255],
-            Some([52, 60, 74, 255]),
-            1.2,
+            Rect::new(px, py, pw, ph),
+            21.0,
+            GLASS_BG,
+            Some([accent[0], accent[1], accent[2], 255]),
+            1.4,
         )?;
-
-        if let Some(route) = state
-            .navi_live
-            .as_ref()
-            .and_then(|n| n.route.as_ref())
-            .filter(|r| r.remaining_distance_m > 0 || r.remaining_time_s > 0)
-        {
-            let eta_s = wall_time + (route.remaining_time_s.max(0) as f64);
-            let eta_clock = self.format_clock_hm(eta_s);
-            let mins = ((route.remaining_time_s as f64) / 60.0).round().max(1.0) as i64;
-            let dur = if mins >= 60 {
-                if ko {
-                    format!("({}시간 {}분)", mins / 60, mins % 60)
-                } else {
-                    format!("({}h {}m)", mins / 60, mins % 60)
-                }
-            } else if ko {
-                format!("({mins}분)")
-            } else {
-                format!("({mins}m)")
-            };
-            let (dist_num, dist_unit) = if self.is_metric {
-                if route.remaining_distance_m >= 1000 {
-                    (format!("{:.1}", route.remaining_distance_m as f64 / 1000.0), "km")
-                } else {
-                    (format!("{}", route.remaining_distance_m), "m")
-                }
-            } else {
-                (
-                    format!("{:.1}", route.remaining_distance_m as f64 / display::METERS_PER_MILE),
-                    "mi",
-                )
-            };
-
-            let prefix = if ko { "도착" } else { "ETA" };
-            self.draw_text(prefix, px + 34.0, mid_y + 1.0, 22.0, MUTED, Anchor::Left)?;
-            self.draw_text(&eta_clock, px + 88.0, mid_y, 30.0, WHITE, Anchor::Left)?;
-            self.draw_text(&dur, px + 178.0, mid_y + 1.0, 22.0, MUTED, Anchor::Left)?;
-            self.draw_text(
-                &dist_num,
-                px + pill_w - 74.0,
-                mid_y,
-                30.0,
-                WHITE,
-                Anchor::Right,
-            )?;
-            self.draw_text(
-                dist_unit,
-                px + pill_w - 28.0,
-                mid_y + 2.0,
-                21.0,
-                MUTED,
-                Anchor::Right,
-            )?;
-        } else {
-            // Clean WorldView summary pill when driving without active navigation route.
-            let mode_txt = if state.worldview_active {
-                if ko { "월드뷰 직결" } else { "WorldView Active" }
-            } else if state.worldview_connected {
-                if ko { "월드뷰 대기" } else { "WorldView Ready" }
-            } else if ko {
-                "전방 인식 주행"
-            } else {
-                "Autopilot View"
-            };
-            let agents = state
-                .worldview_n_agents
-                .max(u8::try_from(state.detected_vehicles.len()).unwrap_or(0));
-            let info = if state.worldview_infer_ms > 0.5 {
-                format!("{mode_txt}  ·  {agents}대  ·  {:.0}ms", state.worldview_infer_ms)
-            } else if ko {
-                format!("{mode_txt}  ·  전방 인식 {agents}대")
-            } else {
-                format!("{mode_txt}  ·  {agents} Objects")
-            };
-            self.draw_text(&info, 960.0, mid_y, 24.0, [214, 222, 234], Anchor::Center)?;
-        }
-        Ok(())
+        self.gfx.circle(Point::new(px + 22.0, py + ph * 0.5), 6.0, accent)?;
+        self.draw_text(&text, px + 38.0, py + ph * 0.5, 21.0, WHITE, Anchor::Left)
     }
 
-    fn draw_tesla_top_right_strip(
+    /// Minimalist top-right status strip (Temperature · Clock).
+    fn draw_tesla_right_status_bar(
         &mut self,
         state: &ClusterUiState,
         wall_time: f64,
     ) -> Result<()> {
-        let cy = 34.0;
+        let cy = 32.0;
         let clock_str = state
             .center_clock_text
             .as_deref()
@@ -609,7 +455,6 @@ impl ClusterUiRenderer {
             .map_or_else(
                 || self.format_clock_hm(wall_time),
                 |t| {
-                    // Trim ":SS" from "HH:MM:SS" so the top-right clock stays crisp ("7:48").
                     let parts: Vec<&str> = t.split(':').collect();
                     if parts.len() >= 2 {
                         let h = parts[0].trim_start_matches('0');
@@ -621,280 +466,386 @@ impl ClusterUiRenderer {
                 },
             );
 
-        // Right-aligned flow from x = 1892 leftward:
-        // [⚡ 18%]  |  [🌡 12°]  |  [7:48]
-        let mut cursor_x = 1892.0;
-        let (cw, _) = self.measure_text(&clock_str, 30.0, None)?;
-        self.draw_text(&clock_str, cursor_x, cy, 30.0, WHITE, Anchor::Right)?;
-        cursor_x -= cw + 18.0;
+        let mut rx = 1894.0;
+        let (cw, _) = self.measure_text(&clock_str, 26.0, None)?;
+        self.draw_text(&clock_str, rx, cy, 26.0, WHITE, Anchor::Right)?;
+        rx -= cw + 20.0;
 
-        // Ambient weather temperature (fallback: cpu temp)
         let temp_opt = weather::snapshot(state.weather_position)
             .map(|w| w.temp)
             .or(state.cpu_temp_c);
         if let Some(temp_c) = temp_opt {
-            self.gfx.line(
-                Point::new(cursor_x, cy - 11.0),
-                Point::new(cursor_x, cy + 11.0),
-                1.5,
-                [64, 72, 86, 255],
-            )?;
-            cursor_x -= 18.0;
-            // Draw crisp vector degree ring so font never shows '?' for '°'
+            self.gfx.circle(Point::new(rx + 6.0, cy), 2.5, DIM)?;
+            rx -= 14.0;
             self.gfx.ring(Ring {
-                center: Point::new(cursor_x - 3.0, cy - 9.0),
-                inner: 2.2,
-                outer: 4.0,
+                center: Point::new(rx - 3.0, cy - 8.0),
+                inner: 2.0,
+                outer: 3.6,
                 start: 0.0,
                 end: 360.0,
                 segments: 16,
-                color: [WHITE[0], WHITE[1], WHITE[2], 255],
+                color: [SILVER[0], SILVER[1], SILVER[2], 255],
             })?;
-            cursor_x -= 10.0;
-            let temp_str = format!("{:.0}", temp_c.round());
-            let (tw, _) = self.measure_text(&temp_str, 30.0, None)?;
-            self.draw_text(&temp_str, cursor_x, cy, 30.0, WHITE, Anchor::Right)?;
-            cursor_x -= tw + 16.0;
-            self.draw_thermometer_icon(Point::new(cursor_x, cy))?;
-            cursor_x -= 22.0;
-        }
-
-        // EV Battery SOC / Fuel gauge
-        if let Some(soc) = state.fuel_gauge.filter(|v| v.is_finite()) {
-            self.gfx.line(
-                Point::new(cursor_x, cy - 11.0),
-                Point::new(cursor_x, cy + 11.0),
-                1.5,
-                [64, 72, 86, 255],
-            )?;
-            cursor_x -= 16.0;
-            let soc_pct = soc.round().clamp(0.0, 100.0);
-            let soc_str = format!("{soc_pct:.0}%");
-            let (sw, _) = self.measure_text(&soc_str, 30.0, None)?;
-            self.draw_text(&soc_str, cursor_x, cy, 30.0, WHITE, Anchor::Right)?;
-            cursor_x -= sw + 22.0;
-            let ring_col = if soc_pct < 20.0 {
-                AMBER
-            } else {
-                GREEN
-            };
-            self.draw_battery_bolt_icon(Point::new(cursor_x, cy), soc_pct / 100.0, ring_col)?;
+            rx -= 10.0;
+            let t_str = format!("{:.0}", temp_c.round());
+            self.draw_text(&t_str, rx, cy, 25.0, SILVER, Anchor::Right)?;
         }
         Ok(())
     }
 
-    fn draw_tesla_right_navigation(&mut self, state: &ClusterUiState) -> Result<()> {
-        let Some(current) = state
+    /// Unified Tesla Dark-Glass Navigation Card on the right (keeps the 3D road
+    /// center & bottom 100% open and uncluttered):
+    /// Primary TBT + road name -> Integrated lane arrows -> Next turn -> ETA footer.
+    fn draw_tesla_right_nav_card(
+        &mut self,
+        state: &ClusterUiState,
+        wall_time: f64,
+    ) -> Result<()> {
+        let ko = self.language == "ko";
+        let card_x = 1488.0;
+        let card_y = 62.0;
+        let card_w = 406.0;
+        let card_h = 396.0;
+
+        let current = state.navi_live.as_ref().and_then(|n| n.current.as_ref());
+        let next = state.navi_live.as_ref().and_then(|n| n.next.as_ref());
+        let lane = state
             .navi_live
             .as_ref()
-            .and_then(|n| n.current.as_ref())
-        else {
-            return Ok(());
-        };
-        let next = state.navi_live.as_ref().and_then(|n| n.next.as_ref());
+            .and_then(|n| n.lane_current.as_ref().or_else(|| n.lane_ahead.first()));
+        let route = state
+            .navi_live
+            .as_ref()
+            .and_then(|n| n.route.as_ref())
+            .filter(|r| r.remaining_distance_m > 0 || r.remaining_time_s > 0);
 
-        // Crisp large white turn arrow on left of TBT block (x=1544, y=132)
-        self.draw_clean_turn_arrow(current.turn_type, 1544.0, 132.0, 56.0, WHITE)?;
-
-        // Primary distance ("350 m")
-        let (dist_num, dist_unit) = split_distance_parts(current.distance_m, self.is_metric);
-        self.draw_text(&dist_num, 1598.0, 118.0, 56.0, WHITE, Anchor::Left)?;
-        let (dw, _) = self.measure_text(&dist_num, 56.0, None)?;
-        self.draw_text(
-            dist_unit,
-            1598.0 + dw + 4.0,
-            128.0,
-            28.0,
-            MUTED,
-            Anchor::Left,
-        )?;
-
-        // Next turn inline preview ("↱ 800m")
-        if let Some(nxt) = next.filter(|n| n.distance_m > 0) {
-            let nx = 1796.0;
-            self.draw_clean_turn_arrow(nxt.turn_type, nx - 10.0, 120.0, 24.0, [212, 220, 232])?;
-            let next_dist = format_distance_compact(nxt.distance_m, self.is_metric);
-            self.draw_text(&next_dist, nx + 14.0, 120.0, 24.0, WHITE, Anchor::Left)?;
-        }
-
-        // Road / direction text ("강변북로 구리 방면")
-        let dir_text = first_nonempty(&[
-            current.near_direction.as_str(),
-            current.road_name.as_str(),
-            current.main_text.as_str(),
-        ]);
-        if !dir_text.is_empty() {
-            let clipped = self.ellipsize_text(dir_text, 25.0, 294.0)?;
-            self.draw_text(&clipped, 1598.0, 166.0, 25.0, [202, 210, 222], Anchor::Left)?;
-        }
-        Ok(())
-    }
-
-    fn draw_tesla_right_context_card(&mut self, state: &ClusterUiState) -> Result<()> {
-        let ko = self.language == "ko";
-        // Show one compact, high-value WorldView / Lead telemetry pill below TBT
-        // without breaking the serene dark negative space of [Image #1].
-        let lead = state.detected_vehicles.iter().find(|v| v.primary);
-        let intent_text = match state.worldview_intent {
-            1 => Some((if ko { "좌측 차로변경" } else { "Left Lane Change" }, SKY)),
-            2 => Some((if ko { "우측 차로변경" } else { "Right Lane Change" }, SKY)),
-            3 => Some((if ko { "교차로 좌회전" } else { "Left Turn" }, BLUE)),
-            4 => Some((if ko { "교차로 우회전" } else { "Right Turn" }, BLUE)),
-            5 => Some((if ko { "정지 / 양보" } else { "Stop / Yield" }, AMBER)),
-            _ => None,
-        };
-
-        let y = 342.0;
-        let x = 1528.0;
-        let w = 364.0;
-        let h = 46.0;
-        let mid_y = y + h * 0.5;
-        if let Some((label, accent)) = intent_text {
+        if current.is_none() && lane.is_none() && route.is_none() {
+            // Compact WorldView telemetry card when driving without active navigation route.
+            let h = 152.0;
             self.rounded_rect(
-                Rect::new(x, y, w, h),
-                12.0,
-                [18, 23, 32, 255],
-                Some([accent[0], accent[1], accent[2], 255]),
+                Rect::new(card_x, card_y, card_w, h),
+                18.0,
+                GLASS_BG,
+                Some(GLASS_BORDER),
                 1.2,
             )?;
-            self.gfx.circle(Point::new(x + 22.0, mid_y), 6.0, accent)?;
-            self.draw_text(label, x + 40.0, mid_y, 23.0, WHITE, Anchor::Left)?;
-        } else if let Some(lead) = lead {
-            let dist = format_distance_compact(lead.longitudinal_m.round() as i64, self.is_metric);
-            let spd = lead
-                .absolute_speed_kph
-                .map(|s| {
-                    format!(
-                        "{:.0} {}",
-                        display::display_speed(s.max(0.0), self.is_metric).round(),
-                        display::speed_unit(self.is_metric)
-                    )
-                })
-                .unwrap_or_default();
-            let line = if ko {
-                format!("선행차  {dist}  {spd}")
-            } else {
-                format!("Lead  {dist}  {spd}")
-            };
-            self.rounded_rect(
-                Rect::new(x, y, w, h),
-                12.0,
-                [18, 22, 30, 255],
-                Some([46, 54, 68, 255]),
-                1.0,
+            self.draw_text(
+                if ko { "월드뷰 주행 정보" } else { "WorldView Telemetry" },
+                card_x + 22.0,
+                card_y + 32.0,
+                20.0,
+                MUTED,
+                Anchor::Left,
             )?;
-            self.draw_text(line.trim(), x + 18.0, mid_y, 22.0, [196, 206, 220], Anchor::Left)?;
+            let agents = state
+                .worldview_n_agents
+                .max(u8::try_from(state.detected_vehicles.len()).unwrap_or(0));
+            let line1 = if ko {
+                format!("인식 객체 {agents}대 · 차로 {}개", state.worldview_n_lanes.max(3))
+            } else {
+                format!("{agents} Objects · {} Lanes", state.worldview_n_lanes.max(3))
+            };
+            self.draw_text(&line1, card_x + 22.0, card_y + 78.0, 24.0, WHITE, Anchor::Left)?;
+            let ms_line = if state.worldview_infer_ms > 0.5 {
+                format!("NPU {:.1} ms", state.worldview_infer_ms)
+            } else if ko {
+                "경로 안내 대기 중".into()
+            } else {
+                "No Active Route".into()
+            };
+            self.draw_text(&ms_line, card_x + 22.0, card_y + 118.0, 19.0, TESLA_CYAN, Anchor::Left)?;
+            return Ok(());
         }
 
-        // Subtle alignment / NPU footnote at very bottom-right when WorldView is connected
-        if state.worldview_connected {
-            let align = match state.worldview_align {
-                0 => "MAP LOCKED",
-                1 => "MAP COARSE",
-                _ => "VISION",
+        // Main unified Tesla Nav Card shell
+        self.rounded_rect(
+            Rect::new(card_x, card_y, card_w, card_h),
+            18.0,
+            GLASS_BG,
+            Some(GLASS_BORDER),
+            1.2,
+        )?;
+
+        // Section 1: Primary Turn-by-Turn (y = card_y + 14..132)
+        if let Some(cur) = current {
+            self.draw_clean_turn_arrow(cur.turn_type, card_x + 54.0, card_y + 68.0, 56.0, WHITE)?;
+            let (dist_num, dist_unit) = split_distance_parts(cur.distance_m, self.is_metric);
+            self.draw_text(&dist_num, card_x + 108.0, card_y + 54.0, 52.0, WHITE, Anchor::Left)?;
+            let (dw, _) = self.measure_text(&dist_num, 52.0, None)?;
+            self.draw_text(
+                dist_unit,
+                card_x + 108.0 + dw + 5.0,
+                card_y + 64.0,
+                25.0,
+                MUTED,
+                Anchor::Left,
+            )?;
+            let dir_text = first_nonempty(&[
+                cur.near_direction.as_str(),
+                cur.road_name.as_str(),
+                cur.main_text.as_str(),
+            ]);
+            if !dir_text.is_empty() {
+                let clipped = self.ellipsize_text(dir_text, 23.0, card_w - 126.0)?;
+                self.draw_text(&clipped, card_x + 108.0, card_y + 102.0, 23.0, SILVER, Anchor::Left)?;
+            }
+        }
+
+        // Hairline divider 1
+        self.gfx.line(
+            Point::new(card_x + 20.0, card_y + 142.0),
+            Point::new(card_x + card_w - 20.0, card_y + 142.0),
+            1.0,
+            [38, 46, 62, 255],
+        )?;
+
+        // Section 2: Integrated Tesla Lane Guidance Strip (y = card_y + 156..238)
+        if let Some(l) = lane {
+            let count = l
+                .count
+                .max(i64::try_from(l.available.len()).unwrap_or(0))
+                .max(i64::try_from(l.turn_info.len()).unwrap_or(0))
+                .clamp(0, 7);
+            if count > 0 {
+                let cell_w = ((card_w - 48.0) / (count as f64)).min(58.0);
+                let cell_h = 56.0;
+                let total_w = (count as f64) * cell_w;
+                let lx0 = card_x + (card_w - total_w) * 0.5;
+                let ly0 = card_y + 158.0;
+                let cur_idx = if (1..=count).contains(&l.current_lane) {
+                    l.current_lane - 1
+                } else {
+                    -1
+                };
+                for idx in 0..count {
+                    let i = usize::try_from(idx).unwrap_or(0);
+                    let recommended = l.available.get(i).is_some_and(|&v| v > 0);
+                    let code = l.turn_info.get(i).copied().unwrap_or(2);
+                    let x = lx0 + (idx as f64) * cell_w;
+                    if recommended {
+                        self.rounded_rect(
+                            Rect::new(x + 3.0, ly0, cell_w - 6.0, cell_h),
+                            9.0,
+                            GLASS_INNER,
+                            Some([TESLA_BLUE[0], TESLA_BLUE[1], TESLA_BLUE[2], 255]),
+                            1.4,
+                        )?;
+                    }
+                    self.draw_lane_pill_arrow(
+                        x + cell_w * 0.5,
+                        ly0 + cell_h * 0.5,
+                        code,
+                        if recommended { WHITE } else { DIM },
+                    )?;
+                    if idx == cur_idx {
+                        self.rounded_rect(
+                            Rect::new(x + 12.0, ly0 + cell_h + 6.0, cell_w - 24.0, 3.5),
+                            2.0,
+                            [TESLA_CYAN[0], TESLA_CYAN[1], TESLA_CYAN[2], 255],
+                            None,
+                            0.0,
+                        )?;
+                    }
+                }
+            }
+        }
+
+        // Section 3: Next Turn Sub-Strip (y = card_y + 244..304)
+        let next_y = card_y + 248.0;
+        self.rounded_rect(
+            Rect::new(card_x + 16.0, next_y, card_w - 32.0, 52.0),
+            11.0,
+            GLASS_INNER,
+            None,
+            0.0,
+        )?;
+        if let Some(nxt) = next.filter(|n| n.distance_m > 0) {
+            self.draw_text(
+                if ko { "다음" } else { "THEN" },
+                card_x + 32.0,
+                next_y + 26.0,
+                17.0,
+                MUTED,
+                Anchor::Left,
+            )?;
+            self.draw_clean_turn_arrow(nxt.turn_type, card_x + 106.0, next_y + 26.0, 26.0, WHITE)?;
+            let next_dist = format_distance_compact(nxt.distance_m, self.is_metric);
+            self.draw_text(
+                &next_dist,
+                card_x + 136.0,
+                next_y + 26.0,
+                22.0,
+                WHITE,
+                Anchor::Left,
+            )?;
+        } else {
+            self.draw_text(
+                if ko { "경로 안내 중" } else { "Following Route" },
+                card_x + 32.0,
+                next_y + 26.0,
+                18.0,
+                MUTED,
+                Anchor::Left,
+            )?;
+        }
+
+        // Section 4: Integrated Trip ETA / Remaining Distance Footer (y = card_y + 314..388)
+        if let Some(r) = route {
+            let eta_s = wall_time + (r.remaining_time_s.max(0) as f64);
+            let eta_clock = self.format_clock_hm(eta_s);
+            let mins = ((r.remaining_time_s as f64) / 60.0).round().max(1.0) as i64;
+            let dur = if mins >= 60 {
+                if ko {
+                    format!("{}시간 {}분", mins / 60, mins % 60)
+                } else {
+                    format!("{}h {}m", mins / 60, mins % 60)
+                }
+            } else if ko {
+                format!("{mins}분")
+            } else {
+                format!("{mins} min")
             };
-            let flash = match state.worldview_flash_state {
-                1 => " · 점멸 접근",
-                2 => " · 점멸 정지",
-                3 => " · 재출발",
-                _ => "",
+            let dist = format_distance_compact(r.remaining_distance_m, self.is_metric);
+
+            let foot_y = card_y + 340.0;
+            self.draw_text(&dur, card_x + 22.0, foot_y, 26.0, WHITE, Anchor::Left)?;
+            self.draw_text(&dist, card_x + card_w - 22.0, foot_y, 24.0, SILVER, Anchor::Right)?;
+
+            let sub = if ko {
+                format!("{eta_clock} 도착 예정")
+            } else {
+                format!("Arrival {eta_clock}")
             };
-            let note = format!("WV {align}{flash}");
-            self.draw_text(&note, 1892.0, 438.0, 18.0, DIM, Anchor::Right)?;
+            self.draw_text(&sub, card_x + 22.0, card_y + 372.0, 17.0, MUTED, Anchor::Left)?;
         }
         Ok(())
     }
 
-    fn draw_chevron(
-        &mut self,
-        c: Point,
-        size: f64,
-        up: bool,
-        col: [u8; 3],
-    ) -> Result<()> {
-        let dir = if up { -1.0 } else { 1.0 };
-        let tip = Point::new(c.x, c.y + dir * size * 0.45);
-        let left = Point::new(c.x - size, c.y - dir * size * 0.45);
-        let right = Point::new(c.x + size, c.y - dir * size * 0.45);
-        self.draw_navi_round_line(left, tip, 3.2, col)?;
-        self.draw_navi_round_line(tip, right, 3.2, col)
-    }
-
-    fn draw_steering_wheel(
+    fn draw_tesla_autosteer_wheel(
         &mut self,
         c: Point,
         r: f64,
         angle_deg: f64,
-        glow: bool,
-        col: [u8; 3],
+        active: bool,
     ) -> Result<()> {
-        if glow {
+        if active {
+            // Iconic solid Tesla-blue circular Autosteer badge with white steering icon
             self.gfx
-                .circle(c, r + 4.5, [14, 48, 28, 255])?;
+                .circle(c, r + 4.0, [20, 44, 82, 255])?;
+            self.gfx.circle(c, r, TESLA_BLUE)?;
+        } else {
+            self.gfx.circle(c, r, [28, 34, 46, 255])?;
         }
+        let fg = if active { WHITE } else { MUTED };
+        let inner_r = r * 0.64;
         self.gfx.ring(Ring {
             center: c,
-            inner: r - 4.2,
-            outer: r,
+            inner: inner_r - 3.2,
+            outer: inner_r,
             start: 0.0,
             end: 360.0,
-            segments: 40,
-            color: [col[0], col[1], col[2], 255],
+            segments: 36,
+            color: [fg[0], fg[1], fg[2], 255],
         })?;
-        self.gfx.circle(c, 5.0, col)?;
+        self.gfx.circle(c, 3.8, fg)?;
         let rad = angle_deg.to_radians();
         for base_deg in [0.0_f64, 180.0, 90.0] {
             let a = rad + base_deg.to_radians();
-            let end = Point::new(c.x + a.cos() * (r - 3.0), c.y + a.sin() * (r - 3.0));
-            self.draw_navi_round_line(c, end, 3.6, col)?;
+            let end = Point::new(c.x + a.cos() * (inner_r - 2.0), c.y + a.sin() * (inner_r - 2.0));
+            self.draw_navi_round_line(c, end, 3.0, fg)?;
         }
         Ok(())
     }
 
-    fn draw_battery_bolt_icon(&mut self, c: Point, frac: f64, col: [u8; 3]) -> Result<()> {
-        self.gfx.ring(Ring {
-            center: c,
-            inner: 11.5,
-            outer: 14.5,
-            start: 0.0,
-            end: 360.0,
-            segments: 32,
-            color: [44, 50, 62, 255],
-        })?;
-        let sweep = (frac.clamp(0.05, 1.0) * 360.0).max(20.0);
-        self.gfx.ring(Ring {
-            center: c,
-            inner: 11.5,
-            outer: 14.5,
-            start: -90.0,
-            end: -90.0 + sweep,
-            segments: 32,
-            color: [col[0], col[1], col[2], 255],
-        })?;
-        // Crisp mini bolt inside ring
-        self.gfx.triangle(
-            Point::new(c.x + 1.5, c.y - 7.5),
-            Point::new(c.x - 4.5, c.y + 0.5),
-            Point::new(c.x + 0.5, c.y + 0.5),
-            WHITE,
+    fn draw_tesla_battery_capsule(&mut self, origin: Point, frac: f64) -> Result<()> {
+        let w = 44.0;
+        let h = 22.0;
+        // Outer outline
+        self.rounded_rect(
+            Rect::new(origin.x, origin.y, w, h),
+            5.0,
+            [18, 22, 30, 255],
+            Some([148, 158, 174, 255]),
+            1.6,
         )?;
-        self.gfx.triangle(
-            Point::new(c.x - 1.5, c.y + 7.5),
-            Point::new(c.x + 4.5, c.y - 0.5),
-            Point::new(c.x - 0.5, c.y - 0.5),
-            WHITE,
+        // Positive battery terminal nub on right
+        self.rounded_rect(
+            Rect::new(origin.x + w + 1.0, origin.y + 6.0, 4.0, 10.0),
+            1.5,
+            [148, 158, 174, 255],
+            None,
+            0.0,
+        )?;
+        let fill_col = if frac < 0.20 {
+            AMBER
+        } else {
+            REGEN_GREEN
+        };
+        let fill_w = ((w - 6.0) * frac.clamp(0.06, 1.0)).max(4.0);
+        self.rounded_rect(
+            Rect::new(origin.x + 3.0, origin.y + 3.0, fill_w, h - 6.0),
+            3.0,
+            [fill_col[0], fill_col[1], fill_col[2], 255],
+            None,
+            0.0,
         )
     }
 
-    fn draw_thermometer_icon(&mut self, c: Point) -> Result<()> {
+    fn draw_lane_pill_arrow(&mut self, cx: f64, cy: f64, code: i64, col: [u8; 3]) -> Result<()> {
+        let (has_left, has_straight, has_right) = decode_lane_turn_bits(code);
+        let w = 3.6;
+        let shaft_x = if has_left && !has_straight && !has_right {
+            cx + 4.0
+        } else if has_right && !has_straight && !has_left {
+            cx - 4.0
+        } else {
+            cx
+        };
         self.draw_navi_round_line(
-            Point::new(c.x, c.y - 11.0),
-            Point::new(c.x, c.y + 6.0),
-            4.5,
-            [176, 186, 200],
+            Point::new(shaft_x, cy + 16.0),
+            Point::new(shaft_x, if has_straight { cy - 9.0 } else { cy - 3.0 }),
+            w,
+            col,
         )?;
-        self.gfx.circle(Point::new(c.x, c.y + 8.0), 5.5, [176, 186, 200])?;
-        self.gfx.circle(Point::new(c.x, c.y + 8.0), 2.8, SKY)
+        if has_straight {
+            self.gfx.triangle(
+                Point::new(shaft_x, cy - 18.0),
+                Point::new(shaft_x - 7.5, cy - 7.5),
+                Point::new(shaft_x + 7.5, cy - 7.5),
+                col,
+            )?;
+        }
+        if has_left {
+            let by = if has_straight { cy - 1.0 } else { cy - 3.0 };
+            self.draw_navi_round_line(
+                Point::new(shaft_x, by),
+                Point::new(shaft_x - 9.0, by),
+                w,
+                col,
+            )?;
+            self.gfx.triangle(
+                Point::new(shaft_x - 16.5, by),
+                Point::new(shaft_x - 7.5, by + 6.5),
+                Point::new(shaft_x - 7.5, by - 6.5),
+                col,
+            )?;
+        }
+        if has_right {
+            let by = if has_straight { cy - 1.0 } else { cy - 3.0 };
+            self.draw_navi_round_line(
+                Point::new(shaft_x, by),
+                Point::new(shaft_x + 9.0, by),
+                w,
+                col,
+            )?;
+            self.gfx.triangle(
+                Point::new(shaft_x + 16.5, by),
+                Point::new(shaft_x + 7.5, by - 6.5),
+                Point::new(shaft_x + 7.5, by + 6.5),
+                col,
+            )?;
+        }
+        Ok(())
     }
 
     fn draw_clean_turn_arrow(
@@ -905,13 +856,12 @@ impl ClusterUiRenderer {
         size: f64,
         col: [u8; 3],
     ) -> Result<()> {
-        let w = (size * 0.14).max(3.2);
+        let w = (size * 0.14).max(3.0);
         let p = |dx: f64, dy: f64| Point::new(cx + dx * size, cy + dy * size);
         let is_left = [12, 16, 17, 75, 76, 102, 105, 112, 115, 118, 1002, 1006].contains(&turn_type);
         let is_right = [13, 19, 6, 43, 73, 74, 101, 104, 111, 114, 117, 123, 124, 1003, 1007]
             .contains(&turn_type);
         if turn_type == 14 {
-            // U-turn (CCW winding)
             self.draw_navi_round_line(p(0.24, 0.42), p(0.24, -0.10), w, col)?;
             self.gfx.ring(Ring {
                 center: p(0.0, -0.10),
@@ -939,7 +889,6 @@ impl ClusterUiRenderer {
                 .gfx
                 .triangle(p(0.46, -0.16), p(0.12, -0.44), p(0.12, 0.12), col);
         }
-        // Straight (CCW winding)
         self.draw_navi_round_line(p(0.0, 0.44), p(0.0, -0.16), w, col)?;
         self.gfx
             .triangle(p(0.0, -0.46), p(-0.26, -0.12), p(0.26, -0.12), col)
@@ -959,7 +908,7 @@ impl ClusterUiRenderer {
     }
 }
 
-fn resolve_traffic_light(state: &ClusterUiState) -> (bool, bool, bool, bool) {
+pub(crate) fn resolve_traffic_light(state: &ClusterUiState) -> (bool, bool, bool, bool) {
     if state.noo_light != 0 {
         return (
             state.noo_light == 1,
@@ -988,26 +937,6 @@ fn resolve_traffic_light(state: &ClusterUiState) -> (bool, bool, bool, bool) {
     }
 }
 
-fn resolve_speed_badge(state: &ClusterUiState, ko: bool) -> Option<(&'static str, [u8; 3])> {
-    let sdi = state.navi_live.as_ref().and_then(|n| n.speed.as_ref());
-    if let Some(s) = sdi {
-        if s.section_active {
-            return Some((if ko { "구간단속" } else { "SECTION" }, AMBER));
-        }
-        if let Some(kind) = s.sdi_type {
-            return match kind {
-                2 | 3 => Some((if ko { "구간" } else { "AVG" }, AMBER)),
-                7 | 8 | 22 => Some((if ko { "어린이" } else { "SCHOOL" }, [242, 114, 48])),
-                _ => Some((if ko { "카메라" } else { "CAM" }, AMBER)),
-            };
-        }
-    }
-    if state.speed_limit_source.as_deref() == Some("c") {
-        return Some((if ko { "카메라" } else { "CAM" }, AMBER));
-    }
-    None
-}
-
 fn resolve_sdi_label(sdi: Option<&crate::models::NaviSpeedInfo>, ko: bool) -> &'static str {
     let Some(s) = sdi else {
         return if ko { "제한속도" } else { "SPEED LIMIT" };
@@ -1024,21 +953,21 @@ fn resolve_sdi_label(sdi: Option<&crate::models::NaviSpeedInfo>, ko: bool) -> &'
     }
 }
 
-fn resolve_bottom_status_label(state: &ClusterUiState, ko: bool) -> &'static str {
+fn resolve_worldview_mode_label(state: &ClusterUiState, ko: bool) -> &'static str {
     if state.worldview_active {
         return match state.worldview_intent {
-            1 => if ko { "좌측 차로변경" } else { "Lane Left" },
-            2 => if ko { "우측 차로변경" } else { "Lane Right" },
-            3 => if ko { "자동 좌회전" } else { "Auto Left" },
-            4 => if ko { "자동 우회전" } else { "Auto Right" },
-            5 => if ko { "신호·정지 제어" } else { "Stop Control" },
-            _ => if ko { "월드뷰 주행" } else { "WorldView" },
+            1 => if ko { "좌측 차로변경" } else { "Lane Change L" },
+            2 => if ko { "우측 차로변경" } else { "Lane Change R" },
+            3 => if ko { "교차로 좌회전" } else { "Left Turn" },
+            4 => if ko { "교차로 우회전" } else { "Right Turn" },
+            5 => if ko { "신호 · 정지 제어" } else { "Stop Control" },
+            _ => if ko { "월드뷰 FSD" } else { "WorldView FSD" },
         };
     }
     if matches!(state.cruise_display_state, CruiseDisplayState::Engaged)
         || state.lfa_active.unwrap_or(false)
     {
-        if ko { "자동주행" } else { "Autopilot" }
+        if ko { "오토파일럿" } else { "Autopilot" }
     } else if ko {
         "주행 대기"
     } else {
@@ -1046,7 +975,28 @@ fn resolve_bottom_status_label(state: &ClusterUiState, ko: bool) -> &'static str
     }
 }
 
-fn resolve_bottom_percent(state: &ClusterUiState) -> Option<f64> {
+fn resolve_signal_note(state: &ClusterUiState, ko: bool) -> &'static str {
+    match state.worldview_flash_state {
+        1 => return if ko { "점멸 접근" } else { "Flashing" },
+        2 => return if ko { "점멸 정지" } else { "Flash Stop" },
+        3 => return if ko { "재출발 준비" } else { "Proceed" },
+        _ => {}
+    }
+    let (r, y, g, l) = resolve_traffic_light(state);
+    if r {
+        if ko { "적신호 정지" } else { "Red Signal" }
+    } else if y {
+        if ko { "황신호 주의" } else { "Yellow Signal" }
+    } else if l {
+        if ko { "직진 · 좌회전" } else { "Green + Left" }
+    } else if g {
+        if ko { "녹신호 진행" } else { "Green Signal" }
+    } else {
+        ""
+    }
+}
+
+fn resolve_auto_percent(state: &ClusterUiState) -> Option<f64> {
     if let Some(p) = state.engaged_prob.filter(|v| v.is_finite() && *v > 0.0) {
         return Some((p * 100.0).clamp(0.0, 100.0));
     }
@@ -1055,10 +1005,7 @@ fn resolve_bottom_percent(state: &ClusterUiState) -> Option<f64> {
             return Some(r.auto_ratio_percent.clamp(0.0, 100.0));
         }
     }
-    state
-        .fuel_gauge
-        .filter(|v| v.is_finite())
-        .map(|v| v.clamp(0.0, 100.0))
+    None
 }
 
 fn split_distance_parts(dist_m: i64, is_metric: bool) -> (String, &'static str) {
@@ -1153,7 +1100,7 @@ mod tests {
         let mut renderer = ClusterUiRenderer::new(&root, opts);
         renderer.output_resources.hidden = true;
 
-        // Scene 1: Reference-matched intersection stop (Ioniq 5 PE, 0 km/h, set 80, limit 60, camera 280m)
+        // Scene 1: Intersection red light hold (original Tesla FSD design)
         let mut s1 = ClusterUiState::default();
         s1.onroad = true;
         s1.car_fingerprint = "HYUNDAI_IONIQ_5_PE".into();
@@ -1163,62 +1110,62 @@ mod tests {
         s1.cruise_kph = Some(80);
         s1.cruise_display_state = CruiseDisplayState::Engaged;
         s1.lfa_active = Some(true);
-        s1.accel_mps2 = 0.05;
-        s1.brake = 0.4;
+        s1.accel_mps2 = -0.8;
+        s1.brake = 0.45;
         s1.steering_angle_deg = Some(-6.0);
         s1.cruise_gap = Some(3);
         s1.speed_limit_kph = Some(60);
         s1.fuel_gauge = Some(18.0);
+        s1.cpu_temp_c = Some(12.0);
         s1.engaged_prob = Some(0.87);
         s1.lane_width_m = 3.5;
         s1.traffic_state = 1;
         s1.noo_light = 1;
-        s1.noo_stop_line_m = Some(14.5);
-        s1.noo_crosswalk_m = Some(16.5);
-        s1.noo_left_line = 3; // double yellow
-        s1.noo_right_line = 2; // dashed white
+        s1.noo_stop_line_m = Some(15.0);
+        s1.noo_crosswalk_m = Some(17.5);
+        s1.noo_left_line = 3;
+        s1.noo_right_line = 2;
         s1.worldview_connected = true;
         s1.worldview_active = true;
-        s1.worldview_align = 0; // MAP LOCKED
-        s1.worldview_intent = 0; // KEEP (자동주행 / 월드뷰 주행)
-        s1.cpu_temp_c = Some(12.0); // Show 12° in preview top-right strip
+        s1.worldview_align = 0;
+        s1.worldview_intent = 0;
         s1.worldview_n_lanes = 5;
-        s1.worldview_n_agents = 4;
+        s1.worldview_n_agents = 5;
         s1.worldview_infer_ms = 6.2;
         s1.detected_vehicles = vec![
             DetectedVehicle {
                 label: "lead".into(),
                 longitudinal_m: 26.0,
-                lateral_m: -0.1,
+                lateral_m: 0.0,
                 primary: true,
                 probability: 0.96,
                 ..Default::default()
             },
             DetectedVehicle {
                 label: "truck".into(),
-                longitudinal_m: 34.0,
-                lateral_m: -3.4,
+                longitudinal_m: 36.0,
+                lateral_m: -3.5,
                 probability: 0.92,
                 ..Default::default()
             },
             DetectedVehicle {
                 label: "motorcycle".into(),
                 longitudinal_m: 23.0,
-                lateral_m: 3.1,
+                lateral_m: 3.2,
                 probability: 0.9,
                 ..Default::default()
             },
             DetectedVehicle {
                 label: "pedestrian".into(),
-                longitudinal_m: 17.5,
+                longitudinal_m: 18.0,
                 lateral_m: -4.2,
                 probability: 0.88,
                 ..Default::default()
             },
             DetectedVehicle {
                 label: "car".into(),
-                longitudinal_m: 44.0,
-                lateral_m: 3.3,
+                longitudinal_m: 46.0,
+                lateral_m: 3.4,
                 probability: 0.85,
                 ..Default::default()
             },
@@ -1226,14 +1173,14 @@ mod tests {
         s1.navi_live = Some(NaviLiveState {
             current: Some(NaviGuidanceInfo {
                 distance_m: 350,
-                turn_type: 12, // left turn
+                turn_type: 12,
                 road_name: "강변북로 구리 방면".into(),
                 main_text: "강변북로 구리 방면".into(),
                 ..Default::default()
             }),
             next: Some(NaviGuidanceInfo {
                 distance_m: 800,
-                turn_type: 13, // right turn
+                turn_type: 13,
                 ..Default::default()
             }),
             lane_current: Some(NaviLaneInfo {
@@ -1271,24 +1218,24 @@ mod tests {
         let f1 = renderer
             .capture_state_at(&s1, clock, CaptureOptions::default())
             .expect("capture s1");
-        std::fs::write(out_dir.join("mode8_stopped.rgba"), &f1.rgba).expect("write s1");
+        std::fs::write(out_dir.join("mode8_v2_stopped.rgba"), &f1.rgba).expect("write s1");
 
-        // Scene 2: Highway cruising 88 km/h with gentle curve & lane change left
+        // Scene 2: Highway FSD cruising 88 km/h with sweeping left lane-change carpet
         let mut s2 = s1.clone();
         s2.speed_kph = 88.0;
         s2.display_speed_kph = Some(88.0);
         s2.cruise_kph = Some(100);
         s2.speed_limit_kph = Some(100);
         s2.brake = 0.0;
-        s2.accel_mps2 = 0.45;
+        s2.accel_mps2 = 1.45;
         s2.left_signal = true;
         s2.steering_angle_deg = Some(-14.0);
-        s2.planned_curvature_m_inv = Some(0.0045);
-        s2.noo_light = 2;
-        s2.noo_left_arrow = true;
+        s2.planned_curvature_m_inv = Some(0.0042);
+        s2.noo_light = 0;
+        s2.traffic_state = 0;
         s2.noo_stop_line_m = None;
         s2.noo_crosswalk_m = None;
-        s2.worldview_intent = 2; // lane change left
+        s2.worldview_intent = 1; // Left lane change
         s2.fuel_gauge = Some(72.0);
         if let Some(ref mut nav) = s2.navi_live {
             nav.speed = Some(NaviSpeedInfo {
@@ -1304,6 +1251,6 @@ mod tests {
         let f2 = renderer
             .capture_state_at(&s2, clock, CaptureOptions::default())
             .expect("capture s2");
-        std::fs::write(out_dir.join("mode8_cruising.rgba"), &f2.rgba).expect("write s2");
+        std::fs::write(out_dir.join("mode8_v2_cruising.rgba"), &f2.rgba).expect("write s2");
     }
 }
