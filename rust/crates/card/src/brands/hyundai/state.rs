@@ -41,6 +41,8 @@ pub struct State {
     pub inputs: Inputs,
     pub monitor: Monitor,
     pub navigation: Navigation,
+    /// Stock 5W navigation of a Carnival, until a standard profile comes.
+    pub carnival_navi: Option<super::navigation::carnival::CarnivalNavi>,
     pub vehicle_gps: super::vehicle_gps::VehicleGps,
     pub navigation_policy: super::navigation::policy::Policy,
     pub navigation_config: super::navigation::policy::Config,
@@ -51,7 +53,12 @@ pub struct State {
     pub out: Builder<HeapAllocator>,
     pub metric: bool,
     pub main_enabled: bool,
+    /// ModeLimiterSync: MODE handing over to the stock limiter turns main off.
+    pub mode_limiter_sync: bool,
+    pub limiter_down: bool,
     pub manual_main_off: bool,
+    /// Road limit of the stock navigation for the cluster colours (`navi_limit`), 0: none.
+    pub navi_road_limit: f64,
     pub gear_shifter: GearShifter,
     pub limits: TorqueLimits,
     pub speed_filter: SpeedFilter,
@@ -121,7 +128,12 @@ impl State {
             config.candidate == "KIA_EV4",
             &settings,
         )?;
+        let carnival_navi =
+            (config.candidate == super::parser_inputs::CARNIVAL).then(Default::default);
         let main_enabled = setting_int(&settings, "AutoEngage")? == 2;
+        let mode_limiter_sync = config.longitudinal
+            && config.flags & f::CANFD == 0
+            && setting_int(&settings, "ModeLimiterSync")? == 1;
         let (gear_message, gear_signal) = if config.flags & f::CANFD != 0 {
             (config.gear_message(), "GEAR")
         } else if config.flags & (f::HYBRID | f::EV) != 0 {
@@ -146,7 +158,7 @@ impl State {
             .ok_or_else(|| Error::Signal(gear_signal.into()))?;
         let capabilities = Capabilities {
             lfa_button: contains(fingerprints, 0, 0x391),
-            alt_cruise_button: contains(fingerprints, 0, 0x3ef),
+            alt_cruise_button: !config.clu11_buttons && contains(fingerprints, 0, 0x3ef),
             alt_lfa_button: contains(fingerprints, 0, 0x416),
             gear: contains(fingerprints, config.bus.ecan, 69),
             alt_gear: contains(fingerprints, config.bus.ecan, 64),
@@ -171,6 +183,7 @@ impl State {
             monitor,
             navigation_config,
             navigation,
+            carnival_navi,
             vehicle_gps: super::vehicle_gps::VehicleGps::default(),
             navigation_policy: super::navigation::policy::Policy::default(),
             soft_hold: 0,
@@ -180,7 +193,10 @@ impl State {
             out,
             metric: false,
             main_enabled,
+            mode_limiter_sync,
+            limiter_down: false,
             manual_main_off: false,
+            navi_road_limit: 0.,
             gear_shifter: GearShifter::Drive,
             limits,
             speed_filter: SpeedFilter::new()?,

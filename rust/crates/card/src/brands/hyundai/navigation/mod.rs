@@ -1,5 +1,6 @@
 pub mod alt_head_unit;
 pub mod burst;
+pub mod carnival;
 pub mod curve;
 pub mod ev4_section;
 mod events;

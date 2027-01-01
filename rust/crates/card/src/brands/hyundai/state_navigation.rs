@@ -348,7 +348,22 @@ pub fn update(
         ret.set_vehicle_navi_active(output.active);
         ret.set_vehicle_navi_section_active(output.section_active);
         ret.set_vehicle_navi_speed(float32(output.speed)?);
-        ret.set_vehicle_navi_available(output.available);
+        // The standard availability and every control input stay as they are.
+        let mut available = output.available;
+        if let Some(navi) = &mut state.carnival_navi {
+            let pt = &state.inputs.pt;
+            if available || output.tbt.source == 1 || super::navigation::carnival::standard(pt) {
+                state.carnival_navi = None;
+            } else {
+                let (live, preview) =
+                    navi.update(pt, state.navigation.total_distance, state.navigation.mode)?;
+                available = live;
+                if !preview.is_empty() {
+                    ret.set_log_carrot(preview.as_str());
+                }
+            }
+        }
+        ret.set_vehicle_navi_available(available);
         ret.set_vehicle_navi_curve_distance(float32(output.curve.distance)?);
         ret.set_vehicle_navi_curve_speed(float32(output.curve.speed)?);
         ret.set_vehicle_navi_curve_curvature(float32(output.curve.curvature)?);

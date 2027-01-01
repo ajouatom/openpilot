@@ -25,6 +25,8 @@ pub struct Model {
     pub lane_change_denied: bool,
     /// radarState leadLeft / leadRight (CcncFrontRadarSide).
     pub sides: [Option<SideLead>; 2],
+    /// The same leads where the corner radar tracks them (`side_radar::corner_leads`).
+    pub corners: super::side_radar::Corners,
     /// carrotMan speed limit (cluster sign, SLA arrow).
     pub nav: Option<super::cluster_extras::NavLimit>,
 }

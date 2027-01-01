@@ -205,6 +205,7 @@ pub fn lfa_mfc(
     active: [bool; 3],
     carrot: i16,
     dm_alert: u8,
+    hda_set_speed: f64,
 ) -> Result<Frame, Error> {
     writer.frame(
         "LFAHDA_MFC",
@@ -234,7 +235,10 @@ pub fn lfa_mfc(
             ),
             (
                 "HDA_Icon_State",
-                if carrot == 3 && active[2] {
+                // AUTO and the set speed turn white at 0: no blink while they are green.
+                if hda_set_speed > 0. {
+                    2.
+                } else if carrot == 3 && active[2] {
                     0.
                 } else if carrot >= 1 {
                     2.
@@ -242,7 +246,8 @@ pub fn lfa_mfc(
                     0.
                 },
             ),
-            ("HDA_VSetReq", 0.),
+            ("HDA_Active", boolean(hda_set_speed > 0.)),
+            ("HDA_VSetReq", hda_set_speed),
             ("HDA_USM", 2.),
             ("HDA_Icon_Wheel", if active[0] { 1. } else { 0. }),
         ]),

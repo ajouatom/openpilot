@@ -35,6 +35,8 @@ pub struct Controller {
     pub cluster: super::canfd_cluster::ClusterState,
     /// CcncClusterDisplay (the cluster_extras items), read every second.
     pub ccnc_extras: bool,
+    /// NaviLimitDisplay: a camera holds the car at the limit, so AUTO is green.
+    pub navi_limit_holding: bool,
     /// CcncFrontRadarSide, read every second.
     pub front_radar_side: u8,
     pub stopping: Option<CanfdStopping>,
@@ -77,6 +79,7 @@ impl Controller {
             blink_hold: super::blink_hold::BlinkHold::default(),
             manual_hold: super::blink_hold::ManualHold::default(),
             cluster: super::canfd_cluster::ClusterState::default(),
+            navi_limit_holding: false,
             ccnc_extras: false,
             front_radar_side: 0,
             stopping: if state.config.flags & f::CANFD != 0 && state.config.longitudinal {
@@ -226,6 +229,10 @@ impl Controller {
         self.settings
             .lane_change(cc.get_hud_control()?.get_model_desire());
         let mut model = Model::read(input.model, input.radar)?;
+        // CcncFrontRadarSide draws the same leads in its own way: one of the two.
+        if self.frame.is_multiple_of(5) && self.settings.corner > 0 && self.front_radar_side == 0 {
+            model.corners = super::side_radar::corner_leads(state, input.radar, input.now_ns)?;
+        }
         if state.config.kick
             && !state.config.kick_no_lever
             && state.config.ext_flags & f::ext::CANFD_INDICATOR_HOLD != 0

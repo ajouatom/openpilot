@@ -25,6 +25,7 @@ pub struct Inputs {
 }
 
 pub const GV80_PE: &str = "GENESIS_GV80_PE";
+pub const CARNIVAL: &str = "KIA_CARNIVAL_4TH_GEN";
 
 /// Register an optional message and refuse frames of another length.
 fn add_sized(parser: &mut Parser, name: &str, now: u64) -> Result<(), Error> {
@@ -39,10 +40,15 @@ impl Inputs {
     pub fn new(path: &Path, config: &CarConfig, now: u64) -> Result<Self, Error> {
         let dbc = Arc::new(Dbc::load(path)?);
         let gv80_pe = config.candidate == GV80_PE;
+        let carnival = config.candidate == CARNIVAL;
         let fd = config.flags & f::CANFD != 0;
         // An older rust/bin/radarcan-dbc has no such file: card starts without these messages.
-        let overlay = path.with_file_name("hyundai_canfd_gv80_pe.dbc");
-        let pt_dbc = if gv80_pe && overlay.exists() {
+        let overlay = path.with_file_name(if carnival {
+            "hyundai_canfd_carnival_5w.dbc"
+        } else {
+            "hyundai_canfd_gv80_pe.dbc"
+        });
+        let pt_dbc = if (gv80_pe || carnival) && overlay.exists() {
             let mut own = Dbc::load(path)?;
             own.overlay(Dbc::load(&overlay)?);
             Arc::new(own)
@@ -122,6 +128,11 @@ impl Inputs {
                     super::vehicle_gps::HIGH_RATE_HEADING_MESSAGE,
                     "NEW_MSG_4DC",
                 ] {
+                    add_sized(&mut pt, name, now)?;
+                }
+            }
+            if carnival {
+                for name in super::navigation::carnival::MESSAGES {
                     add_sized(&mut pt, name, now)?;
                 }
             }
@@ -435,6 +446,7 @@ mod tests {
             kick_alt_stalk: false,
             kick_no_stock: false,
             classic_cgw: false,
+            clu11_buttons: false,
         }
     }
 

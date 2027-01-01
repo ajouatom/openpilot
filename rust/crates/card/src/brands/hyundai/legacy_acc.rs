@@ -32,6 +32,9 @@ pub struct LegacyAccInput {
     pub use_fca: bool,
     pub flags: u32,
     pub casper_fca: bool,
+    /// NaviLimitDisplay: colour of AUTO, None keeps the value of the radar.
+    #[serde(default)]
+    pub camera_act: Option<f64>,
 }
 
 #[derive(Default)]
@@ -136,6 +139,9 @@ pub fn commands(
                 ("DriverAlertDisplay", 0.),
             ],
         );
+        if let (true, Some(act)) = (camera, i.camera_act) {
+            data.insert("Navi_SCC_Camera_Act".into(), act);
+        }
         result.push(writer.frame("SCC11", 0, &data, None)?);
     }
     if !camera || source.scc12.is_some() {

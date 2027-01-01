@@ -62,8 +62,23 @@ pub fn update(state: &mut State, now: u64) -> Result<Vec<(bool, Type)>, Error> {
         .inputs
         .captures
         .insert("mdps12", (Channel::Pt, "MDPS12"));
+    // Some MODE switches select the stock limiter with a separate CLU11 pulse. It is
+    // tracked even when main wins, so a held button cannot cancel on the next frame.
+    let mut limiter_pressed = false;
+    if state.mode_limiter_sync && !state.capabilities.alt_cruise_button {
+        for value in state
+            .inputs
+            .all(Channel::Pt, "CLU11", "CF_Clu_SldMainSW", now)?
+        {
+            let down = value != 0.;
+            limiter_pressed |= down && !state.limiter_down;
+            state.limiter_down = down;
+        }
+    }
     if previous_main == 0 && current_main != 0 {
         state.main_enabled = !state.main_enabled;
+    } else if limiter_pressed {
+        state.main_enabled = false;
     }
     Ok(events)
 }

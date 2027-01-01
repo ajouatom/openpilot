@@ -500,7 +500,10 @@ impl CruiseCarrot {
         Ok(())
     }
     pub fn project(&self, mut cs: car_state::Builder<'_>) -> Result<(), Error> {
-        cs.set_log_carrot(self.s.log.as_str());
+        // The car may have left a line of its own (Carnival 5W navigation).
+        if !self.s.log.is_empty() || !cs.reborrow_as_reader().has_log_carrot() {
+            cs.set_log_carrot(self.s.log.as_str());
+        }
         // With the cruise off a cap has no use, and AutoCruiseControl would
         // switch the cruise on for it.
         let target = if self.s.enabled_last {

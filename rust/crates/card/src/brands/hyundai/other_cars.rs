@@ -4,7 +4,8 @@ use super::{
     Hyundai, ParamsInput, Setup,
 };
 use openpilot_can::{Frame, Packet};
-use openpilot_cereal::car_capnp::{car_params, car_state};
+use openpilot_cereal::car_capnp::{car_control, car_params, car_state};
+use openpilot_cereal::log_capnp::radar_state;
 use openpilot_params::Params;
 use std::path::{Path, PathBuf};
 
@@ -93,6 +94,41 @@ impl Car {
         let message = self.hyundai.update(&[packet], self.now).unwrap();
         read(message.get_root_as_reader().unwrap())
     }
+}
+
+/// A control cycle on the last carState: what card sends.
+fn sent(
+    car: &mut Car,
+    set: impl Fn(car_control::Builder<'_>),
+    radar: Option<radar_state::Reader<'_>>,
+) -> Vec<Frame> {
+    let mut control = capnp::message::Builder::new_default();
+    set(control.init_root());
+    let input = super::ApplyInput {
+        control: control.get_root_as_reader().unwrap(),
+        now_ns: car.now,
+        subscribers: None,
+        initialized: true,
+        lateral_ready: true,
+        impact_reboot: false,
+        vision: None,
+        monotonic_ns: car.now,
+        model: None,
+        radar,
+    };
+    car.hyundai.apply(input).unwrap().can
+}
+
+/// Signals of the only frame of `name` on bus 0.
+fn read<const N: usize>(car: &Car, frames: &[Frame], name: &str, signals: [&str; N]) -> [f64; N] {
+    let message = car.writer.packer.dbc.message(name).unwrap();
+    let found = |f: &&Frame| (f.address, f.bus) == (message.address, 0);
+    assert_eq!(frames.iter().filter(found).count(), 1, "{name}");
+    let data = &frames.iter().find(found).unwrap().data;
+    signals.map(|name| {
+        let signal = message.signals.iter().find(|s| s.name == name).unwrap();
+        signal.physical(&signal.raw(data).unwrap()).unwrap()
+    })
 }
 
 fn raw(address: u32, bus: u8, hex: &str) -> Frame {
@@ -1165,5 +1201,583 @@ mod alt_head_unit {
         assert!(!drive.at(249., vec![]).3);
         assert!(drive.at(250., vec![]).3);
         assert!(!drive.at(401., vec![]).3);
+    }
+}
+
+/// carrot interface.py: an Elantra CN7 also broadcasts an unrelated 0x3EF.
+#[test]
+fn an_elantra_cn7_reads_its_buttons_on_clu11_and_a_casper_on_0x3ef() {
+    use super::flags::safety;
+    let both = vec![(0, vec![(0x4f1, 4), (0x3ef, 8)])];
+    let settings = [("HyundaiCameraSCC", "2")];
+    for (candidate, fingerprints, clu11) in [
+        ("HYUNDAI_ELANTRA_2021", both.clone(), true),
+        (
+            "HYUNDAI_ELANTRA_2021",
+            vec![(0, vec![(0x4f1, 8), (0x3ef, 8)])],
+            false,
+        ),
+        ("HYUNDAI_CASPER_EV", both, false),
+    ] {
+        let mut car = Car::new(candidate, &fingerprints, &settings);
+        let param = car.params(|cp| cp.get_safety_configs().unwrap().get(0).get_safety_param());
+        assert_eq!(
+            param & safety::CLU11_CRUISE_BUTTONS != 0,
+            clu11,
+            "{candidate}"
+        );
+        assert_eq!(param & safety::CLASSIC_CGW_BLINKER, 0);
+        let pressed = |cs: car_state::Reader<'_>| {
+            cs.get_button_events()
+                .unwrap()
+                .iter()
+                .any(|event| event.get_pressed())
+        };
+        let mut press = |name: &str, signal: &str, value: f64, counter: f64| {
+            let mut frames = vec![
+                car.frame("CRUISE_BUTTON_ALT", 0, &[]),
+                car.frame("CLU11", 0, &[("CF_Clu_AliveCnt1", counter)]),
+            ];
+            frames.retain(|frame| frame.address != if name == "CLU11" { 0x4f1 } else { 0x3ef });
+            let signals = if name == "CLU11" {
+                vec![(signal, value), ("CF_Clu_AliveCnt1", counter)]
+            } else {
+                vec![(signal, value)]
+            };
+            frames.push(car.frame(name, 0, &signals));
+            car.step(20_000_000, frames, pressed)
+        };
+        // Cancel, first in one message and then in the other one.
+        for counter in 1..5 {
+            press("CLU11", "CF_Clu_CruiseSwState", 0., f64::from(counter));
+        }
+        assert_eq!(press("CLU11", "CF_Clu_CruiseSwState", 4., 5.), clu11);
+        press("CLU11", "CF_Clu_CruiseSwState", 0., 6.);
+        assert_eq!(press("CRUISE_BUTTON_ALT", "CruiseSwState", 4., 7.), !clu11);
+    }
+}
+
+/// carrot test_carstate_buttons.py: MODE goes cruise, limiter, off, cruise.
+#[test]
+fn a_mode_button_that_selects_the_limiter_turns_main_off() {
+    let clu11 = vec![(0, vec![(0x4f1, 4)])];
+    let alternate = vec![(0, vec![(0x4f1, 4), (0x3ef, 8)])];
+    // (CF_Clu_CruiseSwMain, CF_Clu_SldMainSW) of the frames of one cycle, and main after it.
+    type Cycle = (&'static [(f64, f64)], bool);
+    let run = |fingerprints: &Fingerprint, settings: &[(&str, &str)], cycles: &[Cycle]| {
+        let mut car = Car::new("HYUNDAI_KONA_EV", fingerprints, settings);
+        let mut alive = 0.;
+        let mut frames = |car: &mut Car, buttons: &[(f64, f64)]| {
+            let frames = buttons
+                .iter()
+                .map(|(main, limiter)| {
+                    alive = (alive + 1.) % 16.;
+                    car.frame(
+                        "CLU11",
+                        0,
+                        &[
+                            ("CF_Clu_CruiseSwMain", *main),
+                            ("CF_Clu_SldMainSW", *limiter),
+                            ("CF_Clu_AliveCnt1", alive),
+                        ],
+                    )
+                })
+                .collect();
+            car.step(20_000_000, frames, |_| ());
+        };
+        for _ in 0..3 {
+            frames(&mut car, &[(0., 0.)]);
+        }
+        car.hyundai.state.main_enabled = false;
+        for (index, (buttons, main)) in cycles.iter().enumerate() {
+            frames(&mut car, buttons);
+            assert_eq!(
+                car.hyundai.state.main_enabled, *main,
+                "{index} {settings:?}"
+            );
+        }
+    };
+    let long = ("HyundaiCameraSCC", "1");
+    let on = ("ModeLimiterSync", "1");
+    let cycle: &[Cycle] = &[
+        (&[(1., 0.)], true),
+        (&[(0., 0.)], true),
+        // A press and its release within one cycle count.
+        (&[(0., 1.), (0., 0.)], false),
+        (&[(0., 1.)], false),
+        (&[(0., 0.)], false),
+        (&[(1., 0.)], true),
+        (&[(0., 0.)], true),
+    ];
+    run(&clu11, &[long, on], cycle);
+    // Main wins over the limiter, and the held limiter does not cancel afterwards.
+    let held: &[Cycle] = &[(&[(1., 1.)], true), (&[(0., 1.)], true)];
+    run(&clu11, &[long, on], held);
+    let ignored: &[Cycle] = &[(&[(1., 0.)], true), (&[(0., 1.)], true)];
+    run(&clu11, &[long], ignored);
+    let stock_cruise = Car::new("HYUNDAI_KONA_EV", &clu11, &[("HyundaiCameraSCC", "3"), on]);
+    assert!(!stock_cruise.hyundai.state.mode_limiter_sync);
+    let other: &[Cycle] = &[(&[(0., 1.)], false)];
+    run(&alternate, &[long, on], other);
+}
+
+/// carrot test_navi_limit_display.py: which cars have it, and what goes to the cluster.
+#[test]
+fn a_set_speed_at_the_limit_of_the_navigation_is_green() {
+    use super::flags::ext;
+    let layout = |nav, scc, lfa| {
+        vec![
+            (0, vec![(0x4f1, 4), (0x544, nav)]),
+            (2, vec![(0x420, scc), (0x485, lfa)]),
+        ]
+    };
+    let start = |fingerprints: &Fingerprint, camera, option| {
+        let settings = [
+            ("HyundaiCameraSCC", camera),
+            ("NaviLimitDisplay", option),
+            ("ControlsReady", "1"),
+        ];
+        Car::new("HYUNDAI_KONA_EV", fingerprints, &settings)
+    };
+    for (fingerprints, camera, option, expected) in [
+        (layout(8, 8, 4), "1", "1", true),
+        (layout(8, 8, 4), "1", "0", false),
+        (layout(8, 8, 4), "0", "1", false),
+        (layout(8, 8, 8), "1", "1", false),
+        (layout(4, 8, 4), "1", "1", false),
+        (layout(8, 4, 4), "1", "1", false),
+    ] {
+        let car = start(&fingerprints, camera, option);
+        let flags = car.params(|cp| cp.get_ext_flags());
+        assert_eq!(flags & ext::NAVI_LIMIT_DISPLAY != 0, expected);
+    }
+    // (AUTO of SCC11; HDA_Active, HDA_Icon_State, HDA_VSetReq of LFAHDA_MFC), every frame.
+    let drive = |option, driver_set: f64, stale: bool| {
+        let mut car = start(&layout(8, 8, 4), "1", option);
+        for cycle in 0..140 {
+            let alive = f64::from(cycle % 16);
+            let speed = 70.;
+            let mut frames = vec![
+                car.frame(
+                    "CLU11",
+                    0,
+                    &[("CF_Clu_Vanz", speed), ("CF_Clu_AliveCnt1", alive)],
+                ),
+                car.frame(
+                    "SCC11",
+                    2,
+                    &[("Navi_SCC_Camera_Act", 1.), ("AliveCounterACC", alive)],
+                ),
+            ];
+            if !(stale && cycle > 115) {
+                let signals = [("SpeedLim_Nav_Clu", 70.), ("SpeedLim_Nav_Cam", 1.)];
+                frames.push(car.frame("Navi_HU", 0, &signals));
+            } else {
+                // SCC11 went silent: what is left of it does not count.
+                frames.pop();
+            }
+            car.step(10_000_000, frames, |_| ());
+            if cycle == 120 {
+                // The cruise is available from here on.
+                car.hyundai.state.monitor.count = 200;
+            }
+            car.hyundai.state.main_enabled = true;
+            car.hyundai.state.speedcam_v_cruise = driver_set;
+        }
+        let mut frames = Vec::new();
+        for _ in 0..10 {
+            let send = |mut cc: car_control::Builder<'_>| {
+                cc.set_enabled(true);
+                let mut hud = cc.init_hud_control();
+                hud.set_set_speed(70. / 3.6);
+                hud.set_active_carrot(3);
+            };
+            frames.extend(sent(&mut car, send, None));
+        }
+        let scc11 = frames.iter().find(|f| f.address == 0x420).unwrap().clone();
+        let lfa = frames.iter().find(|f| f.address == 0x485).unwrap().clone();
+        let [auto] = read(
+            &car,
+            std::slice::from_ref(&scc11),
+            "SCC11",
+            ["Navi_SCC_Camera_Act"],
+        );
+        let names = ["HDA_Active", "HDA_Icon_State", "HDA_VSetReq"];
+        let hda = read(&car, std::slice::from_ref(&lfa), "LFAHDA_MFC", names);
+        (auto, hda, scc11)
+    };
+    // The icon is in the dark half of its camera blink; only the green one does not blink.
+    let (auto, hda, plain) = drive("0", 70., false);
+    assert_eq!((auto, hda), (1., [0., 0., 0.]));
+    let (auto, hda, _) = drive("1", 70., false);
+    assert_eq!((auto, hda), (1., [1., 2., 70.]));
+    let (auto, hda, green) = drive("1", 82., false);
+    assert_eq!((auto, hda), (2., [0., 0., 0.]));
+    let changed: Vec<u8> = (0..8).map(|i| plain.data[i] ^ green.data[i]).collect();
+    assert_eq!(changed, [0, 0, 0, 0, 0, 0, 0, 0x30]);
+    let (auto, hda, _) = drive("1", 70., true);
+    assert_eq!((auto, hda), (1., [0., 0., 0.]));
+}
+
+/// carrot test_ccnc_front_display.py, on a car with HDA2 and 0x235 corner radar.
+mod corner_cluster {
+    use super::*;
+
+    const NAMES: [&str; 2] = ["ADRV_0x1ea", "CCNC_0x162"];
+    type Slot = [f64; 3];
+
+    struct Drive {
+        car: Car,
+        radar: capnp::message::Builder<capnp::message::HeapAllocator>,
+        stock: Vec<(&'static str, &'static str, f64)>,
+    }
+
+    fn lead(mut lead: radar_state::lead_data::Builder<'_>, sign: f32) {
+        lead.set_status(true);
+        lead.set_radar(true);
+        lead.set_radar_track_id(if sign > 0. { 1101 } else { 1099 });
+        lead.set_d_rel(30. + sign);
+        lead.set_y_rel(sign * 3.1);
+        lead.set_d_path(sign * 3.);
+        lead.set_v_lead(12.);
+    }
+
+    impl Drive {
+        fn new(settings: &[(&str, &str)]) -> Self {
+            let mut all = vec![
+                ("CanfdHDA2", "1"),
+                ("HyundaiCameraSCC", "1"),
+                ("EnableCornerRadar", "2"),
+                ("ControlsReady", "1"),
+            ];
+            all.extend(settings);
+            let bus1 = (0x235..0x249).map(|address| (address, 32)).collect();
+            let bus2 = vec![(0x162, 32), (0x1ea, 32)];
+            let fingerprint = vec![(0, vec![(0x1cf, 8)]), (1, bus1), (2, bus2)];
+            let mut drive = Self {
+                car: Car::new("HYUNDAI_IONIQ_5_PE", &fingerprint, &all),
+                radar: capnp::message::Builder::new_default(),
+                stock: vec![],
+            };
+            drive.car.hyundai.state.monitor.count = 50;
+            for _ in 0..75 {
+                drive.stock_frames();
+            }
+            let mut radar = drive.radar.init_root::<radar_state::Builder<'_>>();
+            lead(radar.reborrow().init_lead_left(), 1.);
+            lead(radar.init_lead_right(), -1.);
+            drive.fresh();
+            drive
+        }
+        fn radar(&mut self) -> radar_state::Builder<'_> {
+            self.radar.get_root().unwrap()
+        }
+        fn fresh(&mut self) {
+            let time = self.car.now - 10_000_000;
+            self.radar().set_car_state_mono_time(time);
+            self.radar().set_md_mono_time(time);
+        }
+        /// 50 ms with both stock messages.
+        fn stock_frames(&mut self) {
+            let frames = NAMES.map(|name| {
+                let mut signals = vec![("RR_DETECT", 3.), ("RR_DETECT_DISTANCE", 8.1)];
+                let here = self.stock.iter().filter(|stock| stock.0 == name);
+                signals.extend(here.map(|stock| (stock.1, stock.2)));
+                self.car.frame(name, 2, &signals)
+            });
+            self.car.step(50_000_000, frames.to_vec(), |_| ());
+        }
+        /// (LF, RF) of 0x1EA and of 0x162 as sent: detect, distance, lateral.
+        fn shown(&mut self) -> [[Slot; 2]; 2] {
+            let mut message = capnp::message::Builder::new_default();
+            let mut cs = message.init_root::<car_state::Builder<'_>>();
+            cs.set_can_valid(true);
+            cs.set_gear_shifter(car_state::GearShifter::Drive);
+            self.shown_with(cs.into_reader())
+        }
+        fn shown_with(&mut self, cs: car_state::Reader<'_>) -> [[Slot; 2]; 2] {
+            self.car.hyundai.state.commit(cs).unwrap();
+            // Settings are read at 50, CcncFrontRadarSide at 100.
+            self.car.hyundai.controller.frame = 50;
+            let frames = sent(
+                &mut self.car,
+                |_| (),
+                Some(self.radar.get_root_as_reader().unwrap()),
+            );
+            NAMES.map(|name| {
+                ["LF", "RF"].map(|side| {
+                    let names = ["", "_DISTANCE", "_LATERAL"].map(|s| format!("{side}_DETECT{s}"));
+                    let names = [names[0].as_str(), names[1].as_str(), names[2].as_str()];
+                    read(&self.car, &frames, name, names).map(|v| (v * 10.).round() / 10.)
+                })
+            })
+        }
+    }
+
+    const EMPTY: [[Slot; 2]; 2] = [[[0.; 3]; 2]; 2];
+    const BOTH: [[Slot; 2]; 2] = [
+        [[1., 31., 3.1], [1., 29., 3.1]],
+        [[3., 31., 3.1], [3., 29., 3.1]],
+    ];
+    const RIGHT: [[Slot; 2]; 2] = [[[0.; 3], BOTH[0][1]], [[0.; 3], BOTH[1][1]]];
+
+    #[test]
+    fn an_empty_side_shows_the_car_of_the_corner_radar_in_both_messages() {
+        for corner in ["1", "2"] {
+            assert_eq!(Drive::new(&[("EnableCornerRadar", corner)]).shown(), BOTH);
+        }
+        assert_eq!(Drive::new(&[("EnableCornerRadar", "0")]).shown(), EMPTY);
+        // Stock uses the side in one of the two: its own picture, as without the radar.
+        for name in NAMES {
+            for signal in ["LF_DETECT", "LF_DETECT_DISTANCE", "LF_DETECT_LATERAL"] {
+                let picture = |corner| {
+                    let mut drive = Drive::new(&[("EnableCornerRadar", corner)]);
+                    drive.stock = vec![(name, signal, 1.)];
+                    drive.stock_frames();
+                    drive.fresh();
+                    drive.shown()
+                };
+                let (with, without) = (picture("2"), picture("0"));
+                for message in 0..2 {
+                    assert_eq!(with[message][0], without[message][0], "{name} {signal}");
+                    assert_eq!(with[message][1], BOTH[message][1], "{name} {signal}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_lead_that_is_not_surely_a_moving_car_beside_us_is_not_drawn() {
+        type Lead<'a> = radar_state::lead_data::Builder<'a>;
+        for (index, change) in [
+            (|mut l| l.set_status(false)) as fn(Lead<'_>),
+            |mut l| l.set_radar(false),
+            |mut l| l.set_radar_track_id(22),
+            |mut l| l.set_radar_track_id(1_000_000),
+            |mut l| l.set_d_rel(f32::NAN),
+            |mut l| l.set_d_rel(61.),
+            |mut l| l.set_d_rel(5.),
+            |mut l| l.set_y_rel(-3.),
+            |mut l| l.set_y_rel(5.1),
+            |mut l| l.set_v_lead(0.),
+            |mut l| l.set_v_lead(f32::INFINITY),
+            |mut l| l.set_d_path(-3.),
+            |mut l| l.set_d_path(f32::INFINITY),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut drive = Drive::new(&[]);
+            change(drive.radar().get_lead_left().unwrap());
+            assert_eq!(drive.shown(), RIGHT, "{index}");
+        }
+        let mut drive = Drive::new(&[]);
+        let mut center = drive.radar().get_lead_one().unwrap();
+        center.set_status(true);
+        center.set_radar_track_id(1101);
+        assert_eq!(drive.shown(), RIGHT);
+    }
+
+    #[test]
+    fn an_input_that_is_not_sure_draws_nothing() {
+        use super::super::flags::{self, ext};
+        for (index, change) in [
+            (|d| d.car.hyundai.state.config.flags |= flags::CLUSTER_DIRECT_TX) as fn(&mut Drive),
+            |d| d.car.hyundai.state.config.flags &= !flags::HDA2,
+            |d| d.car.hyundai.state.config.ext_flags |= ext::CORNER_180,
+            |d| d.car.hyundai.state.config.ext_flags = 0,
+            |d| d.radar().get_radar_errors().unwrap().set_radar_fault(true),
+            |d| {
+                let time = d.car.now - 200_000_000;
+                d.radar().set_car_state_mono_time(time);
+            },
+            |d| {
+                let time = d.car.now + 1;
+                d.radar().set_md_mono_time(time);
+            },
+            |d| d.radar().set_md_mono_time(0),
+            |d| {
+                // The stock messages stop.
+                d.car.step(121_000_000, vec![], |_| ());
+                d.fresh();
+            },
+            |d| {
+                let states = &mut d.car.hyundai.state.inputs.cam.states;
+                states.get_mut(&0x162).unwrap().ignore_counter = true;
+            },
+            |d| {
+                let states = &mut d.car.hyundai.state.inputs.cam.states;
+                let times = &mut states.get_mut(&0x1ea).unwrap().timestamps;
+                let last = *times.back().unwrap();
+                times.push_back(last);
+            },
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut drive = Drive::new(&[]);
+            change(&mut drive);
+            assert_eq!(drive.shown(), EMPTY, "{index}");
+        }
+        for (valid, gear) in [
+            (false, car_state::GearShifter::Drive),
+            (true, car_state::GearShifter::Park),
+        ] {
+            let mut message = capnp::message::Builder::new_default();
+            let mut cs = message.init_root::<car_state::Builder<'_>>();
+            cs.set_can_valid(valid);
+            cs.set_gear_shifter(gear);
+            assert_eq!(Drive::new(&[]).shown_with(cs.into_reader()), EMPTY);
+        }
+    }
+
+    /// CcncFrontRadarSide keeps its own way: 0x162 only, dPath, after three frames.
+    #[test]
+    fn ccnc_front_radar_side_draws_alone() {
+        let mut drive = Drive::new(&[]);
+        drive.car.hyundai.controller.front_radar_side = 1;
+        assert_eq!(drive.shown(), EMPTY);
+        assert_eq!(drive.shown(), EMPTY);
+        let left = [3., 31., 3.];
+        let right = [3., 29., 3.];
+        assert_eq!(drive.shown(), [EMPTY[0], [left, right]]);
+    }
+}
+
+/// carrot test_navi_carnival.py, with its frames.
+mod carnival_5w {
+    use super::*;
+
+    const LIVE: (u32, &str) = (0x4df, "0000080000000000");
+    const BUMP: (u32, &str) = (0x4b2, "0600000065000010");
+    const CAM: (u32, &str) = (0x4b2, "71000000852e0110");
+    const SHORT: (u32, &str) = (0x4af, "ac130017a0080001");
+
+    struct Drive(Car);
+
+    impl Drive {
+        fn new(mode: &str) -> Self {
+            let settings = [("HyundaiCameraSCC", "1"), ("VehicleNaviCanControl", mode)];
+            let fingerprint = vec![(0, vec![(0x1cf, 8)])];
+            let mut car = Car::new("KIA_CARNIVAL_4TH_GEN", &fingerprint, &settings);
+            car.hyundai.state.monitor.count = 123;
+            Self(car)
+        }
+        fn at_bus(&mut self, ms: u64, bus: u8, frames: &[(u32, &str)]) -> (bool, String) {
+            self.0.now = 1_000_000_000 + ms * 1_000_000;
+            let frames = frames.iter().map(|(a, data)| raw(*a, bus, data)).collect();
+            self.0.step(0, frames, |cs| {
+                let log = cs.get_log_carrot().unwrap().to_string().unwrap();
+                // Nothing else of carState comes from it.
+                assert!(!cs.get_vehicle_navi_active() || cs.get_speed_bump_distance() > 0.);
+                assert_eq!(cs.get_vehicle_navi_speed(), 0.);
+                assert_eq!(cs.get_vehicle_navi_curve_speed(), 0.);
+                assert_eq!(cs.get_speed_limit(), 0.);
+                (cs.get_vehicle_navi_available(), log)
+            })
+        }
+        fn at(&mut self, ms: u64, frames: &[(u32, &str)]) -> (bool, String) {
+            self.at_bus(ms, 0, frames)
+        }
+        fn odometer(&mut self, metres: f64) {
+            self.0.hyundai.state.navigation.total_distance = metres;
+        }
+    }
+
+    fn preview(text: &str) -> (bool, String) {
+        (true, text.to_owned())
+    }
+
+    #[test]
+    fn only_a_carnival_reads_it() {
+        for candidate in ["KIA_EV4", "KIA_PV5", "HYUNDAI_IONIQ_5", "GENESIS_GV80_PE"] {
+            let car = Car::new(candidate, &vec![(0, vec![(0x1cf, 8)])], &[]);
+            assert!(car.hyundai.state.carnival_navi.is_none());
+            assert!(!car.hyundai.state.inputs.pt.states.contains_key(&0x4df));
+        }
+    }
+
+    #[test]
+    fn a_short_profile_alone_says_that_navigation_is_there() {
+        let mut drive = Drive::new("1");
+        assert!(!drive.at(1000, &[LIVE, SHORT]).0);
+        assert_eq!(drive.at(1040, &[SHORT]), preview(""));
+        assert!(!drive.at(2100, &[]).0);
+        assert!(!drive.at(2200, &[LIVE]).0);
+    }
+
+    #[test]
+    fn another_layout_or_bus_is_not_read() {
+        for bad in [
+            (0x4b2, "0600000065000010ff"),
+            (0x4b2, "06000000650000"),
+            (0x4b2, "0600000064000010"),
+            (0x4b2, "0600000065000410"),
+            (0x4b2, "0600000065000001"),
+            (0x4b2, "06000000fdff0010"),
+            (0x4b2, "0700000065000010"),
+            (0x4af, "ac130417a0080001"),
+            (0x4af, "ac130017a0080101"),
+            (0x4af, "ac130017a0080007"),
+        ] {
+            let mut drive = Drive::new("1");
+            assert!(!drive.at(1000, &[LIVE]).0);
+            for ms in [1040, 1080] {
+                assert!(!drive.at(ms, &[bad]).0, "{bad:?}");
+                assert!(!drive.at_bus(ms + 10, 1, &[BUMP]).0);
+            }
+        }
+    }
+
+    #[test]
+    fn a_repeat_counts_once_and_a_frozen_sequence_runs_out() {
+        let mut drive = Drive::new("1");
+        drive.odometer(0.);
+        assert!(!drive.at(1000, &[LIVE, BUMP, BUMP]).0);
+        assert!(!drive.at(1040, &[]).0);
+        assert!(!drive.at(1300, &[BUMP]).0);
+        drive.odometer(0.);
+        assert!(drive.at(1340, &[BUMP]).0);
+        drive.odometer(5.);
+        drive.at(1380, &[BUMP]);
+        drive.at(2000, &[LIVE, BUMP]);
+        assert_eq!(drive.at(2040, &[BUMP]), preview("5W BUMP? ~7m"));
+        assert_eq!(drive.at(62000, &[LIVE]), (false, String::new()));
+    }
+
+    #[test]
+    fn the_line_follows_the_navigation_mode() {
+        for (mode, line) in [
+            ("0", ""),
+            ("1", "5W BUMP? ~12m / CAM 30? ~1488m"),
+            ("2", "5W CAM 30? ~1488m"),
+            ("3", ""),
+        ] {
+            let mut drive = Drive::new(mode);
+            drive.at(1000, &[BUMP]);
+            drive.at(1020, &[LIVE]);
+            drive.at(1040, &[BUMP]);
+            drive.at(1080, &[BUMP]);
+            drive.at(1200, &[CAM, SHORT]);
+            assert_eq!(drive.at(1240, &[CAM, SHORT]), preview(line));
+            drive.odometer(13.);
+            assert!(!drive.at(1300, &[]).1.contains("BUMP"));
+            let reset = (0x4b2, "0600000005000210");
+            drive.at(1340, &[reset]);
+            assert_eq!(drive.at(1380, &[reset]), preview(""));
+        }
+    }
+
+    #[test]
+    fn the_standard_navigation_takes_over_for_the_drive() {
+        let mut drive = Drive::new("1");
+        drive.at(1000, &[LIVE, BUMP]);
+        assert!(drive.at(1040, &[BUMP]).0);
+        assert!(!drive.at(1100, &[(0x4df, "ff030c3f00000000")]).0);
+        drive.at(1200, &[LIVE, CAM]);
+        assert!(drive.at(1240, &[CAM]).0);
+        assert_eq!(drive.at(1300, &[(0x4b8, "060000003d410804"), BUMP]).1, "");
+        assert!(drive.0.hyundai.state.carnival_navi.is_none());
+        assert_eq!(drive.at(1340, &[BUMP]).1, "");
     }
 }

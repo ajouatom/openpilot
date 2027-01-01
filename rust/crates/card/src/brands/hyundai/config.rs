@@ -26,6 +26,8 @@ pub struct CarConfig {
     pub kick_no_stock: bool,
     /// `HyundaiSafetyFlags.CLASSIC_CGW_BLINKER` on a non-passive classic-CAN car.
     pub classic_cgw: bool,
+    /// `HyundaiSafetyFlags.CLU11_CRUISE_BUTTONS` on a classic-CAN car.
+    pub clu11_buttons: bool,
 }
 
 impl CarConfig {
@@ -65,9 +67,15 @@ impl CarConfig {
             kick_no_stock: cp.get_ext_flags() & f::ext::KICK_NO_STOCK != 0,
             classic_cgw: !cp.get_passive()
                 && flags & f::CANFD == 0
-                && cp.get_safety_configs()?.iter().any(|config| {
-                    config.get_safety_param() & f::safety::CLASSIC_CGW_BLINKER != 0
-                }),
+                && cp
+                    .get_safety_configs()?
+                    .iter()
+                    .any(|config| config.get_safety_param() & f::safety::CLASSIC_CGW_BLINKER != 0),
+            clu11_buttons: flags & f::CANFD == 0
+                && cp
+                    .get_safety_configs()?
+                    .iter()
+                    .any(|config| config.get_safety_param() & f::safety::CLU11_CRUISE_BUTTONS != 0),
             bus: CanBus::with_offset(
                 offset,
                 flags & f::HDA2 != 0,

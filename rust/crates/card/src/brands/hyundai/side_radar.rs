@@ -12,8 +12,15 @@
 //! car.
 
 use super::{
+    flags as f,
+    parser_inputs::Channel,
+    state::State,
     wire::{get, Values},
     Error,
+};
+use openpilot_cereal::{
+    car_capnp::car_state::{self, GearShifter},
+    log_capnp::radar_state,
 };
 use openpilot_control_policy::math::clip;
 
@@ -134,6 +141,121 @@ impl SideRadar {
             );
         }
         Ok(())
+    }
+}
+
+/// (distance, lateral offset) of the tracked side car for LF and RF.
+pub type Corners = [Option<(f64, f64)>; 2];
+
+/// radarState does not name the sensor of a lead. Its id tells a tracked corner radar
+/// object (`radarcan` identity) only where no other provider can share the range.
+const RADAR_SOURCES: u32 = f::ext::CORNER_235
+    | f::ext::CORNER_180
+    | f::ext::CORNER_430
+    | f::ext::BOSCH_RADAR
+    | f::ext::RADAR_GROUP3
+    | f::ext::RADAR_GROUP4;
+const CORNER_TRACK_IDS: std::ops::Range<i32> = 1000..1_000_000;
+const RADAR_AGE_NS: u64 = 150_000_000;
+const TEMPLATE_AGE_NS: u64 = 120_000_000;
+
+/// One valid newest frame: an old packet behind a newer one, or two of the same time,
+/// is ambiguous. A CRC failure never refreshes the time.
+fn fresh_template(state: &State, name: &str, address: u32, now: u64) -> bool {
+    let inputs = &state.inputs;
+    inputs.message_fresh(Channel::Cam, name, 32, now, TEMPLATE_AGE_NS)
+        && inputs.cam.states.get(&address).is_some_and(|message| {
+            let stamp = message.timestamps.back().copied().unwrap_or(0);
+            !message.ignore_checksum
+                && !message.ignore_counter
+                && inputs.cam.last_update >= stamp
+                && message.timestamps.iter().all(|time| *time <= stamp)
+                && message
+                    .timestamps
+                    .iter()
+                    .filter(|time| **time == stamp)
+                    .count()
+                    == 1
+        })
+}
+
+/// carrot `_cluster_corner_leads` (8f08b0551), display only: the cars the corner radar
+/// tracks ahead in the next lanes, for a side that the stock sender leaves empty in both
+/// 0x162 and 0x1EA. A missing frame is not an empty slot.
+pub fn corner_leads(
+    state: &State,
+    radar: Option<radar_state::Reader<'_>>,
+    now: u64,
+) -> Result<Corners, Error> {
+    let Some(radar) = radar else {
+        return Ok([None; 2]);
+    };
+    let config = &state.config;
+    let cs = state.out.get_root_as_reader::<car_state::Reader<'_>>()?;
+    let errors = radar.get_radar_errors()?;
+    let recent = |time: u64| time > 0 && now >= time && now - time <= RADAR_AGE_NS;
+    if !config.longitudinal
+        || config.flags & (f::HDA2 | f::CLUSTER_DIRECT_TX) != f::HDA2
+        || config.ext_flags & RADAR_SOURCES != f::ext::CORNER_235
+        || !cs.get_can_valid()
+        || cs.get_gear_shifter()? != GearShifter::Drive
+        || errors.get_can_error()
+        || errors.get_radar_fault()
+        || errors.get_wrong_config()
+        || errors.get_radar_unavailable_temporary()
+        || !recent(radar.get_car_state_mono_time())
+        || !recent(radar.get_md_mono_time())
+        || !fresh_template(state, "CCNC_0x162", 0x162, now)
+        || !fresh_template(state, "ADRV_0x1ea", 0x1ea, now)
+    {
+        return Ok([None; 2]);
+    }
+    let (Some(ccnc), Some(adrv)) = (
+        state.inputs.captured("ccnc_0x162")?,
+        state.inputs.captured("adrv_0x1ea")?,
+    ) else {
+        return Ok([None; 2]);
+    };
+    let center = radar.get_lead_one()?;
+    let mut corners = [None; 2];
+    for (index, (sign, lead)) in [(1., radar.get_lead_left()?), (-1., radar.get_lead_right()?)]
+        .into_iter()
+        .enumerate()
+    {
+        let d_rel = f64::from(lead.get_d_rel());
+        let lateral = sign * f64::from(lead.get_y_rel());
+        let id = lead.get_radar_track_id();
+        let eligible = lead.get_status()
+            && lead.get_radar()
+            && CORNER_TRACK_IDS.contains(&id)
+            && d_rel > 5.
+            && d_rel <= 60.
+            && (2. ..=5.).contains(&lateral)
+            && (1.8..3.5).contains(&(sign * f64::from(lead.get_d_path())))
+            && lead.get_v_lead().is_finite()
+            && lead.get_v_lead() > 2.
+            && !(center.get_status() && center.get_radar_track_id() == id);
+        let mut empty = true;
+        for data in [&ccnc, &adrv] {
+            for suffix in ["", "_DISTANCE", "_LATERAL"] {
+                empty &= get(data, &format!("{}_DETECT{suffix}", SLOTS[index]))? == 0.;
+            }
+        }
+        if eligible && empty {
+            corners[index] = Some((d_rel, lateral));
+        }
+    }
+    Ok(corners)
+}
+
+/// Draw them as a grey car: `detect` is 3 in 0x162, 1 in 0x1EA.
+pub fn fill(data: &mut Values, corners: Corners, detect: f64) {
+    for (slot, corner) in SLOTS.iter().zip(corners) {
+        if let Some((distance, lateral)) = corner {
+            data.insert(format!("{slot}_DETECT").into(), detect);
+            data.insert(format!("{slot}_DETECT_DISTANCE").into(), distance);
+            data.insert(format!("{slot}_DETECT_LATERAL").into(), lateral);
+        }
     }
 }
 
