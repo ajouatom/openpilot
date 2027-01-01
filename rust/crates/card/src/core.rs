@@ -190,6 +190,10 @@ pub trait Vehicle {
     fn stock_adopt_kph(&self) -> f64 {
         0.
     }
+    /// Frames that do not wait for a live carControl (Tesla turn-signal cancel).
+    fn take_urgent(&mut self) -> Vec<Frame> {
+        Vec::new()
+    }
     fn update(&mut self, packets: &[Packet], now_ns: u64) -> Result<Message, Error>;
     fn init(&mut self, io: &mut impl StartupIo) -> Result<(), Error>;
     fn apply(&mut self, input: ApplyInput<'_>) -> Result<ApplyOutput, Error>;

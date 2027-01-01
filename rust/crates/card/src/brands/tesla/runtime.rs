@@ -172,8 +172,8 @@ impl Tesla {
         let signals = &mut self.turn_signals;
         signals.observe_driver(&car, now);
         signals.observe(packets, now);
-        // carrot sends a pending cancel at once; it leads the next output.
-        self.urgent.extend(signals.take_sends(now, true));
+        // carrot sends a pending cancel at once, also without a live carControl.
+        self.urgent = signals.take_sends(now, true);
         let mut cs = message.get_root::<car_state::Builder<'_>>()?;
         cs.set_auto_turn_signal_direction(signals.owned_direction());
         cs.set_auto_turn_signal_ready_request_id(signals.ready_request_id(now));
@@ -277,12 +277,11 @@ impl Tesla {
                 .can
                 .extend(self.turn_signals.update(&car, &request, now));
         }
-        if !self.urgent.is_empty() {
-            let mut can = std::mem::take(&mut self.urgent);
-            can.append(&mut output.can);
-            output.can = can;
-        }
         Ok(output)
+    }
+    /// What has to go out in this cycle whatever the controls do.
+    pub fn take_urgent(&mut self) -> Vec<openpilot_can::Frame> {
+        std::mem::take(&mut self.urgent)
     }
     pub fn commit_state(&mut self, state: car_state::Reader<'_>) -> Result<(), Error> {
         crate::core::replace_root(&mut self.state.out, state)?;
@@ -305,5 +304,104 @@ impl Tesla {
     }
     pub fn take_logs(&mut self) -> Vec<VehicleLog> {
         std::mem::take(&mut self.state.logs)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::brands::tesla::{parameters, turn_signals, ParamsInput};
+    use openpilot_can::Frame;
+
+    const N: u64 = 10_000_000_000;
+    const MS: u64 = 1_000_000;
+
+    fn car(keys: &[(&str, &str)]) -> (tempfile::TempDir, Tesla) {
+        let temp = tempfile::tempdir().unwrap();
+        let settings = Params::open(temp.path(), "d").unwrap();
+        settings.put_bool("OpenpilotEnabledToggle", true).unwrap();
+        for (key, value) in keys {
+            settings.put(key, value.as_bytes()).unwrap();
+        }
+        let fingerprints = [(1, vec![(0x3df, 8), (0x3c2, 8)])];
+        let message = parameters(ParamsInput {
+            candidate: "TESLA_MODEL_3",
+            fingerprints: &fingerprints,
+            firmware: &[],
+            alpha_long: true,
+            settings: &settings,
+        })
+        .unwrap();
+        let vehicle = Tesla::new(Setup {
+            params_bytes: &capnp::serialize::write_message_to_words(&message),
+            dbc_root: &Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../opendbc_repo/opendbc/dbc"),
+            settings,
+            fingerprints: &fingerprints,
+            now_ns: N,
+        })
+        .unwrap();
+        (temp, vehicle)
+    }
+    fn packet(now: u64, frames: &[(u32, u8, Vec<u8>)]) -> Packet {
+        Packet {
+            mono_time: now,
+            frames: frames
+                .iter()
+                .map(|(address, bus, data)| Frame {
+                    address: *address,
+                    bus: *bus,
+                    data: data.clone(),
+                })
+                .collect(),
+        }
+    }
+
+    /// Codex 08: no carControl comes any more, and the lamp of our own goes out all the same.
+    #[test]
+    fn a_turn_signal_is_cancelled_without_the_controls() {
+        let (_temp, mut vehicle) = car(&[("TeslaAutoTurnSignals", "1")]);
+        let mut body = vec![0, 0, 0, 0, 0, 0, 0x10, 0];
+        body[7] = turn_signals::body_checksum(&body);
+        let lamps = [
+            (0x311, 0, vec![0x14, 0, 0, 0, 0, 0, 0]),
+            (0x3f5, 1, vec![0; 8]),
+        ];
+        let frames = [&lamps[..], &[(0x3e9, 1, body.clone())]].concat();
+        vehicle.turn_signals.observe(&[packet(N, &frames)], N);
+        let driver = turn_signals::Car {
+            driver_valid: true,
+            can_valid: true,
+            drive: true,
+            ..Default::default()
+        };
+        let request = turn_signals::Request {
+            lat_active: true,
+            direction: 1,
+            request_id: 1,
+            turn_desire: false,
+            fresh: true,
+            turn_hold_allowed: false,
+            lamp_intent: None,
+        };
+        let lit = vehicle.turn_signals.update(&driver, &request, N);
+        assert_eq!(lit[0].data[1] & 3, 1);
+        let echo = packet(N + MS, &[(0x3e9, 0x81, lit[0].data.clone())]);
+        vehicle.turn_signals.observe(&[echo], N + MS);
+        let mut cancels = Vec::new();
+        for i in 1..=40 {
+            let now = N + i * 10 * MS;
+            vehicle.update(&[packet(now, &frames)], now).unwrap();
+            cancels.extend(
+                vehicle
+                    .take_urgent()
+                    .into_iter()
+                    .map(|f| (i, f.data[1] & 3)),
+            );
+        }
+        assert!(
+            cancels.first().is_some_and(|c| c.0 <= 25 && c.1 == 3),
+            "{cancels:?}"
+        );
     }
 }

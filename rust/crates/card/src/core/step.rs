@@ -20,6 +20,11 @@ impl Card {
             tail.cruise_speed_kph(),
         );
         let mut message = vehicle.update(packets, decoded)?;
+        let urgent = vehicle.take_urgent();
+        if !urgent.is_empty() {
+            let bytes = can_wire::sendcan(&urgent, true, publication::event_time(io)?)?;
+            io.publish("sendcan", &bytes)?;
+        }
         vehicle.emit_diagnostics(io)?;
         let updated = io.monotonic_ns();
         io.update_subscribers()?;

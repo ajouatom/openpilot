@@ -48,6 +48,13 @@ impl Vehicle for Interface {
             Vec::new()
         }
     }
+    fn take_urgent(&mut self) -> Vec<openpilot_can::Frame> {
+        if let Self::Tesla(vehicle) = self {
+            vehicle.take_urgent()
+        } else {
+            Vec::new()
+        }
+    }
     fn stock_adopt_kph(&self) -> f64 {
         if let Self::Hyundai(vehicle) = self {
             vehicle.state.stock_adopt.kph
