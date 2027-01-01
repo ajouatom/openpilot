@@ -109,7 +109,8 @@ impl TurnIntentLog {
         self.detector.left = seen;
         let step = self.detector.update(&frame);
         if let Some(step) = step.filter(|step| step.candidate) {
-            hand_over(helper, step.direction, frame.t, seen.is_some());
+            // Also without a score for this frame: a car beside stops this car's left turn.
+            hand_over(helper, step.direction, frame.t, self.score.is_some());
         }
         let state = step.map(|step| (step.direction, step.status, step.start.to_bits()));
         // The next frame's take logs a candidate; a restart moves the start.
@@ -607,7 +608,7 @@ mod tests {
         let endpoint = format!("ipc://{}", dir.path().join("log").display());
         let mut logger = openpilot_logging::producer::Factory::new(endpoint)?.logger();
         let native = [0.; 512];
-        for (embedding, asked) in [(Some(&native[..]), None), (None, Some((1, false)))] {
+        for (embedding, asked) in [(Some(&native[..]), None), (None, Some((1, true)))] {
             let mut log = TurnIntentLog::for_car("HYUNDAI_IONIQ_5_PE", "cd210");
             let mut helper = DesireHelper::default();
             for frame in 0..30 {
