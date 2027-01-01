@@ -39,11 +39,7 @@ impl ModelRenderer {
                         LaneChangeDirection::Right
                     }
         });
-        // The corner radar keeps a lane change from that side (carrot-wip 287004ab7).
-        let corner = [
-            meta.get_corner_blocked_left(),
-            meta.get_corner_blocked_right(),
-        ];
+        let corner = input.corner_blocked((self.context.now_monotonic)())?;
         if !warning.iter().chain(&assist).chain(&corner).any(|v| *v) {
             return Ok(());
         }

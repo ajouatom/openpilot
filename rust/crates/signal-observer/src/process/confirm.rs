@@ -80,7 +80,6 @@ struct Seen<'a> {
     source: &'a str,
     rejected: bool,
     seen_red: bool,
-    count: u64,
     observations: u64,
     quality: f64,
     red_score: f64,
@@ -109,7 +108,6 @@ impl<'a> Seen<'a> {
                 .iter()
                 .any(|key| e.get(*key).is_some()),
             seen_red: t["seen_red"] == true,
-            count: t["support_count"].as_u64().unwrap_or(0),
             observations: t["observations"].as_u64().unwrap_or(0),
             quality: e["quality"].as_f64().unwrap_or(0.),
             red_score: e["red_score"].as_f64().unwrap_or(0.),
@@ -238,7 +236,9 @@ impl Dim {
     }
 }
 
-// --- Red traced back, and a quicker green ---
+// --- Red traced back ---
+// Not ported: the quicker green after a seen red (stable_green). worker::SIGNAL_INTERVAL_NS puts
+// three pictures 0.15 s apart, where the tracker itself is already green.
 
 #[derive(Clone, Copy, Debug)]
 struct Spot {
@@ -372,7 +372,7 @@ impl Image {
 #[derive(Clone, Copy, Debug)]
 struct Switch {
     green: Spot,
-    red: Option<Spot>,
+    red: Spot,
     id: u64,
     armed: f64,
     start: f64,
@@ -392,17 +392,10 @@ fn still_valid(rgb: &Rgb, g: Spot, r: Spot) -> bool {
         })
 }
 
-/// The last confirmed red of one track, and its dim lamp.
-#[derive(Debug, Default)]
-struct Lamp {
-    red: Option<(f64, Rect)>,
-    dim: Dim,
-}
-
 #[derive(Debug, Default)]
 pub struct Confirm {
     last: Option<f64>,
-    lamps: BTreeMap<u64, Lamp>,
+    lamps: BTreeMap<u64, Dim>,
     history: VecDeque<Image>,
     pending: Vec<Switch>,
     wait_last: Option<u64>,
@@ -433,12 +426,6 @@ impl Confirm {
         self.last = Some(ts);
         self.lamps
             .retain(|id, _| tracks.iter().any(|t| t.id == *id));
-        for t in &tracks {
-            let lamp = self.lamps.entry(t.id).or_default();
-            if t.current && t.state == "red" && t.raw == "red" {
-                lamp.red = Some((ts, t.b));
-            }
-        }
         let mut found = Map::new();
         if allow {
             self.switches(ts, rgb, &tracks, &mut found);
@@ -448,12 +435,10 @@ impl Confirm {
         let conflict = tracks.iter().any(|t| t.current && t.pending == "red");
         let holding = tracks.iter().any(|t| t.state == "red");
         for t in &tracks {
-            let Some(lamp) = self.lamps.get_mut(&t.id) else {
-                continue;
-            };
+            let lamp = self.lamps.entry(t.id).or_default();
             if !(allow && stopped && contiguous) || !t.current || !t.seen_red {
-                lamp.dim = Dim::default();
-            } else if lamp.dim.observe(ts, rgb, t, conflict) && t.state == "unknown" && !holding {
+                *lamp = Dim::default();
+            } else if lamp.observe(ts, rgb, t, conflict) && t.state == "unknown" && !holding {
                 found.entry(t.id.to_string()).or_insert("dim_green".into());
             }
         }
@@ -462,14 +447,13 @@ impl Confirm {
 
     fn switches(&mut self, ts: f64, rgb: &Rgb, tracks: &[Seen], found: &mut Map<String, Value>) {
         let roi = forward(rgb);
-        // Preserve both visible red and the ordinary conflict result. Do not
-        // count faster votes during a competing live red observation.
+        // Preserve both visible red and the ordinary conflict result.
         let conflict = tracks
             .iter()
             .any(|t| t.current && t.pending == "red" || t.state == "red");
-        let mut next: Vec<(Switch, usize)> = Vec::new();
-        for (i, t) in tracks.iter().enumerate() {
-            if !t.current || t.pending != "green" {
+        let mut next: Vec<Switch> = Vec::new();
+        for t in tracks {
+            if !t.current || t.pending != "green" || t.seen_red {
                 continue;
             }
             let Some(g) = Spot::from(t) else { continue };
@@ -482,11 +466,7 @@ impl Confirm {
             let mut candidates = self.pending.iter().filter(|s| {
                 s.green.near(g)
                     && (s.id == t.id
-                        || (s.red.is_some()
-                            && !t.seen_red
-                            && g.x == s.green.x
-                            && g.y == s.green.y
-                            && t.observations == 1))
+                        || (g.x == s.green.x && g.y == s.green.y && t.observations == 1))
             });
             let s = if let Some(old) = candidates.next() {
                 if candidates.next().is_some() {
@@ -507,27 +487,12 @@ impl Confirm {
                     }
                 }
             } else {
-                let red = if !t.seen_red && t.source != "night_lamp_core" {
-                    self.recover(ts, g)
-                } else {
-                    None
-                };
-                if !t.seen_red && red.is_none() {
+                if t.source == "night_lamp_core" {
                     continue;
                 }
-                // Existing IDs can tolerate considerable motion. Only accelerate
-                // if the right lamp predicted by the last red housing stayed aligned.
-                if t.seen_red {
-                    let Some((_, b)) = self.lamps.get(&t.id).and_then(|l| l.red) else {
-                        continue;
-                    };
-                    let tol = (g.d / 2).max(2);
-                    if (b.right() - (b.w + 4) / 8 - g.x).abs() > tol
-                        || (b.y + b.h / 2 - g.y).abs() > tol
-                    {
-                        continue;
-                    }
-                }
+                let Some(red) = self.recover(ts, g) else {
+                    continue;
+                };
                 Switch {
                     green: g,
                     red,
@@ -537,45 +502,27 @@ impl Confirm {
                     count: 1,
                 }
             };
-            if let Some(r) = s.red {
-                if ts - s.armed > 2. || !still_valid(rgb, g, r) {
-                    continue;
-                }
-            } else if !t.seen_red {
-                continue;
+            if ts - s.armed <= 2. && still_valid(rgb, g, s.red) {
+                next.push(s);
             }
-            if conflict && t.seen_red {
-                continue;
-            }
-            next.push((s, i));
         }
-        for (n, (s, i)) in next.iter().enumerate() {
-            let t = &tracks[*i];
+        for (n, s) in next.iter().enumerate() {
             // 95 ms accommodates timestamp jitter at 20 Hz. Never accept
             // two observations, even for multiple agreeing housings.
             if conflict || s.count < 3 || ts - s.start < 0.095 - 1e-6 {
                 continue;
             }
             // Duplicate detections or two greens drawing on one old red cannot corroborate each other.
-            if next.iter().enumerate().any(|(j, (q, _))| {
-                n != j
-                    && (s.green.near(q.green) || s.red.zip(q.red).is_some_and(|(r, b)| r.near(b)))
-            }) {
+            if next
+                .iter()
+                .enumerate()
+                .any(|(j, q)| n != j && (s.green.near(q.green) || s.red.near(q.red)))
+            {
                 continue;
             }
-            let red_at = self.lamps.get(&t.id).and_then(|l| l.red).map(|r| r.0);
-            if s.red.is_some()
-                || (t.state != "green" && red_at.is_some_and(|v| ts - v <= 0.6) && t.count >= 3)
-            {
-                let why = if s.red.is_some() {
-                    "rechecked_red"
-                } else {
-                    "stable_green"
-                };
-                found.insert(t.id.to_string(), why.into());
-            }
+            found.insert(s.id.to_string(), "rechecked_red".into());
         }
-        self.pending = next.into_iter().map(|(s, _)| s).collect();
+        self.pending = next;
         self.remember(ts, rgb);
     }
 

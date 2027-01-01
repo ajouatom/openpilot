@@ -7,7 +7,7 @@ use super::{
     path::{planned_path_strips, usb_lane_edges, usb_path_strips},
     profile::{record, ModelProfile, ProfileAdd},
     road_edges::{road_edge_strips, EdgeCaches, RoadEdgeCache},
-    road_style::{bsd_lane_marking_offsets, lane_highlight_color, lane_marking_color_for_state},
+    road_style::{blocked_offsets, lane_highlight_color, lane_marking_color_for_state},
     setup::{setup, SceneSetup},
     style_cache::StyleCache,
     vehicles::{radar_point_markers, MarkerViewport},
@@ -240,11 +240,14 @@ impl SceneBuilder {
         profile: &mut ProfileAdd<'_>,
     ) -> Vec<MeshStrip> {
         // The USB driving screen shows the blind spot as edge lights instead.
-        let offsets = if self.usb_drive {
+        let spots = [state.left_blindspot, state.right_blindspot];
+        let bsd = if self.usb_drive {
             Vec::new()
         } else {
-            bsd_lane_marking_offsets(state)
+            blocked_offsets(state, spots)
         };
+        let corner = [0, 1].map(|side| state.corner_blocked[side] && !spots[side]);
+        let corner = blocked_offsets(state, corner);
         let mut strips = Vec::new();
         let mut model_ms = 0.0;
         let mut offset_ms = 0.0;
@@ -254,7 +257,7 @@ impl SceneBuilder {
                 (marking.width + 3, theme.lane_marking_border, 0.026),
                 (
                     marking.width,
-                    rgba(lane_marking_color_for_state(marking, &offsets), 255),
+                    rgba(lane_marking_color_for_state(marking, &bsd, &corner), 255),
                     0.044,
                 ),
             ];
