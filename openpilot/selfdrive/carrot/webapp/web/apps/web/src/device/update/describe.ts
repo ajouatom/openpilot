@@ -61,7 +61,9 @@ export function createSummary(source: UpdateSource, restart: () => boolean, loca
   function result() {
     const change = source.change();
     if (!change || change.outcome === 'applying') return [];
-    const lines = [change.outcome === 'applied' && restart() ? t().result.applied + ' ' + t().restart : t().result[change.outcome]];
+    const lines = [change.action === 'repair' && change.outcome === 'unchanged'
+      ? t().filesMatch
+      : change.outcome === 'applied' && restart() ? t().result.applied + ' ' + t().restart : t().result[change.outcome]];
     if (change.kept) lines.push(t().kept);
     if (change.installRecordFailed) lines.push(t().installRecordFailed);
     if (change.jobReceiptFailed) lines.push(t().jobReceiptFailed);

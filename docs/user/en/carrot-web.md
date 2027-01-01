@@ -190,6 +190,12 @@ In **Tools → Bluetooth** (Bluetooth connections) choose a use for each device:
 
 The EV values were checked on an Ioniq 5 PE. Other cars read the OBD standard (Mode 01) only, not yet verified on a car.
 
+### Restoring tracked files offline in modern Carrot Web
+
+While parked, choose **Restore tracked files offline** in the update tools or the **Git** menu on the modern recovery page on port 6999. Confirm the current commit. Recovery uses local objects and the existing mechanism for saving edits. Back up important work first.
+
+The branch, commit, remote and model preferences stay in place. Finish any pending merge or rebase first. This cannot replace missing Git objects or install a different version.
+
 ### Git Commands
 
 - `git pull`: fetch and integrate new commits for the current branch.

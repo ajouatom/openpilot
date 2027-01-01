@@ -93,7 +93,11 @@ export function createUpdateTools(props: {
   // A finished change closes the tool that started it. A refused one stays there with its reason.
   createEffect(() => change()?.outcome, outcome => {
     if (outcome !== 'applied' && outcome !== 'unchanged') return;
-    if (!sent()) return;
+    if (!sent()) {
+      // Repair runs directly from the menu, without an enclosing tool dialog.
+      if (change()?.action === 'repair') props.notify(props.summary.result().join(' '));
+      return;
+    }
     setSent(undefined);
     props.notify(props.summary.result().join(' '));
     finish();
@@ -168,5 +172,5 @@ export function createUpdateTools(props: {
     </>
   );
 
-  return { tool, openTool, installable, install, retryInstall, repository, Dialogs };
+  return { choose, tool, openTool, installable, install, retryInstall, repository, Dialogs };
 }

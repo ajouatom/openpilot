@@ -47,6 +47,7 @@ export type RemoteGroup = {
 
 function matchesSelection(selection: Selection, response: GitResult) {
   if (response.head !== selection.target) return false;
+  if (selection.action === 'repair') return response.branch === selection.branch;
   if (selection.action === 'restore') return response.branch === null;
   if (!response.branch) return false;
   switch (selection.action) {
@@ -252,6 +253,7 @@ export function createUpdateSource(features: () => Capabilities | undefined) {
     const data = report();
     const files = worktree();
     if (!data) return false;
+    if (action === 'repair') return true;
     if (typeof files === 'object' && files.staged + files.unstaged > 0) return true;
     if (action === 'install' && data.blocked === 'dirty') return true;
     // Another branch leaves these commits on their own branch.
@@ -299,6 +301,7 @@ export function createUpdateSource(features: () => Capabilities | undefined) {
     if (selection.action === 'install') {
       return pending() && data.checked_at != null && data.target === selection.target && data.upstream === selection.name;
     }
+    if (selection.action === 'repair') return selection.target === data.head;
     if (selection.action === 'restore') return true;
     const matches = (ref: GitBranch) => ref.name === selection.name && ref.hash === selection.target;
     if (selection.action === 'resume') return !!data.local_branches?.some(matches);

@@ -478,7 +478,15 @@ async function checkReboot(page, trial, t, activate, layout) {
   refuse = false;
   // The Git tools change files too, so the same button waits there.
   await activate(page.locator('main a[href="/system/update/git"]'));
-  await page.locator('.device-update__sync').waitFor();
+  await page.locator('#main-content:focus .device-update__sync').waitFor();
+  const beforeRepair = [...trial.actions];
+  await activate(page.locator('.device-update__repair'));
+  const repair = page.locator('dialog.device-update__confirm[open]');
+  await repair.getByRole('heading', { name: t.confirm.repair.title }).waitFor();
+  await repair.locator('.device-confirm__message').filter({ hasText: t.confirm.repair.prompt }).waitFor();
+  await activate(repair.locator('.device-confirm__cancel'));
+  await repair.waitFor({ state: 'hidden' });
+  assert.deepEqual(trial.actions, beforeRepair);
   await layout('update-git-reboot');
   await activate(button);
   await activate(submit);
@@ -697,6 +705,9 @@ async function checkActions(page, trial, t, activate, layout) {
     await activate(page.locator('main a[href="/system/update/git"]'));
     await page.locator('#main-content:focus .cw-page-back[href="/system/update"]').waitFor();
     await page.goBack();
+    await page.waitForURL('**/system/update');
+    // Finish restoring keyboard focus before sending Enter to history.
+    if (page.viewportSize().width !== 320) await page.locator('#main-content:focus .device-update__history').waitFor();
     await activate(panel.locator('.device-update__history'));
     await entries.nth(99).waitFor({ state: 'attached' });
     assert.equal(await query.inputValue(), 'Maintenance');

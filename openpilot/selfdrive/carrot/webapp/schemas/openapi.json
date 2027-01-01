@@ -7940,6 +7940,7 @@
         "type": "string",
         "enum": [
           "install",
+          "repair",
           "switch",
           "restore",
           "resume"

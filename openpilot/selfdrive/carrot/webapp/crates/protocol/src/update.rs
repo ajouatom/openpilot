@@ -143,6 +143,7 @@ pub struct HistoryPage {
 #[serde(rename_all = "snake_case")]
 pub enum GitAction {
     Install,
+    Repair,
     Switch,
     Restore,
     Resume,
