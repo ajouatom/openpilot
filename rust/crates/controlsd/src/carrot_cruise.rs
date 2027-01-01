@@ -33,7 +33,7 @@ pub fn brake_trim(action: &Parallax, previous: f64, output: f64) -> f64 {
     )
 }
 
-/// `enabled` is `Longitudinal::active`: CC.longActive without a held paddle.
+/// `enabled` is `longitudinal::active`: CC.longActive without a held paddle.
 pub fn candidate(
     input: &Inputs,
     enabled: bool,

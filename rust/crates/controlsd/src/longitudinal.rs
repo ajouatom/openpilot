@@ -20,6 +20,9 @@ pub enum State {
 }
 pub struct Longitudinal {
     pub state: State,
+    /// The first plan and the first valid carState have come. Until then one of the two speeds
+    /// reads 0, and a controlsd that restarts while the cruise drives would brake or pull with
+    /// all it has.
     speeds_known: bool,
     pub pid: Pid,
     pub last: f64,
@@ -105,19 +108,6 @@ impl Longitudinal {
         self.correction = 0.;
         self.parallax_trim = 0.;
     }
-    /// joongyu01/carrot-wip-dev controlsd.py: the Hyundai camera SCC drops our
-    /// accel under a held paddle (ACCMode 0) while the car brakes on regen
-    /// (carState.paddlePause). The controller runs as off then, like a gas
-    /// override: longControlState off also resets the planner, so on release
-    /// the plan restarts from the real speed instead of a stale target (IONIQ 9
-    /// 11-16: vTarget 2 m/s above vEgo, a +1.53 m/s2 surge).
-    /// Off also until the first plan and the first valid carState: a controlsd that restarts
-    /// while the cruise drives would read one of the two speeds as 0 and brake or pull with
-    /// all it has.
-    pub fn active(&mut self, long_active: bool, input: &Inputs) -> bool {
-        self.speeds_known |= input.long_time != 0 && input.car.can_valid;
-        long_active && !input.car.paddle_pause && self.speeds_known
-    }
     fn transition(&mut self, config: &Config, active: bool, input: &Inputs, stop: bool) {
         let cs = &input.car;
         let starting = !stop && !cs.cruise_standstill && !cs.brake;
@@ -127,7 +117,7 @@ impl Longitudinal {
             match self.state {
                 State::Off if !starting => State::Stopping,
                 State::Off | State::Stopping if starting => {
-                    if config.starting_state {
+                    if config.starting_state && self.speeds_known {
                         State::Starting
                     } else {
                         State::Pid
@@ -167,6 +157,7 @@ impl Longitudinal {
         } else {
             maximum(0., self.recent_gas - 0.01)
         };
+        self.speeds_known |= input.long_time != 0 && input.car.can_valid;
         let plan = &input.longitudinal;
         let (acceleration, speed, stop) = longitudinal_targets(
             parallax,
@@ -175,6 +166,12 @@ impl Longitudinal {
             plan.speed,
             plan.stop,
         );
+        // No plan yet: a car that brakes goes on braking as it does.
+        let acceleration = if active && input.long_time == 0 {
+            minimum(acceleration, input.car.accel)
+        } else {
+            acceleration
+        };
         let decel = parallax.filter(|action| decel_only(action));
         self.reads += 1;
         if self.reads >= 100 {
@@ -216,7 +213,11 @@ impl Longitudinal {
                 if relief == 0. {
                     self.correction = 0.;
                 }
-                let error = if config.brand == "toyota" {
+                // Not off: that makes the planner start over, and a car that brakes then brakes
+                // less for seconds.
+                let error = if !self.speeds_known {
+                    0.
+                } else if config.brand == "toyota" {
                     acceleration - input.car.accel
                 } else {
                     speed - input.car.speed
@@ -258,6 +259,15 @@ impl Longitudinal {
         let accel = limit_accel(output - self.parallax_trim, limits, &mut self.last);
         Ok([accel, acceleration, plan.jerk])
     }
+}
+/// joongyu01/carrot-wip-dev controlsd.py: the Hyundai camera SCC drops our
+/// accel under a held paddle (ACCMode 0) while the car brakes on regen
+/// (carState.paddlePause). The controller runs as off then, like a gas
+/// override: longControlState off also resets the planner, so on release
+/// the plan restarts from the real speed instead of a stale target (IONIQ 9
+/// 11-16: vTarget 2 m/s above vEgo, a +1.53 m/s2 surge).
+pub fn active(long_active: bool, car: &crate::inputs::CarState) -> bool {
+    long_active && !car.paddle_pause
 }
 
 /// carrot-wip bb2e1232b. On re-entry the reset plan can still contain the
@@ -390,18 +400,49 @@ mod tests {
     }
 
     #[test]
-    fn a_restarted_controller_waits_for_the_first_plan_and_the_first_speed() {
-        let car_first = [(true, 0, false), (true, 1, true)];
-        let plan_first = [(false, 1, false), (true, 1, true)];
+    fn a_restarted_controller_follows_the_plan_alone_until_it_knows_both_speeds() {
+        let config = Config {
+            starting_state: true,
+            start_accel: 1.,
+            ..hyundai()
+        };
+        // (a plan has come, CAN valid, speed) -> command
+        let car_first = [(false, true, 21., -1.), (true, true, 21., -2.5)];
+        let plan_first = [(true, false, 0., -1.5), (true, true, 21., -2.5)];
         for order in [car_first, plan_first] {
-            let mut loc = Longitudinal::new(&hyundai(), &mut NoParams).unwrap();
-            // Later gaps change nothing.
-            for (can_valid, long_time, on) in order.into_iter().chain([(false, 1, true)]) {
+            let mut loc = Longitudinal::new(&config, &mut NoParams).unwrap();
+            // The last one: a later gap changes nothing.
+            for (plan, valid, speed, expected) in
+                order.into_iter().chain([(true, false, 21., -2.5)])
+            {
                 let mut input = Inputs::default();
-                (input.car.can_valid, input.long_time) = (can_valid, long_time);
-                assert_eq!(loc.active(true, &input), on);
+                if plan {
+                    input.long_time = 1;
+                    (input.longitudinal.speed, input.longitudinal.acceleration) = (20., -1.5);
+                }
+                (input.car.can_valid, input.car.speed) = (valid, speed);
+                input.car.accel = if valid { -1. } else { 0. };
+                let [accel, ..] = loc
+                    .update(&config, &mut NoParams, true, &input, [-3.5, 2.], None, None)
+                    .unwrap();
+                assert_eq!((accel, loc.state), (expected, State::Pid));
             }
         }
+        let mut input = Inputs::default();
+        input.car.accel = -1.;
+        let mut loc = Longitudinal::new(&config, &mut NoParams).unwrap();
+        let off = loc
+            .update(
+                &config,
+                &mut NoParams,
+                false,
+                &input,
+                [-3.5, 2.],
+                None,
+                None,
+            )
+            .unwrap();
+        assert_eq!(off, [0.; 3], "nor a target while off");
     }
 
     #[test]
@@ -415,7 +456,7 @@ mod tests {
         (input.car.can_valid, input.long_time) = (true, 1);
         // One controlsd frame with CC.longActive set.
         let mut frame = |loc: &mut Longitudinal, input: &Inputs| {
-            let on = loc.active(true, input);
+            let on = active(true, &input.car);
             if !on {
                 loc.reset();
             }
@@ -430,7 +471,7 @@ mod tests {
         input.car.paddle_pause = false;
         assert!(frame(&mut loc, &input) > 0.);
         assert_eq!(loc.state, State::Pid);
-        assert!(!loc.active(false, &input), "never on without longActive");
+        assert!(!active(false, &input.car), "never on without longActive");
     }
 
     fn near_lead(speed: f64, target: f64, closing: f64) -> Inputs {
@@ -438,6 +479,7 @@ mod tests {
         input.car.speed = speed;
         input.longitudinal.speed = speed;
         input.longitudinal.acceleration = target;
+        input.long_time = 1;
         input.radar.lead.status = true;
         input.radar.lead.radar = true;
         input.radar.lead.distance = 5.5;
@@ -648,6 +690,7 @@ mod tests {
             input.car.speed = 14.;
             input.longitudinal.speed = 14.;
             input.longitudinal.acceleration = 0.2;
+            input.long_time = 1;
             let mut action = Parallax {
                 mode: 1,
                 acceleration: request,
@@ -681,6 +724,7 @@ mod tests {
         input.longitudinal.cruise_source = true;
         input.longitudinal.coast_target = 20.;
         input.longitudinal.coast_percent = 10;
+        input.long_time = 1;
         let mut loc = Longitudinal::new(&hyundai(), &mut NoParams).unwrap();
         for _ in 0..300 {
             step(&mut loc, &input, None);
