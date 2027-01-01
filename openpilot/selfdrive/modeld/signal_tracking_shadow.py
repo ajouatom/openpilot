@@ -88,6 +88,39 @@ def result_fields(result, age_ms):
           'reason': result['reason'] if fresh else 'stale_result', 'control_permission': False}
 
 
+def parked_inactive(sm, now):
+  # A stop in D (including a red light) must keep full observation history.
+  for topic, age in (('carState', .10), ('selfdriveState', .25)):
+    if not (sm.seen[topic] and sm.valid[topic] and 0 <= now - sm.logMonoTime[topic] / 1e9 <= age):
+      return False
+  car, drive = sm['carState'], sm['selfdriveState']
+  return (car.canValid and not car.canTimeout and car.gearShifter == 'park' and car.standstill
+          and abs(car.vEgo) < .1 and not car.brakePressed and not car.gasPressed
+          and not drive.enabled and not drive.active)
+
+
+class ParkPause:
+  """Check every road frame, including during rest. Never wait for a timer to wake."""
+  def __init__(self, sm):
+    self.sm = sm
+    self.since = None
+
+  def update(self):
+    self.sm.update(0)
+    now = time.monotonic()
+    if not parked_inactive(self.sm, now):
+      self.since = None
+      return False
+    if self.since is None:
+      self.since = now
+    return now - self.since >= 1.
+
+
+def park_pause():
+  from openpilot.cereal import messaging
+  return ParkPause(messaging.SubMaster(['carState', 'selfdriveState']))
+
+
 def run(directory=DIRECTORY, duration=None, comparison_override=None):
   import fcntl
   directory = Path(directory)
@@ -134,6 +167,13 @@ def run(directory=DIRECTORY, duration=None, comparison_override=None):
                    stream='road', supported_sizes=[REFERENCE_SIZE, C3_SIZE], control_permission=False,
                    assist_transport=not comparison, daytime_comparison=comparison, revalidated=revalidated,
                    single_tracker=single, verified_lamps=single)
+    park = None
+    if single:
+      try:
+        park = park_pause()
+      except Exception:
+        cloudlog.event('signalParkPauseUnavailable')
+    paused = False
     previous_id = previous_size = None
     last_file = 0.
     while (requested(directory) and tracking_requested(directory) and comparison_requested(directory) == comparison_selection
@@ -168,6 +208,34 @@ def run(directory=DIRECTORY, duration=None, comparison_override=None):
                        reason='stale_input', input_age_ms=input_age)
         time.sleep(.05)
         continue
+      try:
+        resting = park is not None and park.update()
+      except Exception:
+        # Lose only the optional idle optimization on a messaging failure.
+        park, resting = None, False
+        cloudlog.event('signalParkPauseUnavailable')
+      if resting:
+        if not paused:
+          # End this tracking session explicitly. A quick shift out of P must
+          # never see pre-pause color, template or brake-lamp history.
+          tracker, daytime_tracker, session_id = new_tracker()
+          empty = dict(tracks=[], session=session_id, frame_id=frame_id, timestamp_eof=eof, source_size=size)
+          try:
+            if size == REFERENCE_SIZE:
+              publish_start_observation(empty, directory)
+              publish_prepare_observation(empty, directory)
+            if display_requested(directory / 'display_enabled'):
+              publish_display(empty)
+          except (OSError, ValueError):
+            cloudlog.exception('signalParkClearFailed')
+          cloudlog.event('signalParkPaused', frame_id=frame_id)
+          paused = True
+        continue
+      if paused:
+        gap = None
+        last_file = 0.
+        paused = False
+        cloudlog.event('signalParkResumed', frame_id=frame_id)
       rgb = copy_nv12_rgb(frame)
       if int(frame.frame_id) != frame_id:
         tracker, daytime_tracker, session_id = new_tracker()

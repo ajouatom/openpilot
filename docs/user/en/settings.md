@@ -553,6 +553,8 @@ Other:
 
 `SignalAssistMode` defaults to `0`, which disables signal assistance. With a 1344×760 road camera, mode `1` enables recognition, display, alerts and the stopped-red departure veto. Mode `2` also enables moving-red preparation.
 
+With signal assistance enabled, traffic light and lead brake light processing pauses after one second at rest in Park with driving assistance off and both pedals released. Pressing either pedal or shifting out of Park resumes processing. Observation continues when stopped in Drive.
+
 **On comma 3 and 3X devices with a 1928×1208 road camera, modes 1 and 2 only analyze the video and display signal colors.** These observations cannot hold the vehicle or request deceleration. Check the actual light for your lane before proceeding.
 
 [Model Speed Deceleration Assist](speed-deceleration.md#model-v-signal-decel) (`ModelVSignalDecel`) is a separate, default-off switch for closed-course trials on any vehicle with openpilot longitudinal control. With Signal Assist 2 and traffic light detection enabled, it can help slow for up to three seconds when red-light evidence and a predicted slowdown coincide on a bend. It stays on across drives until you turn it off. Switch it off before entering public roads. It can slow unnecessarily or miss a light. Brake whenever needed.

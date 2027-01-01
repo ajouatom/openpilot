@@ -210,4 +210,33 @@ class TestDayProposals(unittest.TestCase):
           self.assertAlmostEqual(small_percentile(a, percentile), float(np.percentile(a, percentile)), places=12)
 
 
+class TestSignalProcessing(unittest.TestCase):
+  def test_sparse_and_dense_component_labels(self):
+    from signal_tracker import _lamp_components
+    rng = np.random.default_rng(1234)
+    for shape in [(335, 739), (380, 1098), (1, 7), (521, 833)]:
+      for density in (.0, .003, .15, .6, 1.):
+        mask = (rng.random(shape) < density).astype(np.uint8)
+        actual = _lamp_components(mask)
+        expected = cv2.connectedComponentsWithStats(mask, connectivity=8, ltype=cv2.CV_32S)
+        self.assertEqual(actual[0], expected[0])
+        np.testing.assert_array_equal(actual[1], expected[1])
+        for a, b in zip(actual[2:], expected[2:], strict=True):
+          np.testing.assert_array_equal(a[1:], b[1:])
+
+  def test_geometry_cache_never_reuses_pixels(self):
+    from signal_tracker import lamp_evidence
+    patch = np.zeros((20, 80, 3), np.uint8)
+    box = [0, 0, 80, 20]
+    for color, x, expected in [((255, 0, 0), 10, 'red'), ((0, 255, 0), 70, 'green'), ((0, 0, 0), 10, 'unknown')]:
+      patch.fill(0)
+      patch[6:14, x-4:x+4] = color
+      state, strength, evidence = lamp_evidence(patch, box)
+      self.assertEqual(state, expected)
+      self.assertIn('left_brightness', evidence)
+      proposal = lamp_evidence(patch, box, require_color=True)
+      self.assertEqual(proposal[:2], (state, strength))
+      self.assertEqual(proposal[2], evidence if state != 'unknown' else {})
+
+
 if __name__=='__main__':unittest.main()
