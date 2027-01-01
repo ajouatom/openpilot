@@ -156,14 +156,34 @@ impl Logger {
                 ),
             );
         }
-        let mut routes = params
-            .get("AthenadRecentlyViewedRoutes")?
-            .unwrap_or_default();
-        routes.push(b',');
-        routes.extend_from_slice(self.route.as_bytes());
-        params.put("AthenadRecentlyViewedRoutes", &routes)?;
+        let key = "AthenadRecentlyViewedRoutes";
+        optional(
+            key,
+            params.get(key).and_then(|routes| {
+                let mut routes = routes.unwrap_or_default();
+                routes.push(b',');
+                routes.extend_from_slice(self.route.as_bytes());
+                params.put(key, &routes)
+            }),
+        );
         self.preserved = Some(self.part);
         Ok(())
+    }
+
+    pub fn announce(&self, params: &Params) {
+        let key = "CurrentRoute";
+        optional(key, params.put(key, self.route.as_bytes()));
+    }
+}
+
+/// These values only tell others about the recording, which goes on without them.
+fn optional(key: &str, result: Result<(), openpilot_params::Error>) {
+    if let Err(error) = result {
+        diagnostics::emit(
+            log_site!(),
+            Level::Warning,
+            format!("{key} not saved: {error}"),
+        );
     }
 }
 
@@ -196,4 +216,37 @@ pub fn identifier(params: &Params, key: &str) -> Result<String, Error> {
     getrandom::fill(&mut random)?;
     let suffix: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
     Ok(format!("{counter:08x}--{suffix}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_recording_goes_on_without_the_route_name_or_the_bookmark_list() {
+        for blocked in ["CurrentRoute", "AthenadRecentlyViewedRoutes"] {
+            let root = tempfile::tempdir().unwrap();
+            let params = Params::open(&root.path().join("params"), "d").unwrap();
+            // A directory can be neither read nor replaced, also by root.
+            fs::create_dir(params.directory().join(blocked)).unwrap();
+            let mut logger = Logger::new(root.path(), "drive".into(), Vec::new());
+            logger.next(1).unwrap();
+            logger.announce(&params);
+            logger.preserve(&params).unwrap();
+            logger.write(b"after the bookmark", true).unwrap();
+            logger.close(0, 2).unwrap();
+            let log = File::open(root.path().join("drive--0/rlog.zst")).unwrap();
+            let log = zstd::stream::decode_all(log).unwrap();
+            assert!(log.windows(18).any(|part| part == b"after the bookmark"));
+            let saved = ["CurrentRoute", "AthenadRecentlyViewedRoutes"]
+                .map(|key| params.get(key).ok().flatten());
+            let expected = [Some(b"drive".to_vec()), Some(b",drive".to_vec())];
+            for (key, (saved, expected)) in ["CurrentRoute", "AthenadRecentlyViewedRoutes"]
+                .iter()
+                .zip(saved.into_iter().zip(expected))
+            {
+                assert_eq!(saved, (*key != blocked).then_some(expected).flatten());
+            }
+        }
+    }
 }
