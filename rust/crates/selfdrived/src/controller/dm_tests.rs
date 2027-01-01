@@ -712,7 +712,17 @@ fn steering_without_cruise_calls_the_driver_when_nothing_holds_the_wheel() {
 fn the_call_to_a_driver_whose_wheel_is_let_go_is_neither_hidden_nor_left_over() {
     use openpilot_cereal::log_capnp::selfdrive_state::AlertStatus;
     type Scene = fn(&mut Controller, car_state::Builder<'_>);
-    let scenes: [(Scene, &str); 5] = [
+    use log_capnp::onroad_event::EventName;
+    let scenes: [(Scene, &str); 7] = [
+        // BRAKE! stays on the screen.
+        (|c, _| c.events.add(EventName::Fcw, false), "fcw/permanent"),
+        (
+            |c, mut cs| {
+                c.events.add(EventName::Fcw, false);
+                cs.set_can_valid(false);
+            },
+            "fcw/permanent",
+        ),
         (
             |_, mut cs| cs.set_can_valid(false),
             "canError/immediateDisable",
