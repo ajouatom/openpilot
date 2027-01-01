@@ -155,5 +155,17 @@ mod tests {
         let result = reset(&mut params, &catalog, &history).unwrap();
         assert!(result.get("ok").truth());
         assert_eq!(store.get("AlwaysLateral").unwrap().unwrap(), b"1");
+
+        // A file that cannot be replaced is a failure, not a success.
+        let path = store.directory().join("AlwaysLateral");
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        // Params looks at a changed directory again after 10 ms.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let result = reset(&mut params, &catalog, &history).unwrap();
+        assert!(!result.get("ok").truth());
+        assert!(params
+            .put("AlwaysLateral", &Value::integer(1), None)
+            .is_err());
     }
 }
