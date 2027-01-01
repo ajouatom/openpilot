@@ -7,7 +7,7 @@ use openpilot_cereal::{car_capnp::car_state, log_capnp};
 use openpilot_messaging::state::State;
 
 /// Frames (1 s) without a modelV2. The longest pause in 110 h of drives was 0.56 s.
-const MODEL_SILENT: i64 = 100;
+pub(super) const MODEL_SILENT: i64 = 100;
 
 impl Controller {
     fn alert_snapshot(
@@ -134,6 +134,11 @@ impl Controller {
     ) -> Result<(), Error> {
         use crate::{callbacks::Context, events::CreateAlertError, state::EventType};
         self.refresh_runtime_settings()?;
+        if self.starts_without_model(cs, state, effects)? {
+            self.state_machine
+                .current_alert_types
+                .push(EventType::SoftDisable);
+        }
         let mut clear = Vec::new();
         if !self
             .state_machine
