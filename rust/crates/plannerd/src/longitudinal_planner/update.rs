@@ -248,6 +248,13 @@ impl LongitudinalPlanner {
                     && !car.brake_pressed
                     && !input.force_deceleration
                     && !self.should_stop,
+                moving_lead_enabled: self.vehicle.longitudinal_control
+                    && input.moving_lead_checks
+                    && !reset
+                    && !car.gas_pressed
+                    && !car.brake_pressed
+                    && !input.force_deceleration
+                    && !self.should_stop,
                 tesla_stop_distance,
                 rolling_relief,
                 assist,

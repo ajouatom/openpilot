@@ -235,7 +235,7 @@ impl LongitudinalMpc {
                     .map(|(i, _)| {
                         physical[i][0]
                             - self.x[i][0]
-                            - self.danger_factor
+                            - self.parameters[i][5]
                                 * trajectory::safe_distance(self.x[i][1], following, brake, stop)
                     });
                 self.predicted_danger_margin = trajectory::numpy_min_iter(margins);

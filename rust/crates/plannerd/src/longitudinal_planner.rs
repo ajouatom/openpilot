@@ -52,6 +52,9 @@ pub struct Input<'a> {
     pub long_active_checks: bool,
     /// No `leadsCutIn`, and radarState within 150 ms of carState.
     pub queue_radar_ok: bool,
+    /// `carControl.longActive`, all checks of carControl, carState and radarState, and
+    /// radarState within 150 ms of carState.
+    pub moving_lead_checks: bool,
     /// carState `logMonoTime`-domain now (boot time ns).
     pub boot_ns: u64,
 }
