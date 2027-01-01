@@ -126,6 +126,16 @@ fn camera(
         lifecycle.lagging = false;
         while !exit.load(Ordering::Relaxed) {
             let Some(frame) = client.receive_retained(Duration::from_millis(100))? else {
+                // camerad was started again: the buffers, the mappings and the
+                // frame numbers of the start are all of the one before. Leave,
+                // and the manager starts an encoderd for the new ones.
+                if !client.is_connected() && !exit.swap(true, Ordering::Relaxed) {
+                    platform::emit(
+                        log_site!(),
+                        Level::Warning,
+                        format!("encoder {}: camerad was replaced, restarting", info.thread),
+                    );
+                }
                 continue;
             };
             let extra = *frame.metadata();
