@@ -160,7 +160,12 @@ impl ClockSync {
             self.marker = marker;
         }
         if network || gps_epoch.is_some_and(|gps| (wall - gps).abs() < 10.0) {
-            self.offset = Some(wall - boot);
+            let offset = wall - boot;
+            // A corrected clock replaces a wrong saved time at once, not up to 5 minutes later.
+            if !self.offset.is_some_and(|old| (offset - old).abs() < 10.0) {
+                self.next_save = 0.0;
+            }
+            self.offset = Some(offset);
         }
         if !self
             .offset
@@ -217,6 +222,24 @@ mod sync_tests {
         assert!(!sync.update(WALL + 7201.0, 66.0, None));
         touch(&sync.network, 1_760_007_200);
         assert!(!sync.update(WALL + 7202.0, 67.0, None));
+    }
+
+    #[test]
+    fn a_wrong_future_time_is_replaced_as_soon_as_the_clock_is_corrected() {
+        let root = tempfile::tempdir().unwrap();
+        let mut sync = sync(root.path());
+        let bad = WALL + 1e8;
+        assert!(sync.update(bad, 30.0, Some(bad)));
+        assert_eq!(std::fs::read(&sync.saved).unwrap(), b"1860000000");
+        // The next fix is right, and the car is switched off right after.
+        assert!(sync.update(WALL + 10.0, 40.0, Some(WALL + 10.0)));
+        assert_eq!(std::fs::read(&sync.saved).unwrap(), b"1760000010");
+        // Bad again; the phone corrects the clock, which the network confirms later.
+        assert!(sync.update(bad, 50.0, Some(bad)));
+        assert!(!sync.update(WALL + 30.0, 60.0, None));
+        touch(&sync.network, 1_760_000_040);
+        assert!(sync.update(WALL + 40.0, 70.0, None));
+        assert_eq!(std::fs::read(&sync.saved).unwrap(), b"1760000040");
     }
 
     #[test]
