@@ -95,6 +95,7 @@ impl Controller {
             radar_warning: crate::radar_only_warning::Warning::default(),
             steering_notice: Default::default(),
             steering_apart: 0,
+            steering_refused: None,
             initialized: false,
             enabled: false,
             active: false,

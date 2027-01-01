@@ -373,6 +373,89 @@ fn brake_ends_when_its_sender_is_silent_and_never_before_its_two_seconds() {
     }
 }
 
+/// Two seconds of a car that refuses to steer from `from` to `to` (ticks), without cruise
+/// (or with it): the alert types in the order they come, and the ticks of the first one.
+fn refused(
+    lat_active: bool,
+    enabled: bool,
+    ticks: std::ops::Range<usize>,
+    event: E,
+) -> (Vec<String>, Option<usize>, usize) {
+    let (mut c, mut p, _, mut car) = fixture();
+    c.mode.simulation = true; // no GPS here
+    c.enabled = enabled;
+    let mut state = following_state(0., 0., 0., 0.);
+    let packet = |fill: &dyn Fn(log_capnp::event::Builder<'_>)| {
+        let mut message = capnp::message::Builder::new_default();
+        let mut event = message.init_root::<log_capnp::event::Builder<'_>>();
+        event.set_valid(true);
+        fill(event);
+        capnp::serialize::write_message_to_words(&message)
+    };
+    let model = packet(&|event| drop(event.init_model_v2()));
+    let output = packet(&|event| drop(event.init_car_output()));
+    let [idle, steering] =
+        [false, lat_active].map(|on| packet(&|event| event.init_car_control().set_lat_active(on)));
+    let (mut kinds, mut first, mut shown) = (Vec::<String>::new(), None, 0);
+    for tick in 0..1000 {
+        let fault = ticks.contains(&tick);
+        // controlsd answers one tick after the fault.
+        let control = if fault && tick > ticks.start {
+            &idle
+        } else {
+            &steering
+        };
+        state
+            .update(
+                3. + tick as f64 * 0.01,
+                &[model.clone(), output.clone(), control.clone()],
+            )
+            .unwrap();
+        car.get_root::<car_state::Builder<'_>>()
+            .unwrap()
+            .set_steer_fault_temporary(fault);
+        let cs = car.get_root_as_reader::<car_state::Reader<'_>>().unwrap();
+        c.events.clear();
+        c.motion_events(cs, &state, &mut p).unwrap();
+        if fault {
+            c.events.add(event, false);
+        }
+        // Must stay unheard, as before: it is not about the steering.
+        c.events.add(E::PreLaneChangeLeft, false);
+        c.update_alerts(cs, &state, &mut p).unwrap();
+        let alert = c.alerts.current();
+        if !alert.alert_type.is_empty() {
+            first.get_or_insert(tick);
+            shown += 1;
+            if kinds.last() != Some(&alert.alert_type) {
+                kinds.push(alert.alert_type.clone());
+            }
+        }
+    }
+    (kinds, first, shown)
+}
+
+#[test]
+fn steering_without_cruise_says_once_that_the_car_refuses_it() {
+    let (loud, small) = (E::SteerTempUnavailable, E::SteerTempUnavailableSilent);
+    for (event, kind, tick, time) in [
+        (loud, "steerTempUnavailable/softDisable", 111, 400),
+        (small, "steerTempUnavailableSilent/warning", 112, 180),
+    ] {
+        // A short refusal is over before it matters; a long one is said once.
+        assert_eq!(refused(true, false, 100..tick, event), (vec![], None, 0));
+        for long in [tick + 1, 700] {
+            let (kinds, first, shown) = refused(true, false, 100..long, event);
+            assert_eq!((kinds, first), (vec![kind.to_owned()], Some(tick)));
+            assert!(shown.abs_diff(time) <= 1, "{shown}");
+        }
+        // Nothing steered, or cruise speaks for itself.
+        for (lat_active, enabled) in [(false, false), (true, true)] {
+            assert_eq!(refused(lat_active, enabled, 100..700, event).0.len(), 0);
+        }
+    }
+}
+
 fn following_state(request: f32, output: f32, wanted: f32, actual: f32) -> State {
     let names = [
         "modelV2",

@@ -132,6 +132,13 @@ impl Controller {
         if cs.get_steering_pressed() {
             self.last_steering_pressed_frame = state.frame();
         }
+        self.steering_refused = if cs.get_steer_fault_temporary() {
+            self.steering_refused
+                .filter(|_| !self.enabled)
+                .map(|ticks| ticks.saturating_add(1))
+        } else {
+            views.control()?.get_lat_active().then_some(0)
+        };
         let recent = (state.frame() - self.last_steering_pressed_frame) as f64 * 0.01 < 2.0;
         let controls = views.controls()?;
         let (active, saturated) = lateral_flags(controls)?;
