@@ -1548,7 +1548,7 @@
       "default": 10,
       "unit": 10,
       "detail_parent": "StopDistanceCarrot",
-      "cars": ["long", "plan"]
+      "cars": ["long", "pcm"]
     },
     {
       "group": "감속제어",
@@ -5030,7 +5030,7 @@
       "max": 3,
       "default": 0,
       "unit": 1,
-      "cars": ["long", "plan"]
+      "cars": ["long", "pcm"]
     },
     {
       "group": "차량간격",
@@ -5048,7 +5048,7 @@
       "default": 5,
       "unit": 1,
       "detail_parent": "StopGoLongAssist",
-      "cars": ["long", "plan"]
+      "cars": ["long", "pcm"]
     },
     {
       "group": "차량간격",
@@ -5066,7 +5066,7 @@
       "default": 5,
       "unit": 1,
       "detail_parent": "StopGoLongAssist",
-      "cars": ["long", "plan"]
+      "cars": ["long", "pcm"]
     },
     {
       "group": "감속제어",

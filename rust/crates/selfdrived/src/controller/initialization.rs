@@ -122,6 +122,7 @@ impl Controller {
             system_ready_since: None,
             model_startup_complete: false,
             model_starting_current: false,
+            model_silence_told: false,
             car_state_time_s: 0.,
             big_model_loading: false,
             big_model_active: false,

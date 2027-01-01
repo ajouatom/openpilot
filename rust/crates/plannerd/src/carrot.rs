@@ -1268,10 +1268,10 @@ mod stop_release_tests {
 
     #[test]
     fn the_pedal_that_passes_a_line_says_nothing_about_the_next_one() {
-        // The first red 50 m ahead at 43 km/h; the line is read 2 m too far.
+        // The first red 50 m ahead at 43 km/h; the line is read 1 m too far.
         for next in [90., 110., 150.] {
             let mut road = Road::passing(12., &[50., next], 24.);
-            assert_eq!(road.stops_at(), Some(52.), "{next}");
+            assert_eq!(road.stops_at(), Some(51.), "{next}");
             // The pedal is let go only after the line.
             let mut road = Road::passing(12., &[50., next], 60.);
             assert_eq!(road.stops_at(), Some(61.), "{next}");
@@ -1279,7 +1279,7 @@ mod stop_release_tests {
             let mut road = Road::passing(12., &[50., next], 24.);
             road.frame(true, false);
             road.frame(true, true);
-            assert_eq!(road.stops_at(), Some(52.), "{next}");
+            assert_eq!(road.stops_at(), Some(51.), "{next}");
         }
         // The same line read again 20 m farther on, twice: the car does not stop beyond it.
         let mut road = Road::passing(12., &[50.], 12.);
@@ -1298,7 +1298,7 @@ mod stop_release_tests {
         // One that jumps on before the car is there may be the same.
         let mut road = Road::passing(12., &[50.], 24.);
         road.lines = vec![110.];
-        assert_eq!(road.stops_at(), Some(52.));
+        assert_eq!(road.stops_at(), Some(51.));
         // A stop taken up again before the line, and passed with two presses: 10 s.
         let mut road = Road::passing(6., &[80., 140.], 8.);
         let place = road.stops_at().unwrap();
@@ -1308,6 +1308,81 @@ mod stop_release_tests {
         }
         let ten = 200. * 0.3;
         assert!(road.stops_at().unwrap() > place + ten - 1.);
+    }
+
+    /// 01-01 review; route 77 at 1698 s: the average read 100 m for a line 54 m ahead.
+    #[test]
+    fn a_pedal_just_after_the_red_begins_writes_down_the_line_and_not_the_way_on() {
+        // 45 km/h, a yellow 45 m before the line, the next red 60 m after it.
+        for after in [1, 2, 4, 6, 8, 10, 12, 20] {
+            let mut a = Approach::at(1, 12.5, [45., 0.], true);
+            a.red = false;
+            a.plan([131., 12.5]);
+            for _ in 0..60 {
+                a.frame(false, false);
+            }
+            assert_eq!(a.planner.x_state, XState::E2eCruise);
+            a.red = true;
+            a.car.engine_cruise_returns = true;
+            let mut road = Road {
+                a,
+                place: 0.,
+                lines: vec![45., 105.],
+            };
+            while !road.frame(false, false) {}
+            for _ in 1..after {
+                assert!(road.frame(false, false));
+            }
+            road.frame(false, true);
+            let line = road.a.planner.passed_line.unwrap() + road.place;
+            assert!((40. ..52.).contains(&line), "{after}: {line}");
+            for _ in 0..3 {
+                road.frame(false, true);
+            }
+            for _ in 0..12 {
+                road.frame(true, true);
+            }
+            let stop = road.stops_at().unwrap();
+            // Past the first line, and early enough for the second one.
+            assert!((45. ..65.).contains(&stop), "{after}: {stop}");
+        }
+    }
+
+    /// While the red is not read the lines stand still, and on the drives the nearer one is
+    /// then too near.
+    #[test]
+    fn a_pedal_while_the_red_is_not_read_keeps_the_average() {
+        let mut a = Approach::at(1, 12., [60., 0.], false);
+        a.plan([40., 12.]);
+        while a.planner.traffic_state == TrafficState::Red {
+            assert!(a.frame(false, false));
+        }
+        let average = a.planner.x_stop;
+        assert!(average > 45. && a.planner.stop_filter.median().unwrap() < 41.);
+        a.frame(false, true);
+        assert_eq!(a.planner.passed_line, Some(average - 0.6));
+    }
+
+    /// The pictures come back after a gap, the red is not read on the first one, and the
+    /// radar's second step on it reads it while the pedal goes down.
+    #[test]
+    fn a_pedal_right_after_a_gap_of_the_model_does_not_end_the_planner() {
+        let mut a = Approach::at(1, 12., [60., 0.], false);
+        assert!(a.frame(false, false));
+        a.planner.interrupt_model();
+        // To the side it is a turn, unless the camera sees a red at the end of it.
+        a.model.position.y = vec![6.; 33];
+        assert!(a.frame(false, false));
+        assert_ne!(a.planner.traffic_state, TrafficState::Red);
+        assert!(a.planner.stop_filter.median().is_err());
+        a.planner.frames_since_camera_red = 0;
+        a.car.gas_pressed = true;
+        let radar = Radar::default();
+        let mut input = observation(&a.car, &a.model, &radar);
+        (input.model_ns, input.radar_ns) = (a.stamp, a.stamp);
+        input.mode_checks = true;
+        step(&mut a.planner, &input).unwrap();
+        assert_eq!(a.planner.passed_line, Some(a.planner.x_stop));
     }
 
     #[test]

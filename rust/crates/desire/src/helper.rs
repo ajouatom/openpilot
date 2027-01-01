@@ -629,6 +629,7 @@ impl DesireHelper {
             } else if !self.tesla.lane_completed
                 && self.atc_active != 2
                 && !self.blinker_ignore
+                && !self.atc_silent
                 && matches!(self.atc_type.as_str(), "atc left" | "atc right")
                 && matches!(nav.x_turn_info, 1 | 2)
                 && 0. < nav.x_dist_to_turn
@@ -4023,6 +4024,22 @@ mod lane_tests {
         near.lateral_active = true;
         run(&mut helper, &near, 60);
         assert_eq!((helper.desire, helper.auto_turn_signal), (0, 0));
+    }
+
+    #[test]
+    fn a_silent_navigation_asks_no_tesla_for_a_lamp() {
+        for (kind, info) in [("atc left", 1), ("atc right", 2)] {
+            let mut helper = DesireHelper::new(false, None).with_tesla(true, 1);
+            let mut far = input(50., kind, false);
+            far.navigation.x_dist_to_turn = 130.;
+            far.navigation.x_turn_info = info;
+            run(&mut helper, &far, 3);
+            assert_eq!(helper.tesla.signal_direction, info as u8, "{kind}");
+            far.indicator.navigation_stale = true;
+            run(&mut helper, &far, 3);
+            assert_eq!(helper.tesla.signal_direction, 0, "{kind}");
+            assert_eq!(helper.tesla.signal_request_id, 0, "{kind}");
+        }
     }
 
     /// The left lever latched, its lamp on.

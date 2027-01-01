@@ -13,7 +13,8 @@ use openpilot_messaging::state::Options;
 use openpilot_msgq::VisionStream;
 
 #[derive(Default)]
-struct Params {
+pub(in crate::controller) struct Params {
+    pub(in crate::controller) always_lateral: bool,
     now: f64,
     writes: Vec<(String, bool)>,
     removed: Vec<String>,
@@ -34,8 +35,8 @@ impl AlertParams for Params {
 }
 impl CarSpecificParams for Params {
     type Error = callbacks::Error;
-    fn get_bool(&mut self, _: &str) -> Result<bool, Self::Error> {
-        Ok(false)
+    fn get_bool(&mut self, key: &str) -> Result<bool, Self::Error> {
+        Ok(key == "AlwaysLateral" && self.always_lateral)
     }
     fn put_bool(&mut self, key: &str, value: bool) -> Result<(), Self::Error> {
         self.writes.push((key.into(), value));
@@ -93,7 +94,7 @@ impl Effects for Params {
         Ok(vec![])
     }
 }
-fn fixture() -> (Controller, Params, State) {
+pub(in crate::controller) fn fixture() -> (Controller, Params, State) {
     let mut cp = capnp::message::Builder::new_default();
     cp.init_root::<car_params::Builder>();
     let config = Config::read(cp.get_root_as_reader().unwrap()).unwrap();

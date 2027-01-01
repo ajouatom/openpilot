@@ -271,4 +271,4 @@ impl Controller {
 
 #[cfg(test)]
 #[path = "dm_tests.rs"]
-mod dm_tests;
+pub(super) mod dm_tests;
