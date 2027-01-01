@@ -55,6 +55,17 @@ impl Vehicle for Interface {
             Vec::new()
         }
     }
+    fn sync_speed(
+        &mut self,
+        state: car_state::Builder<'_>,
+        press: Option<crate::brands::tesla::speed_sync::Press>,
+        now_ns: u64,
+    ) -> Result<(), Error> {
+        if let Self::Tesla(vehicle) = self {
+            vehicle.sync_speed(state, press, now_ns)?;
+        }
+        Ok(())
+    }
     fn stock_adopt_kph(&self) -> f64 {
         if let Self::Hyundai(vehicle) = self {
             vehicle.state.stock_adopt.kph

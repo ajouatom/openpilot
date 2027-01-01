@@ -161,6 +161,7 @@
                 "TeslaModelDesireSignals",
                 "TeslaModelPathSignals",
                 "TeslaAutoSpeedLimit",
+                "TeslaSpeedSync",
                 "TeslaDashSpeed"
               ]
             }
@@ -2575,6 +2576,26 @@
       "cgroup": "启动设置",
       "ctitle": "特斯拉自动滚轮调速",
       "cdescr": "按车辆限速逐档调整巡航车速。手动滚轮操作时暂停。\n需额外 CAN 和试验版纵向控制。需完全重启。未经实车验证。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle",
+      "risk": "high",
+      "cars": ["tesla"]
+    },
+    {
+      "group": "시작",
+      "name": "TeslaSpeedSync",
+      "title": "Tesla 크루즈 속도 동기화",
+      "descr": "링 RES/SET으로 순정 설정속도 조절. 짧게 1단위, 길게 다음 5단위 요청. 수동 입력 우선. DAS 자동 휠과 자체·음성 속도 설정을 대체함.\nModel 3/Y 차량 CAN, alpha 종제어, 재시작 필요.",
+      "egroup": "START",
+      "etitle": "Tesla Cruise Speed Sync",
+      "edescr": "Model 3/Y with Vehicle CAN and alpha longitudinal. Ring RES/SET requests one unit or the next five-unit mark while engaged. Manual input wins. Native feedback replaces DAS wheel and local/voice speed selection. Restart required.",
+      "cgroup": "启动设置",
+      "ctitle": "特斯拉巡航车速双向同步",
+      "cdescr": "Model 3/Y 需车身 CAN 和 alpha 纵向控制。巡航中指环 RES/SET 短按调一格、长按请求下一个 5 的整数档。以原车反馈为准，手拨优先，取代 DAS 自动滚轮及软件、语音设速。需重启。",
+      "related": ["TeslaAutoSpeedLimit", "TeslaDashSpeed"],
       "min": 0,
       "max": 1,
       "default": 0,

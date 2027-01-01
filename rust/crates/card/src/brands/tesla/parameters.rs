@@ -65,7 +65,15 @@ pub fn parameters(input: ParamsInput<'_>) -> Result<Message, Error> {
         if supported && input.settings.get_bool("TeslaDashSpeed")? {
             flags |= super::DASH_SPEED;
         }
-        if vehicle && input.settings.get_bool("TeslaAutoSpeedLimit")? {
+        // Only one may move the car's set speed: with both switched on it is the ring.
+        if supported
+            && size(fp, 1, 0x3df) == Some(8)
+            && size(fp, 1, 0x3c2) == Some(8)
+            && input.settings.get_bool("TeslaSpeedSync")?
+        {
+            flags |= super::SPEED_SYNC;
+            safety |= super::SAFETY_SPEED_SYNC;
+        } else if vehicle && input.settings.get_bool("TeslaAutoSpeedLimit")? {
             flags |= AUTO_SPEED_LIMIT;
             safety |= 4;
         }
@@ -181,4 +189,37 @@ mod tests {
             let safety = cp.get_safety_configs().unwrap().get(0).get_safety_param();
             assert_eq!(safety, u16::from(alpha_long) | if wheel { 4 } else { 0 });
         }
-    }}
+    }
+    /// carrot interface.py: both switches on, and only the ring moves the set speed.
+    #[test]
+    fn the_ring_goes_before_the_automatic_wheel_where_the_wheel_is_on_the_bus() {
+        use crate::brands::tesla::{speed_sync::selected, DASH_SPEED, SPEED_SYNC};
+        let temp = tempfile::tempdir().unwrap();
+        let settings = Params::open(temp.path(), "d").unwrap();
+        for key in ["TeslaSpeedSync", "TeslaAutoSpeedLimit", "TeslaDashSpeed"] {
+            settings.put_bool(key, true).unwrap();
+        }
+        let both = vec![(0x3df, 8), (0x3c2, 8)];
+        for (bus, alpha_long, flags, safety) in [
+            (both.clone(), true, SPEED_SYNC | DASH_SPEED, 1 | 32),
+            (vec![(0x3df, 8)], true, AUTO_SPEED_LIMIT | DASH_SPEED, 1 | 4),
+            (Vec::new(), true, DASH_SPEED, 1),
+            (both, false, 0, 0),
+        ] {
+            let message = parameters(ParamsInput {
+                candidate: "TESLA_MODEL_Y",
+                fingerprints: &[(1, bus)],
+                firmware: &[],
+                alpha_long,
+                settings: &settings,
+            })
+            .unwrap();
+            let cp = message.get_root_as_reader::<car_params::Reader>().unwrap();
+            let mask = SPEED_SYNC | DASH_SPEED | AUTO_SPEED_LIMIT;
+            assert_eq!(cp.get_flags() & mask, flags);
+            let config = cp.get_safety_configs().unwrap().get(0);
+            assert_eq!(config.get_safety_param(), safety);
+            assert_eq!(selected(cp), flags & SPEED_SYNC != 0);
+        }
+    }
+}

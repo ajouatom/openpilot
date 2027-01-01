@@ -113,6 +113,7 @@ impl Card {
             )?;
         }
         tail.project(state.reborrow())?;
+        vehicle.sync_speed(state.reborrow(), tail.take_speed_press(), subscribed)?;
         // DM counts the same edges using the published timestamp. Two clock
         // reads could disagree at the 500 ms boundary.
         let state_time = publication::event_time(io)?;

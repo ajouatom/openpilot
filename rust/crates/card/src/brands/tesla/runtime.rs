@@ -1,4 +1,9 @@
-use super::{controller::Controller, state::State, Error};
+use super::{
+    controller::Controller,
+    speed_sync::{self, Press},
+    state::State,
+    Error,
+};
 use crate::{
     core::{ApplyInput, ApplyOutput, Message, VehicleLog},
     firmware_query::StartupIo,
@@ -24,6 +29,9 @@ pub struct Tesla {
     /// Tesla-only lamp observations (carrot `TeslaLaneSignals`).
     pub lane_signals: super::lane_signals::LaneSignals,
     urgent: Vec<openpilot_can::Frame>,
+    /// With `TeslaSpeedSync` on: whether it can work, shown for the first 8 s.
+    sync_info: Option<&'static str>,
+    sync_start: u64,
 }
 
 /// carrot `TeslaTurnSignals.from_car_params`.
@@ -143,6 +151,23 @@ impl Tesla {
         )?;
         let controller = Controller::new(cp, &state, &setup.settings)?;
         let settings = setup.settings.clone();
+        // card makes this car passive after this, with the same switch.
+        let active =
+            settings.get_bool("OpenpilotEnabledToggle").unwrap_or(false) && !cp.get_dashcam_only();
+        let vehicle_bus = cp.get_flags() & super::HAS_VEHICLE_BUS != 0;
+        let longitudinal = cp.get_openpilot_longitudinal_control();
+        let sync_info = settings
+            .get_bool("TeslaSpeedSync")
+            .unwrap_or(false)
+            .then_some(if !vehicle_bus {
+                "Vehicle CAN missing"
+            } else if !longitudinal {
+                "Alpha Long required"
+            } else if active && speed_sync::selected(cp) {
+                "Vehicle CAN + Long configured"
+            } else {
+                "CAN profile/control unavailable"
+            });
         let turn_signals = turn_signals(
             cp,
             setup
@@ -164,9 +189,14 @@ impl Tesla {
             turn_signals,
             lane_signals,
             urgent: Vec::new(),
+            sync_info,
+            sync_start: 0,
         })
     }
     pub fn update(&mut self, packets: &[Packet], now: u64) -> Result<Message, Error> {
+        if let Some(sync) = &mut self.controller.speed_sync {
+            sync.observe(packets);
+        }
         let mut message = self.state.update(packets, now)?;
         let car = signal_car(message.get_root_as_reader::<car_state::Reader<'_>>()?);
         let signals = &mut self.turn_signals;
@@ -282,6 +312,37 @@ impl Tesla {
     /// What has to go out in this cycle whatever the controls do.
     pub fn take_urgent(&mut self) -> Vec<openpilot_can::Frame> {
         std::mem::take(&mut self.urgent)
+    }
+    /// Hands a press of the ring to the synchronizer, whose status leads `logCarrot`.
+    pub fn sync_speed(
+        &mut self,
+        mut cs: car_state::Builder<'_>,
+        press: Option<Press>,
+        now: u64,
+    ) -> Result<(), Error> {
+        let Some(info) = self.sync_info else {
+            return Ok(());
+        };
+        if self.sync_start == 0 {
+            self.sync_start = now;
+        }
+        let sync = self.controller.speed_sync.as_mut();
+        let status = sync.and_then(|sync| {
+            if let Some(press) = press {
+                sync.submit(&press, now as i64);
+            }
+            let fresh = (0..3_000_000_000).contains(&(now as i64 - sync.status_ns));
+            (!sync.status.is_empty() && fresh).then_some(sync.status.as_str())
+        });
+        let starts = now
+            .checked_sub(self.sync_start)
+            .is_some_and(|age| age < 8_000_000_000);
+        if let Some(status) = status.or(starts.then_some(info)) {
+            let log = cs.reborrow_as_reader().get_log_carrot()?.to_str()?;
+            let log = format!("Tesla sync: {status}  {log}");
+            cs.set_log_carrot(log.trim_end());
+        }
+        Ok(())
     }
     pub fn commit_state(&mut self, state: car_state::Reader<'_>) -> Result<(), Error> {
         crate::core::replace_root(&mut self.state.out, state)?;
@@ -403,5 +464,39 @@ mod tests {
             cancels.first().is_some_and(|c| c.0 <= 25 && c.1 == 3),
             "{cancels:?}"
         );
+    }
+
+    #[test]
+    fn the_status_line_leads_with_the_speed_sync_for_as_long_as_it_says_something() {
+        let (_temp, mut vehicle) = car(&[("TeslaSpeedSync", "1")]);
+        let press = Press {
+            ticks: 1,
+            active: true,
+            metric: true,
+            minimum: 30.,
+            maximum: 140.,
+        };
+        let mut log = |after: u64, press: Option<Press>| {
+            let mut message = Message::new_default();
+            let mut cs = message.init_root::<car_state::Builder<'_>>();
+            cs.set_log_carrot("log");
+            vehicle
+                .sync_speed(cs.reborrow(), press, N + after * MS)
+                .unwrap();
+            let log = cs.into_reader().get_log_carrot().unwrap();
+            log.to_str().unwrap().to_owned()
+        };
+        assert_eq!(
+            log(0, None),
+            "Tesla sync: Vehicle CAN + Long configured  log"
+        );
+        assert_eq!(log(100, Some(press)), "Tesla sync: no fresh DI  log");
+        assert_eq!(log(3000, None), "Tesla sync: no fresh DI  log");
+        assert_eq!(log(9000, None), "log");
+        let (_temp, mut off) = car(&[]);
+        let mut message = Message::new_default();
+        let mut cs = message.init_root::<car_state::Builder<'_>>();
+        off.sync_speed(cs.reborrow(), None, N).unwrap();
+        assert!(!cs.has_log_carrot() && off.controller.speed_sync.is_none());
     }
 }

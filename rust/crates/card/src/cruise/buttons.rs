@@ -1,6 +1,6 @@
 use super::pedals::CancelTimer;
 use super::{CruiseCarrot, Number};
-use crate::core::Error;
+use crate::{brands::tesla::speed_sync::Press, core::Error};
 use openpilot_cereal::car_capnp::car_state::{self, button_event::Type as Button};
 
 const REMOTE_BUTTONS: [&str; 5] = [
@@ -363,6 +363,28 @@ impl CruiseCarrot {
         let mut remote = self.commands.read(idle, now);
         if self.commands.is_repeat && !enabled {
             remote = None;
+        }
+        if self.speed_sync {
+            let ticks = match remote.as_deref() {
+                Some("accelCruise") => 1,
+                Some("decelCruise") => -1,
+                Some("accelCruiseLong") => 5,
+                Some("decelCruiseLong") => -5,
+                _ => 0,
+            };
+            if ticks != 0 {
+                remote = None;
+                self.speed_press = Some(Press {
+                    ticks,
+                    active: enabled
+                        && self.long_active
+                        && self.assistant_speed_valid
+                        && cs.get_cruise_state()?.get_enabled(),
+                    metric: self.s.is_metric,
+                    minimum: self.s._cruise_speed_min.max(30.),
+                    maximum: self.s._cruise_speed_max,
+                });
+            }
         }
         // The lowest set speed, as at the end of update_at.
         let floor = if self.pcm_cruise { 30. } else { 0. };
