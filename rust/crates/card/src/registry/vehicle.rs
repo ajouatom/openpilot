@@ -29,6 +29,18 @@ impl Vehicle for Interface {
                 names.extend(alt.invalid_messages());
             }
             names
+        } else if let Self::Volkswagen(vehicle) = self {
+            let mut names = vehicle.state.pt.invalid_messages();
+            names.extend(vehicle.state.camera.invalid_messages());
+            names
+        } else if let Self::Tesla(vehicle) = self {
+            let state = &vehicle.state;
+            let mut names = state.party.invalid_messages();
+            names.extend(state.autopilot.invalid_messages());
+            for parser in state.vehicle.iter().chain(&state.body) {
+                names.extend(parser.invalid_messages());
+            }
+            names
         } else {
             Vec::new()
         }
@@ -187,6 +199,59 @@ impl Vehicle for Interface {
             Self::Gm(vehicle) => vehicle.set_soft_hold(active),
             Self::Honda(vehicle) => vehicle.set_soft_hold(active),
             Self::Volkswagen(vehicle) => vehicle.set_soft_hold(active),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        identification::{FingerprintSource, Identification},
+        registry,
+    };
+    use openpilot_params::Params;
+
+    /// The canError alert has to say which message a new car does not send.
+    #[test]
+    fn a_volkswagen_and_a_tesla_name_the_missing_message() {
+        for (candidate, missing) in [
+            ("VOLKSWAGEN_GOLF_MK7", "Blinkmodi_02 0x366"),
+            ("TESLA_MODEL_3", "DI_state 0x286"),
+        ] {
+            let id = Identification {
+                candidate: candidate.into(),
+                observed: vec![],
+                vin: String::new(),
+                firmware: vec![],
+                source: FingerprintSource::Fixed,
+                exact_match: true,
+                cached: false,
+                vin_rx_address: None,
+                vin_rx_bus: None,
+                ecu_responses: vec![],
+                fw_query_time: 0.,
+                packets: 0,
+            };
+            let temp = tempfile::tempdir().unwrap();
+            let settings = Params::open(temp.path(), "d").unwrap();
+            let cp = registry::parameters(&id, &settings, false).unwrap();
+            let mut car = Interface::new(registry::Setup {
+                identification: &id,
+                params_bytes: &capnp::serialize::write_message_to_words(&cp),
+                dbc_root: &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../../opendbc_repo/opendbc/dbc"),
+                settings,
+                now_ns: 1_000_000_000,
+            })
+            .unwrap();
+            for mono_time in [1_000_000_000, 4_000_000_000] {
+                let frames = vec![];
+                car.update(&[Packet { mono_time, frames }], mono_time)
+                    .unwrap();
+            }
+            let names = car.invalid_can_messages();
+            assert!(names.iter().any(|name| name == missing), "{names:?}");
         }
     }
 }
