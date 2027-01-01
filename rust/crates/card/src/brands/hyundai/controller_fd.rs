@@ -160,13 +160,12 @@ pub fn messages(
         let lateral = c.lateral.update(&model.leads, (&model.x, &model.y))?;
         c.jerk(input, command)?;
         if c.frame.is_multiple_of(100) {
-            c.lane_check = super::parameters::setting_int(&state.settings, "LaneLineCheck")?;
-            c.ccnc_extras =
-                super::parameters::setting_int(&state.settings, "CcncClusterDisplay")? > 0;
-            c.front_radar_side = u8::try_from(
-                super::parameters::setting_int(&state.settings, "CcncFrontRadarSide")?.clamp(0, 2),
-            )
-            .map_err(|_| Error::Numeric)?;
+            let read = |key, last| controller_hud::display_int(&state.settings, key, last);
+            c.lane_check = read("LaneLineCheck", c.lane_check);
+            c.ccnc_extras = read("CcncClusterDisplay", i32::from(c.ccnc_extras)) > 0;
+            c.front_radar_side =
+                u8::try_from(read("CcncFrontRadarSide", i32::from(c.front_radar_side)).clamp(0, 2))
+                    .map_err(|_| Error::Numeric)?;
         }
         let cs = state.out.get_root_as_reader::<car_state::Reader<'_>>()?;
         let blink_hold = if c.frame.is_multiple_of(5) && captures.get("adrv_0x1ea").is_some() {

@@ -4,6 +4,16 @@ use super::{
 };
 use openpilot_cereal::car_capnp::{car_control, car_state};
 
+/// A setting of the cluster's pictures. While it cannot be read the pictures
+/// stay as they are: the steering and the speed commands go out with them.
+pub fn display_int(settings: &openpilot_params::Params, key: &str, last: i32) -> i32 {
+    static REPORTED: std::sync::Once = std::sync::Once::new();
+    super::parameters::setting_int(settings, key).unwrap_or_else(|error| {
+        REPORTED.call_once(|| eprintln!("card: {key} not read: {error}"));
+        last
+    })
+}
+
 pub fn input(
     input: (car_control::Reader<'_>, &State, &Model),
     context: (&Settings, &Command, u32, i32),
@@ -29,7 +39,7 @@ pub fn input(
         lat_enabled: cs.get_lat_enabled(),
         nav_active: hud.get_active_carrot() > 1,
         navi_available: cs.get_vehicle_navi_available(),
-        hdp_use: super::parameters::setting_int(&state.settings, "HDPuse")?,
+        hdp_use: display_int(&state.settings, "HDPuse", 0),
         set_speed: command.speed,
         gap: f64::from(hud.get_lead_distance_bars()),
         lead_visible: display.is_some(),
@@ -113,4 +123,37 @@ fn pv5_stock_lane_lines(state: &State, can_valid: bool) -> Result<Option<[Option
             .filter(|value| [0., 1., 2., 4., 6., 8.].contains(value))
     };
     Ok(Some([display("LANELINE_LEFT"), display("LANELINE_RIGHT")]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_setting_that_cannot_be_read_stays_as_it_was() {
+        let root = tempfile::tempdir().unwrap();
+        let params = openpilot_params::Params::open(root.path(), "d").unwrap();
+        for key in [
+            "LaneLineCheck",
+            "CcncClusterDisplay",
+            "CcncFrontRadarSide",
+            "HDPuse",
+        ] {
+            assert_eq!(display_int(&params, key, 1), 0);
+            params.put(key, b"2").unwrap();
+            assert_eq!(display_int(&params, key, 1), 2);
+        }
+        let unreadable = tempfile::tempdir().unwrap();
+        let params = openpilot_params::Params::open(unreadable.path(), "d").unwrap();
+        for key in [
+            "LaneLineCheck",
+            "CcncClusterDisplay",
+            "CcncFrontRadarSide",
+            "HDPuse",
+        ] {
+            // A directory cannot be read, also by root.
+            std::fs::create_dir(params.directory().join(key)).unwrap();
+            assert_eq!(display_int(&params, key, 1), 1);
+        }
+    }
 }
