@@ -59,7 +59,7 @@ pub struct Client {
 /// while the same user's eGPU worked on carrot-wip), so the original path is
 /// used unless USBGPU_NATIVE_WORKER=1.
 pub(crate) fn python_worker(worker: &Path, model: &Path) -> Option<(PathBuf, PathBuf)> {
-    if std::env::var_os("USBGPU_NATIVE_WORKER").is_some_and(|value| value == "1") {
+    if crate::model_delivery::precompiled::native_worker_forced() {
         return None;
     }
     let directory = model.parent()?;
@@ -354,6 +354,11 @@ impl Client {
             }
         }
     }
+    /// The eGPU is given up: nothing waits for a clean end of its worker,
+    /// whatever made it unusable.
+    pub fn kill(mut self) {
+        self.failed = true;
+    }
     pub fn alive(&mut self) -> bool {
         self.child
             .as_mut()
@@ -524,6 +529,13 @@ mod stall_tests {
         assert_eq!(run(&mut client).0.unwrap(), 0.);
         assert!(client.alive());
         drop(client);
+
+        // A worker that answers, but with an output that cannot be used.
+        let mut client = worker("trap '' TERM", "echo 1");
+        run(&mut client).0.unwrap();
+        let started = Instant::now();
+        client.kill();
+        assert!(started.elapsed() < Duration::from_millis(500));
 
         for (case, then, error) in [
             // A hang in a native call: SIGTERM does nothing.

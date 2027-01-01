@@ -4,35 +4,10 @@ use openpilot_jetlink::{
     runtime::Status,
     transition::{Phase, Source},
 };
-use openpilot_params::Params;
-pub fn raw_predictions(
-    requested: bool,
-    source: Source,
-    native: &[u8],
-) -> Result<Option<&[u8]>, Error> {
-    if !requested {
-        return Ok(None);
-    }
-    match source {
-        Source::Native => Ok(Some(native)),
-        Source::Jetlink => Err(Error::JetlinkRawPredictionsUnavailable),
-    }
-}
-pub fn persist(
-    params: &Params,
-    stored: &mut Option<(bool, bool)>,
-    status: &Status,
-) -> Result<(), Error> {
-    let state = (
-        status.decision.source == Source::Jetlink,
-        status.decision.loss_latched,
-    );
-    if *stored != Some(state) {
-        params.put_bool("JetlinkActive", state.0)?;
-        params.put_bool("JetlinkLossLatched", state.1)?;
-        *stored = Some(state);
-    }
-    Ok(())
+/// SEND_RAW_PRED. The peer sends no raw output and the one kept here is of an
+/// older frame, so a frame it answered goes without.
+pub fn raw_predictions(requested: bool, source: Source, native: &[u8]) -> Option<&[u8]> {
+    (requested && source == Source::Native).then_some(native)
 }
 fn fill(mut builder: jetlink_frame_status::Builder<'_>, status: &Status) {
     builder.set_source(match status.decision.source {
@@ -72,7 +47,8 @@ pub fn publication(messages: &mut Messages, status: &Status, fresh: bool) -> Res
     Ok(())
 }
 
-/// Keep display freshness independent of Params' change-only restart flags.
+/// For the screen and the web. A failed write is tried again a second later and
+/// is no error of the model.
 pub struct ModelStatusWriter {
     path: std::path::PathBuf,
     next: f64,
@@ -86,16 +62,7 @@ impl ModelStatusWriter {
             previous: None,
         }
     }
-    pub fn update(&mut self, status: &Status, detail: &str, now: f64) -> Result<(), Error> {
-        self.update_selected(status, detail, now, openpilot_jetlink::contract::SHA256)
-    }
-    pub fn update_selected(
-        &mut self,
-        status: &Status,
-        detail: &str,
-        now: f64,
-        sha256: &str,
-    ) -> Result<(), Error> {
+    pub fn update_selected(&mut self, status: &Status, detail: &str, now: f64, sha256: &str) {
         let active = status.decision.source == Source::Jetlink;
         let error = if active {
             String::new()
@@ -104,9 +71,9 @@ impl ModelStatusWriter {
         };
         let current = (active, error);
         if self.previous.as_ref() == Some(&current) && now < self.next {
-            return Ok(());
+            return;
         }
-        openpilot_jetlink::status::write(
+        let written = openpilot_jetlink::status::write(
             &self.path,
             &serde_json::json!({
                 "active":active,"updated":now,"error":current.1,"generation":status.generation,
@@ -114,9 +81,18 @@ impl ModelStatusWriter {
             "model":openpilot_jetlink::status::model_name(sha256),
                 "frame_id":status.frame,"validated":status.validated,
             }),
-        )?;
+        );
+        if let Err(error) = written {
+            eprintln!("external model status not written: {error}");
+        }
         self.previous = Some(current);
         self.next = now + 1.0;
-        Ok(())
     }
+}
+
+#[test]
+fn a_frame_of_the_peer_has_no_raw_predictions_and_is_no_error() {
+    assert_eq!(raw_predictions(true, Source::Native, &[1]), Some(&[1][..]));
+    assert_eq!(raw_predictions(true, Source::Jetlink, &[1]), None);
+    assert_eq!(raw_predictions(false, Source::Native, &[1]), None);
 }

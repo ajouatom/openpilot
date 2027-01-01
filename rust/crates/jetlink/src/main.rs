@@ -439,6 +439,7 @@ fn run() -> Result<(), EntryError> {
     let mut owner = GadgetOwner::default();
     let mut input_power = InputPower::default();
     let mut device_role = DeviceRole::default();
+    let mut port = String::new();
     let clock = Instant::now();
     let agnos = Path::new("/AGNOS").is_file();
     let mut link: Option<Link> = None;
@@ -473,6 +474,15 @@ fn run() -> Result<(), EntryError> {
                 cut_input,
             );
             let data = physical::role(Path::new(physical::DATA_ROLE));
+            // Which end is the host, and what was found: the first question
+            // when nothing connects. Silent while the port is empty.
+            if !port.is_empty() || !matches!(data.as_deref(), None | Some("none")) {
+                let now = physical::port(Path::new("/"));
+                if now != port {
+                    openpilot_jetlink::diag::log(Some(&cache), format!("USB port: {now}"));
+                    port = now;
+                }
+            }
             let target = physical::swap_target(Path::new("/"), data.as_deref(), power.as_deref())
                 .filter(|target| {
                     matches!(target, Host::Powered)

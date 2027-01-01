@@ -714,16 +714,21 @@ mod tests {
     fn catalog_choices_name_the_release_built_for_their_graph() {
         let lib = library();
         let available = lib.available().unwrap();
+        // The order is only that of the web list: a workspace build keeps the
+        // file's, a build of this crate alone sorts.
         assert_eq!(
-            available.keys().map(String::as_str).collect::<Vec<_>>(),
-            [
+            available
+                .keys()
+                .map(String::as_str)
+                .collect::<BTreeSet<_>>(),
+            BTreeSet::from([
                 "flip-flop",
                 "light-speed",
                 "light-speed-2",
                 "n16",
                 SPRINGBOCK,
                 NOO_V8
-            ]
+            ])
         );
         let catalog = lib.catalog().unwrap();
         let noo: Vec<_> = catalog.keys().filter(|k| lib.noo(k).unwrap()).collect();

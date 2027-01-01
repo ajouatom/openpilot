@@ -105,8 +105,8 @@ fn kind(error: &Error) -> Kind {
     }
 }
 
-/// `record_error` for a failed inference, on the frame thread. A local model's
-/// record hashes the whole model, so that one is written in the background.
+/// `record_error` for a failed inference, on the frame thread: the storage is
+/// only touched in the background, the internal model goes on meanwhile.
 /// The new thread inherits the frame thread's realtime priority and core:
 /// `background` must drop them first, or nothing is recorded.
 pub fn record_inference(
@@ -115,17 +115,16 @@ pub fn record_inference(
     wall_time: f64,
     background: impl FnOnce() -> std::io::Result<()> + Send + 'static,
 ) -> Result<(), Error> {
-    if !crate::local_artifact::is_local(path) {
-        return record_error(path, error, "inference", wall_time).map(drop);
-    }
     let (path, kind) = (path.to_owned(), kind(error));
+    let worker = error.worker_snapshot().cloned();
     let detail = crate::worker::diagnostic(error);
     std::thread::Builder::new()
         .name("egpu-failure".into())
         .spawn(move || {
-            let recorded = background()
-                .map_err(Error::from)
-                .and_then(|()| record(&path, &detail, kind, "inference", wall_time));
+            let recorded = background().map_err(Error::from).and_then(|()| {
+                let worker = worker.as_ref();
+                record_with_worker(&path, &detail, kind, "inference", wall_time, worker)
+            });
             if let Err(error) = recorded {
                 eprintln!("could not persist eGPU failure: {error}");
             }
@@ -207,50 +206,31 @@ pub fn boot_identity() -> String {
         .unwrap_or_default()
 }
 
-/// Preserve only this boot validation attempt's worker snapshot across the runner process.
-pub fn worker_since(path: &Path, earliest: f64) -> Option<serde_json::Value> {
-    use std::io::Read;
-    let root = path.parent()?;
-    let file = fs::File::open(root.join("last_failure.json")).ok()?;
-    let mut bytes = Vec::new();
-    file.take(32769).read_to_end(&mut bytes).ok()?;
-    if bytes.len() > 32768 {
-        return None;
-    }
-    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    let identity = super::packaged::identity(path).ok()?;
-    let boot = boot_identity();
-    if boot.is_empty()
-        || value["boot_id"].as_str() != Some(&boot)
-        || value["pickle_sha256"] != identity["pickle"]["sha256"]
-        || value["time"].as_f64()? < earliest
-    {
-        return None;
-    }
-    value
-        .get("worker")
-        .filter(|value| value.is_object())
-        .cloned()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn a_local_failure_is_recorded_only_off_the_frame_threads_priority() {
-        use std::{sync::mpsc, time::Duration};
+    fn a_failure_is_recorded_only_off_the_frame_threads_priority() {
         let root = tempfile::tempdir().unwrap();
-        let model = root.path().join("big_driving_test_tinygrad.pkl");
-        let record = root
-            .path()
-            .join("big_driving_test_tinygrad.pkl.native_last_failure.json");
-        fs::write(&model, "model").unwrap();
+        recorded_in_the_background(
+            &root.path().join("big_driving_test_tinygrad.pkl"),
+            "big_driving_test_tinygrad.pkl.native_last_failure.json",
+        );
+        let installed = r#"{"pickle":{"sha256":"00"}}"#;
+        fs::write(root.path().join("installed.json"), installed).unwrap();
+        recorded_in_the_background(&root.path().join("model.pkl"), "last_failure.json");
+    }
+
+    fn recorded_in_the_background(model: &Path, record: &str) {
+        use std::{sync::mpsc, time::Duration};
+        let record = model.with_file_name(record);
+        fs::write(model, "model").unwrap();
         let error = Error::Contract("non-finite model output");
         let frame = std::thread::current().id();
         for lowered in [false, true] {
             let (send, done) = mpsc::channel();
-            record_inference(&model, &error, 1., move || {
+            record_inference(model, &error, 1., move || {
                 assert_ne!(std::thread::current().id(), frame);
                 send.send(()).unwrap();
                 if lowered {

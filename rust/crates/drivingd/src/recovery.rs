@@ -2,7 +2,7 @@
 use crate::{
     recovery_policy::{Budget, Policy, State, MAX_INTERNAL_WORK, TASK_SECONDS},
     recovery_prepare::{Preparation, UNUSABLE},
-    recovery_task::{follow_frame_thread, Health, Task},
+    recovery_task::{follow_frame_thread, Health, Task, GONE, LATE},
     usb_model::UsbModel,
     Error,
 };
@@ -14,6 +14,8 @@ use std::{
 };
 pub const STATUS: &str = "/dev/shm/carrot-egpu-recovery.json";
 pub const BUDGET: &str = "/dev/shm/carrot-egpu-recovery-budget.json";
+/// How long the USB device may be missing during the first load.
+const USB_GRACE: f64 = 3.;
 
 pub struct Recovery {
     pub policy: Policy,
@@ -28,6 +30,11 @@ pub struct Recovery {
     next_status: f64,
     last_wait_reason: Option<&'static str>,
     next_wait_log: f64,
+    absent_since: Option<f64>,
+    /// Why this side cancelled the first load; it is tried again.
+    interrupted: Option<&'static str>,
+    /// The step and reason of the last failure, one short line.
+    pub detail: String,
 }
 impl Recovery {
     pub fn new(preparation: Preparation) -> Result<Self, Error> {
@@ -56,6 +63,9 @@ impl Recovery {
             next_status: 0.,
             last_wait_reason: None,
             next_wait_log: 0.,
+            absent_since: None,
+            interrupted: None,
+            detail: String::new(),
         })
     }
     fn save(&self) -> Result<(), Error> {
@@ -76,6 +86,7 @@ impl Recovery {
         if self.policy.state == State::Stopped {
             self.save()?;
         }
+        self.detail = line("driving", detail);
         self.event("fallback", detail);
         if self.policy.state == State::Waiting {
             self.event(
@@ -83,7 +94,8 @@ impl Recovery {
                 "USB present and healthy internal output for 3s",
             );
         }
-        self.publish(now, true)
+        self.publish(now, true);
+        Ok(())
     }
     pub fn observe(
         &mut self,
@@ -91,24 +103,33 @@ impl Recovery {
         published: bool,
         work: f64,
         dropped: bool,
+        controlling: bool,
     ) -> Result<(), Error> {
+        let tolerant = self.policy.tolerant(controlling);
         let good = published
-            && (0. ..=MAX_INTERNAL_WORK).contains(&work)
-            && !dropped
-            && self.policy.healthy(now);
-        self.health.observe(good);
+            && (tolerant || (0. ..=MAX_INTERNAL_WORK).contains(&work) && !dropped)
+            && (tolerant || self.policy.healthy(now));
+        self.health.observe(good, tolerant);
         let was_stopped = self.policy.state == State::Stopped;
         // A loaded startup worker waiting for handover is idle; only a load in
         // progress can delay the internal model.
         let loading = self
             .task
             .as_ref()
-            .is_some_and(|task| !(task.hold && task.ready()));
-        if self.policy.observe(now, published, work, dropped, loading) {
+            .is_some_and(|task| !(task.hold && task.ready()))
+            && self.interrupted.is_none();
+        if self
+            .policy
+            .observe(now, published, work, dropped, loading, controlling)
+        {
             if let Some(task) = &self.task {
                 task.cancelled.store(true, Ordering::Release);
             }
+            if self.policy.starting() {
+                self.interrupted = Some(LATE);
+            }
             if !was_stopped {
+                self.detail = line(&self.preparation.step(), LATE);
                 self.save()?;
                 self.event("retry_stopped", "internal_delayed");
             }
@@ -130,30 +151,46 @@ impl Recovery {
                 task.cancelled.store(true, Ordering::Release);
                 self.save()?;
             }
-            if !present {
+            let startup = self.policy.starting();
+            if present {
+                self.absent_since = None;
+            } else if !startup || now - *self.absent_since.get_or_insert(now) >= USB_GRACE {
                 task.cancelled.store(true, Ordering::Release);
+                if startup {
+                    self.interrupted.get_or_insert("USB absent");
+                }
             }
             if task.finished() {
-                let detail = task
-                    .error()
+                let interrupted = self.interrupted.take();
+                let detail = interrupted
+                    .map(String::from)
+                    .or_else(|| task.error())
                     .unwrap_or_else(|| "worker ended without handover".into());
                 self.task = None;
+                self.detail = line(&self.preparation.step(), &detail);
                 self.event("retry_failed", &detail);
                 self.policy.completed(
                     now,
-                    retryable_preparation(&detail, &self.runtime_sha256),
+                    retryable_preparation(&detail, &self.runtime_sha256)
+                        || startup
+                            && (interrupted.is_some()
+                                || detail == LATE
+                                || failure::pcie_not_ready(&detail)),
                     detail.starts_with(UNUSABLE),
                 );
                 self.save()?;
             } else if task.cancelled.load(Ordering::Acquire) {
-                self.policy.state = if self.policy.budget.stopped {
-                    State::Stopped
-                } else {
-                    State::Recovering
-                };
+                // `budget.stopped` may be left from an earlier ignition.
+                if self.policy.state != State::Stopped {
+                    self.policy.state = State::Recovering;
+                }
             } else if task.ready() {
+                // It may wait here longer than TASK_SECONDS; only the cleanup
+                // that can follow is timed.
+                self.task_started = now;
                 if self.policy.state != State::Ready {
                     self.policy.state = State::Ready;
+                    self.detail = String::new();
                     self.event(
                         "retry_ready",
                         "probe passed; waiting for handover permission",
@@ -166,9 +203,9 @@ impl Recovery {
                     if let Some(Err(error)) = model.client.pid().map(follow_frame_thread) {
                         eprintln!("eGPU worker keeps its background priority: {error}");
                     }
-                    self.policy.state = State::Idle;
+                    self.policy.handed_over();
                     self.event("retry_selected", "prepared worker handed to modeld");
-                    self.publish(now, true)?;
+                    self.publish(now, true);
                     return Ok(Some(model));
                 }
             }
@@ -185,6 +222,8 @@ impl Recovery {
                 Task::start(Arc::clone(&self.health), prepare)
             });
             self.task_started = now;
+            self.absent_since = None;
+            self.interrupted = None;
             self.event("retry_started", "internal model remains active");
         }
         if self.policy.state == State::Waiting {
@@ -201,19 +240,31 @@ impl Recovery {
                 self.next_wait_log = now + 5.;
             }
         }
-        self.publish(now, false)?;
+        self.publish(now, false);
         Ok(None)
     }
-    fn publish(&mut self, now: f64, force: bool) -> Result<(), Error> {
+    /// For the screen only: a failed write ends neither the eGPU nor the drive.
+    fn publish(&mut self, now: f64, force: bool) {
         if force || now >= self.next_status {
-            write(
+            let waiting = if self.policy.state == State::Waiting {
+                self.last_wait_reason.unwrap_or("")
+            } else {
+                ""
+            };
+            let detail = if self.detail.is_empty() {
+                waiting
+            } else {
+                &self.detail
+            };
+            if let Err(error) = write(
                 &self.status,
-                &serde_json::json!({"state":self.policy.state,"reason":self.policy.reason,"attempts":self.policy.budget.attempts,
+                &serde_json::json!({"state":self.policy.state,"reason":self.policy.reason,"detail":detail,"attempts":self.policy.budget.attempts,
                 "limit":3,"updated":now,"retry_in_seconds":(self.policy.next_attempt-now).max(0.).round()}),
-            )?;
+            ) {
+                eprintln!("eGPU status not written: {error}");
+            }
             self.next_status = now + 1.;
         }
-        Ok(())
     }
     fn event(&self, event: &str, detail: &str) {
         eprintln!(
@@ -223,6 +274,11 @@ impl Recovery {
               "retryable":retryable(detail,&self.runtime_sha256),"active_model":if event=="retry_selected" {"eGPU"} else {"internal"}})
         );
     }
+}
+/// The step and the last line of an error, short enough for a screen.
+fn line(step: &str, error: &str) -> String {
+    let last = error.trim_end().rsplit('\n').next().unwrap_or("");
+    format!("{step}: {last}").chars().take(160).collect()
 }
 fn write(path: &Path, value: &impl serde::Serialize) -> Result<(), Error> {
     let stage = path.with_extension(format!("tmp-{}", std::process::id()));
@@ -249,6 +305,7 @@ pub fn retryable_preparation(detail: &str, runtime: &str) -> bool {
         });
     retryable(detail, runtime)
         || detail == "eGPU ready wait expired"
+        || detail == GONE
         || failure::gpu_worker_busy(detail)
         || failure::gpu_bootloader_timeout(detail, "load")
         || failure::gpu_mapping_timeout(detail, "load")
@@ -281,6 +338,12 @@ pub fn may_join_warm(
         && !blinker
         && desire == 0
 }
+/// Whether openpilot may be controlling the car (`Policy::tolerant`): an old
+/// "no" is none. `now` is when the messages were read.
+#[must_use]
+pub fn may_control(now: f64, valid: bool, received: f64, active: bool) -> bool {
+    active || !valid || !(0. ..0.25).contains(&(now - received))
+}
 #[must_use]
 pub fn may_join(
     now: f64,
@@ -299,7 +362,15 @@ pub fn may_join(
 
 #[cfg(test)]
 mod warm_join_tests {
-    use super::may_join_warm;
+    use super::{may_control, may_join_warm};
+
+    #[test]
+    fn an_old_not_controlling_does_not_relax_the_first_load() {
+        assert!(!may_control(10., true, 9.9, false));
+        assert!(may_control(10., true, 9.9, true));
+        assert!(may_control(10., true, 9.5, false));
+        assert!(may_control(10., false, 9.9, false));
+    }
 
     #[test]
     fn joins_warm_only_driving_straight_with_the_setting() {

@@ -396,6 +396,7 @@ impl<'a> DrivingRuntime<'a> {
     pub fn disable_usb(&mut self) {
         if let Some(usb) = self.usb.take() {
             usb.controls.apply(&mut self.inputs);
+            usb.client.kill();
         }
     }
 }

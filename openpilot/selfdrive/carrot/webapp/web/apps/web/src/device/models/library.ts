@@ -42,7 +42,7 @@ export const hostOnly = (data: ModelLibrary | undefined, id: string) =>
 // NOO v8 and Springbock with Parallax run the same graph on a Jetson; this boot's model tells them apart.
 function hostModel({ library }: ModelLibrary, sha: string, t: Labels) {
   const known = library.models.find(model => model.jetson_sha256 === sha);
-  if (known?.id === v8 && library.effective !== v8) return 'Springbock + Parallax V4.2.14 · ' + t.noNav;
+  if (known?.id === v8 && library.effective !== v8) return 'Springbock + Parallax V4.4.6 · ' + t.noNav;
   if (known) return known.name + ' · ' + (known.noo ? t.noo : t.noNav);
   return sha === cinque ? 'Cinque v2' : sha.slice(0, 12);
 }

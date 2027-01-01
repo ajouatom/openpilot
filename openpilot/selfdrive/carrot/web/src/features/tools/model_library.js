@@ -11,10 +11,10 @@ const EN = {
   current: "eGPU this boot", next: "Model", saved: "Saved. eGPU: reboot to apply. Jetlink host: switches while parked.",
   host_running: "Jetlink host running", host_preparing: "Jetlink host preparing", app_pick: "Sent to Jetlink host",
   app_pick_failed: "download or preparation failed; choose it again to retry",
-  noo: "NOO supported", no_noo: "NOO not supported", shared: "N16 Nav and Springbock NOO v8 support navigation inputs. The v8 model requires Jetson; an App runs standard Springbock instead. eGPU does not support either Springbock model yet.",
+  noo: "NOO supported", no_noo: "NOO not supported", shared: "N16 Nav and Springbock NOO v8 support navigation inputs. The v8 model requires Jetson; an App or an eGPU runs standard Springbock instead, without navigation.",
   no_egpu: "no eGPU support",
   px_changes: "Training changes",
-  px_summary: "The model was trained with additional recent drives and driver takeovers. Carrot runs Parallax without a map. NOO v8 keeps its separate route input. Steering and speed predictions may change.",
+  px_summary: "V4.4.6 adds 500 training steps to V4.4.5 on the same data. Carrot runs Parallax without a map. NOO v8 keeps its separate route input. Steering and speed predictions may change.",
   px_watch: "Watch for · The model may change lanes or turn unexpectedly and may take an exit from the wrong lane. It may drift on highways and does not reliably stop for pedestrians.",
   v8_warning: "⚠ Caution", v8_confirm: "Experimental Jetson model. Steering and acceleration may change. Road performance is unverified. Select only while parked.",
   orin_label: "Jetson Orin USB · reconnect after parking", orin_default: "Existing connection",
@@ -22,7 +22,7 @@ const EN = {
 
 };
 const V8_ID = "springbock-noo-v8";
-const PARALLAX_NAME = "Springbock + Parallax V4.2.14";
+const PARALLAX_NAME = "Springbock + Parallax V4.4.6";
 function t(key) { return typeof getUIText === "function" ? getUIText(`model_library_${key}`, EN[key]) : EN[key]; }
 function text(tag, value) { const e = document.createElement(tag); e.textContent = value; return e; }
 const ORIN_CHOICES = [
@@ -234,7 +234,7 @@ export function renderLibrary(library, force = false, host = null, egpu = false)
   editor.append(text("p", t("shared")));
   if ([library.selected, library.effective].some(id => id === V8_ID || id === "springbock")) {
     const details = document.createElement("details");
-    details.append(text("summary", `Jetson Parallax V4.2.14 · 9d7d0728e778 · ${t("px_changes")}`), text("p", t("px_summary")));
+    details.append(text("summary", `Jetson Parallax V4.4.6 · b339df9b9a14 · ${t("px_changes")}`), text("p", t("px_summary")));
     editor.append(details, text("p", t("px_watch")));
   }
   if (library.selected === V8_ID || library.effective === V8_ID) {

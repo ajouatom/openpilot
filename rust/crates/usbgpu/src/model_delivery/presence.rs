@@ -1,6 +1,9 @@
 //! The source startup gate reads only IDs/speed and skips unreadable USB entries.
 use crate::hardware::USB_IDS;
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 fn read(path: &Path) -> Option<String> {
     match fs::read_to_string(path) {
@@ -42,11 +45,20 @@ fn speed(text: &str) -> Option<f64> {
 /// Presence follows the source's SuperSpeed gate, without reading descriptive fields.
 #[must_use]
 pub fn present(root: &Path) -> bool {
-    let entries = match fs::read_dir(root) {
-        Ok(entries) => entries,
-        Err(_) => return false,
-    };
-    for entry in entries {
+    find(root).is_some()
+}
+
+/// The number the kernel gave the eGPU when it was plugged in, and where it is
+/// read. Another number there, or none, means that the eGPU was away.
+#[must_use]
+pub fn enumeration(root: &Path) -> Option<(PathBuf, String)> {
+    let path = find(root)?.join("devnum");
+    let number = fs::read_to_string(&path).ok()?;
+    Some((path, number))
+}
+
+fn find(root: &Path) -> Option<PathBuf> {
+    for entry in fs::read_dir(root).ok()? {
         let path = match entry {
             Ok(entry) => entry.path(),
             Err(_) => continue,
@@ -58,9 +70,9 @@ pub fn present(root: &Path) -> bool {
         );
         if let (Some(vendor), Some(product), Some(speed)) = values {
             if USB_IDS.contains(&(vendor, product)) && speed >= 5000.0 {
-                return true;
+                return Some(path);
             }
         }
     }
-    false
+    None
 }

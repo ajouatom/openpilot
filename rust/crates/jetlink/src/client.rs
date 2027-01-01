@@ -14,6 +14,7 @@ mod model_cache;
 mod upload;
 
 /// The boot gate handed its cable to the selected runtime (`RuntimeHandoff`).
+pub const NOT_INSTALLED: &str = "the Jetson has not installed the selected model from its release";
 pub const RUNTIME_HANDOFF: &str = "Jetson boot gate ended; reconnecting to runtime";
 pub struct Message {
     pub header: Header,
@@ -152,7 +153,12 @@ impl<T: Transport> Client<T> {
         }
         if let Some(pick) = &pick {
             // Inside `client`: the App reads the pick from the hello's client.
-            hello["client"]["pick"] = pick.hello(crate::now_ns() as f64 / 1e9);
+            // `at` is wall time, unlike the clock of the deadlines: with that
+            // one every pick was 0 s old and won over a later one in the App.
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0., |time| time.as_secs_f64());
+            hello["client"]["pick"] = pick.hello(now);
             NAMED_PICK_AT.store(pick.at.to_bits(), std::sync::atomic::Ordering::Release);
         }
         if let Some(app) = &mut self.app {
@@ -1006,9 +1012,7 @@ impl<T: Transport> Client<T> {
                 if orin.is_some() {
                     // carrot never uploads to a Jetson: it installs the model of
                     // the release the boot gate named.
-                    return Err(Error::Contract(
-                        "the Jetson has not installed the selected model from its release",
-                    ));
+                    return Err(Error::Contract(NOT_INSTALLED));
                 }
                 state = match self.upload_picked_model(pick) {
                     // A cable pulled mid-way is not the pick's fault.
@@ -2035,13 +2039,24 @@ mod tests {
     #[test]
     fn jetson_boot_gate_gets_the_signed_release_of_the_catalog_model() {
         // The last two: the runtime already answers instead of the gate.
-        for state in [
-            json!({"carrot_update":{"state":"ready"}}),
-            json!({"engine_state":"none"}),
-            json!({"carrot_update":null}),
+        // A Jetson on the previous release keeps it; any other gets the pin.
+        let (pin, previous) = (
+            "9441f98c25b93fae9dfda08e7fccebb236b1d0e6",
+            "0cb67d46cc4ac448326cc9b272ebfebdc6fde797",
+        );
+        for (state, running, asked) in [
+            (json!({"carrot_update":{"state":"ready"}}), pin, pin),
+            (
+                json!({"carrot_update":{"state":"ready"}}),
+                previous,
+                previous,
+            ),
+            (json!({"engine_state":"none"}), "", pin),
+            (json!({"carrot_update":null}), "", pin),
         ] {
             let (cache, storage) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-            let hello = json!({"protocol":2,"carrot_host":"jetson","carrot_boot_update_v1":true});
+            let hello = json!({"protocol":2,"carrot_host":"jetson","carrot_boot_update_v1":true,
+                "usb_source_commit":running});
             let wire = AppWire {
                 version: wire::Version::V2,
                 replies: [json_reply(2, 1, hello), json_reply(13, 3, state)].into(),
@@ -2057,10 +2072,7 @@ mod tests {
             );
             let sent = sent_packets(&client, wire::Version::V2);
             assert_eq!(sent.iter().filter(|(kind, _)| *kind == 0x4003).count(), 1);
-            assert_eq!(
-                sent[1].1["source_commit"],
-                "0cb67d46cc4ac448326cc9b272ebfebdc6fde797"
-            );
+            assert_eq!(sent[1].1["source_commit"], asked);
             assert_eq!(sent[1].1["model"]["sha256"], crate::jetson_pick::N16_SHA);
         }
     }
@@ -2234,7 +2246,7 @@ mod tests {
     fn a_jetson_with_another_parallax_package_is_refused() {
         use crate::parallax::{Profile, MISMATCH};
         let (cache, storage) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        for peer in ["carrot_parallax_v426_bsd", Profile::NooV8.capability()] {
+        for peer in ["carrot_parallax_v4214_bsd", Profile::NooV8.capability()] {
             let mut client = parallax_client(storage.path(), cache.path(), Profile::Standard, peer);
             assert!(matches!(client.connect(), Err(Error::Contract(MISMATCH))));
             assert!(client.dead());
@@ -2316,6 +2328,8 @@ mod tests {
         let first: Value = serde_json::from_slice(&sent[0].1).unwrap();
         assert_eq!(first["client"]["pick"]["ref"], "n16");
         assert_eq!(first["client"]["pick"]["sha256"], spec.sha256);
+        // Picked in 2023.
+        assert!(first["client"]["pick"]["age_s"].as_f64().unwrap() > 1e7);
         let request: Value = serde_json::from_slice(&sent[1].1).unwrap();
         assert_eq!(sent[1].0.kind, 3);
         assert_eq!(request["sha256"], spec.sha256);

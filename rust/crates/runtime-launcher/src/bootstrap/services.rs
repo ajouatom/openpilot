@@ -1,7 +1,7 @@
 use super::Paths;
 use crate::Error;
 use openpilot_process_supervision::CapturedCommand;
-use std::{fs::OpenOptions, path::Path, process::Command, thread};
+use std::{fs::OpenOptions, path::Path, process::Command, sync::mpsc, thread, time::Duration};
 
 fn running(binary: &Path) -> Result<bool, Error> {
     Ok(openpilot_process_supervision::reconcile_native_service(
@@ -53,7 +53,23 @@ pub(super) fn recovery(paths: &Paths) {
     }
 }
 
-pub(super) fn model_update(paths: &Paths) -> Result<(), Error> {
+/// The manager waits for the updater to be started, but not for ever: an old
+/// one that will not go or a storage that hangs holds up only the updater.
+pub(super) fn model_update(paths: &Paths, limit: Duration) {
+    let (done, started) = mpsc::channel();
+    let paths = paths.clone();
+    thread::spawn(move || {
+        if let Err(error) = start_model_update(&paths) {
+            eprintln!("external model update: {error}");
+        }
+        let _ = done.send(());
+    });
+    if started.recv_timeout(limit).is_err() {
+        eprintln!("external model update: still starting");
+    }
+}
+
+fn start_model_update(paths: &Paths) -> Result<(), Error> {
     if running(&paths.binary("openpilot-usbgpu-model"))? {
         return Ok(());
     }
@@ -122,6 +138,29 @@ mod tests {
             assert!(std::time::Instant::now() < deadline, "child did not exec");
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn an_updater_that_cannot_start_does_not_hold_the_manager_back() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            repository: root.path().into(),
+            data: root.path().into(),
+            temporary: root.path().into(),
+            system: root.path().into(),
+        };
+        let binary = paths.binary("openpilot-usbgpu-model");
+        fs::create_dir_all(binary.parent().unwrap()).unwrap();
+        fs::write(binary, "").unwrap();
+        // Opening its log never returns, like a write to a storage that hangs.
+        let log = root.path().join("big_model_update.log");
+        assert!(Command::new("mkfifo").arg(log).status().unwrap().success());
+        let (send, done) = mpsc::channel();
+        thread::spawn(move || {
+            model_update(&paths, Duration::from_millis(200));
+            send.send(()).unwrap();
+        });
+        done.recv_timeout(Duration::from_secs(5)).unwrap();
     }
 
     #[test]

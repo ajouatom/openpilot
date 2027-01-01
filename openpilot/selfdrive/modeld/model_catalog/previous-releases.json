@@ -1,0 +1,107 @@
+[
+  {
+    "format": 1,
+    "source_commit": "0cb67d46cc4ac448326cc9b272ebfebdc6fde797",
+    "runtime": {
+      "arch": "aarch64",
+      "l4t": "36.4.7",
+      "tensorrt": "10.3.0"
+    },
+    "bundle": {
+      "url": "https://upload.shind0.synology.me/models/jetlink-host-0cb67d46cc4ac448326cc9b272ebfebdc6fde797/precompiled-runtime.tar.gz",
+      "sha256": "ed22268f318a9db35de78049b0bc88ebfb09df00c9c661c558bb32e23cf98ccd",
+      "size": 67195643
+    },
+    "model": {
+      "url": "https://upload.shind0.synology.me/models/comma4-big-nav-n16-96244b1f/big_driving_supercombo.onnx",
+      "sha256": "01effc679eb46d6036ce0302673a87fe2dcfcc95a679daeeb929679e53c3647a",
+      "size": 814591107
+    },
+    "storage_format": 1,
+    "signature": "KMbZOlYnDE83NRQkvddtQyodePIlraaNOXiA5KLYTITTmv3I1d5kOs7hccdLPWhrhs1ia3lpcubEN9j7c5ogDg=="
+  },
+  {
+    "format": 1,
+    "source_commit": "18de2568b022cff450f9bbe8e1dbc67c43c27815",
+    "runtime": {
+      "arch": "aarch64",
+      "l4t": "36.4.7",
+      "tensorrt": "10.3.0"
+    },
+    "bundle": {
+      "url": "https://upload.shind0.synology.me/models/jetlink-host-18de2568b022cff450f9bbe8e1dbc67c43c27815/precompiled-runtime.tar.gz",
+      "sha256": "7d3ec5e7b7189f6c3b4fc0e64bf8739fb1bb3139d370d2d7347d20af037ac51f",
+      "size": 64862086
+    },
+    "model": {
+      "url": "https://upload.shind0.synology.me/models/comma4-big-md-v3-1365126a/big_driving_supercombo.onnx",
+      "sha256": "35976b11be3904eb78e32f7dc55a6abf8e9433ac5aa391a1998f1e9ce001b199",
+      "size": 768750198
+    },
+    "storage_format": 1,
+    "signature": "M6l63WLNpwvKwpxhUzPMJjt6Vuh+0howfvdndfsWQPd5q7nbbGBwFjr59fdpR9+8jKxei5iZ0KB4DacuWNWpDw=="
+  },
+  {
+    "format": 1,
+    "source_commit": "cda6a9f2bbb352edd28241eb7891ccc11f2c8fda",
+    "runtime": {
+      "arch": "aarch64",
+      "l4t": "36.4.7",
+      "tensorrt": "10.3.0"
+    },
+    "bundle": {
+      "url": "https://upload.shind0.synology.me/models/jetlink-host-cda6a9f2bbb352edd28241eb7891ccc11f2c8fda/precompiled-runtime.tar.gz",
+      "sha256": "91d282f292ef65072d56edf7012f982bd21bb5b23201e1f61dda75949c9d31eb",
+      "size": 64862136
+    },
+    "model": {
+      "url": "https://upload.shind0.synology.me/models/comma4-big-light-speed-f22b8b34/big_driving_supercombo.onnx",
+      "sha256": "6274eb4a3f3eb7ad1ab341d222bbba2ba709b06645dbbd15ac4971d6cb22ab21",
+      "size": 792305602
+    },
+    "storage_format": 1,
+    "signature": "Dz5BbUihPBQM/F3/fSYciAQleYUM5inIaM37jKpzXugOOLgQSFYYd88XWHAzgeYMgeKxYMmJR15RWwVQVVEIDw=="
+  },
+  {
+    "format": 1,
+    "source_commit": "7c6be06a5b67b49f48b4a68a5a73336ff199c529",
+    "runtime": {
+      "arch": "aarch64",
+      "l4t": "36.4.7",
+      "tensorrt": "10.3.0"
+    },
+    "bundle": {
+      "url": "https://upload.shind0.synology.me/models/jetlink-host-7c6be06a5b67b49f48b4a68a5a73336ff199c529/precompiled-runtime.tar.gz",
+      "sha256": "026453481bdfa271ff9cd4d96067f49ba4e95a7b4bfb8f131c351556113bf5b2",
+      "size": 64925178
+    },
+    "model": {
+      "url": "https://upload.shind0.synology.me/models/comma4-big-light-speed-2-b4dead3e/big_driving_supercombo.onnx",
+      "sha256": "909a140019050a9d7f00db22dd4f4085928d2af9474a82244672ddab964f95a8",
+      "size": 768749892
+    },
+    "storage_format": 1,
+    "signature": "t1Nfywf182b6pF41UUg9g+QxP1A8auQF0lw6yWUZpqu/1htoZetExAaYQQiAICXfCFmI8Jeg2my3Gl8FyyBxAw=="
+  },
+  {
+    "format": 1,
+    "source_commit": "db046c12b59cd8311471adb6fa7a37c81b0b16e1",
+    "runtime": {
+      "arch": "aarch64",
+      "l4t": "36.4.7",
+      "tensorrt": "10.3.0"
+    },
+    "bundle": {
+      "url": "https://upload.shind0.synology.me/models/jetlink-host-db046c12b59cd8311471adb6fa7a37c81b0b16e1/precompiled-runtime.tar.gz",
+      "sha256": "3c8ec5846f76543f64bb8d1adf58fc32b3b76c5089e2470cf9307e23e1375622",
+      "size": 68391875
+    },
+    "model": {
+      "url": "https://upload.shind0.synology.me/models/comma4-big-springbock-165e00a3/big_driving_supercombo.onnx",
+      "sha256": "833d8f965c5db6dcfdf4ef6a5ac29e1470283b3e10bb6c0fd9094c3cca5b6432",
+      "size": 766137036
+    },
+    "storage_format": 1,
+    "signature": "/+4k70J4nVNjQqs7ZD6I6NtnfSFAjbFe2L8YilLi9Ebc0qAKx5Z3U9ilLcm50dMI0LS+DBkgemzYo3SWvwSBAQ=="
+  }
+]

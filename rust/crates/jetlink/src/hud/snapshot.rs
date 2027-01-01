@@ -5,6 +5,7 @@
 //! the Jetson renderer's `RemoteSubMaster` decodes; params travel raw.
 use super::{camera::Camera, nav_map::NavPreviewPublisher, scheduling::DisplayScheduler, Shared};
 use base64::{engine::general_purpose::STANDARD, Engine};
+use openpilot_cereal::log_capnp::event;
 use openpilot_messaging::state::{Options, State};
 use openpilot_msgq::{MultiSubscriber, Subscription};
 use serde_json::{json, Map, Value};
@@ -149,6 +150,34 @@ fn integer(bytes: Option<Vec<u8>>) -> i64 {
         .map_or(0, |value| value as i64)
 }
 
+/// Our `carrotMan` numbers its fields from @33 on differently from the Jetson's
+/// schema, whose panel would show our age or sequence as a camera limit, curve
+/// speed or junction. Those numbers go out empty; the panel then leaves them out.
+fn carrot_man(bytes: &[u8]) -> Result<Vec<u8>, capnp::Error> {
+    let message = capnp::serialize::read_message(bytes, capnp::message::ReaderOptions::new())?;
+    let mut copy = capnp::message::Builder::new_default();
+    copy.set_root(message.get_root::<event::Reader>()?)?;
+    if let event::CarrotMan(man) = copy.get_root::<event::Builder>()?.which()? {
+        let mut man = man?;
+        man.set_navi_sequence(0);
+        man.set_navi_owner_age_ms(0);
+        man.set_navi_safety_age_ms(0);
+        man.set_navi_control_allowed(false);
+        man.set_position_fix_mono_time(0);
+        man.set_position_mono_time(0);
+        man.set_position_heading_valid(false);
+        man.set_vehicle_navi_curve_current_speed(0.);
+        man.set_vehicle_navi_curve_is_ramp(false);
+        man.set_vehicle_navi_junction_type(0);
+        man.set_vehicle_navi_junction_side(0);
+        man.set_vehicle_navi_junction_distance(0);
+        man.set_external_route_active(false);
+        man.set_vehicle_navi_atc_active(false);
+        man.set_external_navigation_connected(false);
+    }
+    Ok(capnp::serialize::write_message_to_words(&copy))
+}
+
 struct Builder {
     subscriber: MultiSubscriber,
     state: State,
@@ -239,8 +268,12 @@ impl Builder {
         let mut raw = Vec::with_capacity(messages.len());
         for message in messages {
             if let Some(name) = self.names.get(message.index) {
-                self.cached
-                    .insert((*name).into(), json!(STANDARD.encode(&message.bytes)));
+                let sent = if *name == "carrotMan" {
+                    json!(STANDARD.encode(carrot_man(&message.bytes).map_err(|e| e.to_string())?))
+                } else {
+                    json!(STANDARD.encode(&message.bytes))
+                };
+                self.cached.insert((*name).into(), sent);
             }
             raw.push(message.bytes);
         }
@@ -408,6 +441,35 @@ mod tests {
         assert_eq!(data["cameras"], json!({}));
         assert!(data.get("signal_display").is_none());
         assert_eq!(data["events"]["carState"], "AA==");
+    }
+
+    #[test]
+    fn carrot_man_sends_only_the_numbers_both_schemas_share() {
+        let mut message = capnp::message::Builder::new_default();
+        let mut man = message.init_root::<event::Builder>().init_carrot_man();
+        man.set_n_road_limit_speed(80);
+        man.set_vehicle_navi_speed(70);
+        man.set_navi_sequence(123_456);
+        man.set_navi_owner_age_ms(120);
+        man.set_navi_safety_age_ms(80);
+        man.set_navi_control_allowed(true);
+        man.set_position_fix_mono_time(987_654_321);
+        man.set_position_mono_time(987_654_322);
+        man.set_position_heading_valid(true);
+        man.set_vehicle_navi_curve_current_speed(61.5);
+        man.set_vehicle_navi_curve_is_ramp(true);
+        man.set_vehicle_navi_junction_type(1);
+        man.set_vehicle_navi_junction_side(2);
+        man.set_vehicle_navi_junction_distance(300);
+        man.set_external_route_active(true);
+        man.set_vehicle_navi_atc_active(true);
+        man.set_external_navigation_connected(true);
+        let sent = carrot_man(&capnp::serialize::write_message_to_words(&message)).unwrap();
+        let mut expected = capnp::message::Builder::new_default();
+        let mut man = expected.init_root::<event::Builder>().init_carrot_man();
+        man.set_n_road_limit_speed(80);
+        man.set_vehicle_navi_speed(70);
+        assert_eq!(sent, capnp::serialize::write_message_to_words(&expected));
     }
 
     #[test]

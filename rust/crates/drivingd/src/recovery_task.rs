@@ -9,10 +9,18 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// The load was cancelled for the internal model, not for the eGPU.
+pub const LATE: &str = "internal model publication delayed";
+
+/// The loaded worker is no longer good for a handover; another load may be.
+pub const GONE: &str = "eGPU was unplugged or its prepared worker exited";
+
 pub struct Health {
     origin: Instant,
     published: AtomicU64,
     good: AtomicBool,
+    /// A late internal frame does not matter now (`Policy::tolerant`).
+    tolerant: AtomicBool,
 }
 impl Default for Health {
     fn default() -> Self {
@@ -20,11 +28,13 @@ impl Default for Health {
             origin: Instant::now(),
             published: AtomicU64::new(0),
             good: AtomicBool::new(false),
+            tolerant: AtomicBool::new(false),
         }
     }
 }
 impl Health {
-    pub fn observe(&self, good: bool) {
+    pub fn observe(&self, good: bool, tolerant: bool) {
+        self.tolerant.store(tolerant, Ordering::Release);
         self.published.store(
             self.origin.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64,
             Ordering::Release,
@@ -47,6 +57,9 @@ pub trait Candidate: Send + 'static {
 impl Candidate for crate::usb_model::UsbModel {
     fn alive(&mut self) -> bool {
         self.client.alive()
+            && self.usb.as_ref().is_some_and(|(path, number)| {
+                std::fs::read_to_string(path).is_ok_and(|now| now == *number)
+            })
     }
 }
 struct Shared<T> {
@@ -121,8 +134,11 @@ impl<T: Candidate> Task<T> {
                                 // A held, loaded worker is idle: it no longer
                                 // competes with the internal model or times out.
                                 let held = hold && state.ready_at.is_some();
-                                let error = if !watch_health.healthy() && !held {
-                                    Some("internal model publication delayed")
+                                let error = if !watch_health.healthy()
+                                    && !held
+                                    && !watch_health.tolerant.load(Ordering::Acquire)
+                                {
+                                    Some(LATE)
                                 } else if started.elapsed().as_secs_f64() >= TASK_SECONDS
                                     && state.ready_at.is_none()
                                 {
@@ -184,7 +200,7 @@ impl<T: Candidate> Task<T> {
                             .as_mut()
                             .is_some_and(|candidate| !candidate.alive())
                         {
-                            state.error = Some("eGPU prepared worker exited".into());
+                            state.error = Some(GONE.into());
                             worker_cancel.store(true, Ordering::Release);
                         }
                         if worker_cancel.load(Ordering::Acquire) {
@@ -227,7 +243,8 @@ impl<T: Candidate> Task<T> {
         {
             return None;
         }
-        let model = state.candidate.take()?;
+        // The last look may be 20 ms old: another eGPU may be there by now.
+        let model = state.candidate.take_if(Candidate::alive)?;
         state.claimed = true;
         self.claimed.store(true, Ordering::Release);
         Some(model)
@@ -310,7 +327,14 @@ pub(crate) fn follow_frame_thread(worker: u32) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{follow_frame_thread, Candidate, Health, Task};
-    use std::{sync::Arc, thread, time::Duration};
+    use std::{
+        sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        },
+        thread,
+        time::Duration,
+    };
 
     #[test]
     fn a_handed_over_worker_runs_just_below_the_frame_thread() {
@@ -348,16 +372,35 @@ mod tests {
         worker.wait().unwrap();
     }
 
-    struct Worker;
+    struct Worker(Arc<AtomicBool>);
     impl Candidate for Worker {
         fn alive(&mut self) -> bool {
-            true
+            self.0.load(Ordering::Acquire)
         }
     }
 
     fn started(hold: bool) -> Task<Worker> {
         // Health::default() is not healthy: the internal model has published nothing.
-        Task::start_with_schedule(Arc::new(Health::default()), |_| Ok(Worker), || Ok(()), hold)
+        task(Arc::default(), Arc::new(AtomicBool::new(true)), hold)
+    }
+    fn task(health: Arc<Health>, alive: Arc<AtomicBool>, hold: bool) -> Task<Worker> {
+        Task::start_with_schedule(health, |_| Ok(Worker(alive)), || Ok(()), hold)
+    }
+
+    #[test]
+    fn a_worker_whose_egpu_was_just_replugged_is_not_handed_over() {
+        for plugged in [true, false] {
+            let (health, alive) = (Arc::new(Health::default()), Arc::new(AtomicBool::new(true)));
+            health.observe(true, true);
+            let task = task(Arc::clone(&health), Arc::clone(&alive), true);
+            while !task.ready() {
+                thread::sleep(Duration::from_millis(1));
+            }
+            // Between two looks of the preparer, 20 ms apart.
+            alive.store(plugged, Ordering::Release);
+            health.observe(true, true);
+            assert_eq!(task.claim().is_some(), plugged);
+        }
     }
 
     #[test]

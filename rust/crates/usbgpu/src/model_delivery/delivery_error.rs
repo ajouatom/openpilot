@@ -57,6 +57,13 @@ pub fn io(error: &io::Error) -> Classification {
     ) {
         return class("network", true);
     }
+    // The standard library gives a resolver failure no kind or number of its own.
+    if error
+        .to_string()
+        .starts_with("failed to lookup address information")
+    {
+        return class("dns", true);
+    }
     class("install", false)
 }
 pub fn http(error: &ureq::Error) -> Classification {
@@ -76,5 +83,18 @@ pub fn classify(error: &Error) -> Classification {
         Error::HttpStatus { code, .. } => http_status(*code),
         Error::Native(crate::Error::Io(error)) => io(error),
         _ => class("install", false),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::ToSocketAddrs;
+
+    #[test]
+    fn a_resolver_that_does_not_answer_is_no_faulty_install() {
+        // An empty label is refused without asking any server.
+        let error = ("a..b", 443).to_socket_addrs().unwrap_err();
+        assert_eq!(classify(&error.into()), class("dns", true));
     }
 }

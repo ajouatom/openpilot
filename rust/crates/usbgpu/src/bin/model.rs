@@ -26,29 +26,12 @@ fn paths(root: PathBuf, assets: PathBuf) -> Result<Paths, Error> {
 fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1).collect::<VecDeque<_>>();
     let mode = argument(&mut args)?;
-    if mode == "--present" {
-        let mut devices = PathBuf::from(hardware::SYSFS);
-        while let Some(flag) = args.pop_front() {
-            if flag != "--devices" {
-                return Err(Error::Contract("unknown presence argument").into());
-            }
-            devices = argument(&mut args)?.into();
-        }
-        return Ok(if model_delivery::presence::present(&devices) {
-            ExitCode::SUCCESS
-        } else {
-            ExitCode::FAILURE
-        });
-    }
     if mode == "--freeze-boot" {
         // Accept the pending external model once per real boot, before either backend.
         let mut root = std::env::current_dir()?;
         while let Some(flag) = args.pop_front() {
             match flag.as_str() {
                 "--root" => root = argument(&mut args)?.into(),
-                "--devices" => {
-                    argument(&mut args)?;
-                }
                 _ => return Err(Error::Contract("unknown freeze argument").into()),
             }
         }
@@ -72,7 +55,6 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
         )?;
     let mut worker = std::env::current_exe()?.with_file_name("openpilot-usbgpu-worker");
     let mut devices = PathBuf::from(hardware::SYSFS);
-    let mut identity_root = PathBuf::from("/");
     let mut expected_assets = None;
     let mut manifest_url = None;
     let mut network_wait_seconds = 0.0;
@@ -89,7 +71,6 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
             "--assets" => assets = argument(&mut args)?.into(),
             "--worker" => worker = argument(&mut args)?.into(),
             "--devices" => devices = argument(&mut args)?.into(),
-            "--identity-root" => identity_root = argument(&mut args)?.into(),
             "--expect-assets-manifest" => expected_assets = Some(argument(&mut args)?),
             "--manifest-url" => manifest_url = Some(argument(&mut args)?),
             "--retry-network" => retry_network = true,
@@ -113,7 +94,7 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
     }
     let manifest_url = match manifest_url {
         Some(url) => url,
-        None if matches!(mode.as_str(), "--ensure-if-egpu" | "--prepare-for-startup") => {
+        None if mode == "--ensure-if-egpu" => {
             match std::env::var("CARROT_BIG_MODEL_MANIFEST") {
                 Ok(value) => value,
                 Err(std::env::VarError::NotPresent) => {
@@ -126,14 +107,8 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
         }
         None => String::new(),
     };
-    if mode == "--boot"
-        && std::env::var_os("CARROT_BIG_MODEL_STARTUP_FAILED").is_some_and(|value| value == "1")
-    {
-        emit(serde_json::json!({"prepared":false}))?;
-        return Ok(ExitCode::SUCCESS);
-    }
     let cancelled = Arc::new(AtomicBool::new(false));
-    if mode != "--ensure-if-egpu" || retry_network {
+    if mode == "--smoke" || retry_network {
         signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&cancelled))?;
         signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&cancelled))?;
     }
@@ -141,7 +116,7 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
     match mode.as_str() {
         "--smoke" => {
             let model = model_path.ok_or(Error::Contract("missing smoke model"))?;
-            if cameras.is_empty() {cameras = model_delivery::validation::cameras("");}
+            if cameras.is_empty() {cameras = vec![[1928, 1208], [1344, 760]];}
             let binding = openpilot_usbgpu::worker_artifact::bind(&model, &paths.assets)?;
             if expected_assets
                 .as_deref()
@@ -152,14 +127,7 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
             let reports = smoke::run_with_assets(&worker, &model, &cameras, &cancelled, &binding)?;
             emit(serde_json::to_string_pretty(&reports)?)?;
         }
-        "--boot" => {
-            let prepared = boot::prepare(&boot::Config {paths, worker, runner: std::env::current_exe()?, devices, identity_root}, &cancelled)?;
-            emit(serde_json::json!({"prepared":prepared}))?;
-        }
-        "--prepare-for-startup" => {
-            let delivered = model_delivery::background::prepare_for_startup(&paths, &manifest_url, retry_network, &cancelled)?;
-            return Ok(if delivered { ExitCode::SUCCESS } else { ExitCode::FAILURE });
-        }
+        "--boot" => emit(serde_json::json!({"prepared":boot::prepare(&paths)?}))?,
         "--ensure-if-egpu" => {
             let params = openpilot_params::Params::for_runtime()?;
             model_delivery::background::run_retrying(&model_delivery::background::Config {
@@ -173,7 +141,7 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
         "--ready" => return Ok(if model::compiled_path(&paths).is_some() {ExitCode::SUCCESS} else {ExitCode::FAILURE}),
         "--active-sha" => emit(model::selected_manifest(&paths).map_or_else(String::new, |model| model.sha256))?,
         "--active-path" => emit(model::selected_manifest(&paths).map_or_else(String::new, |model| paths.cache.join(model.cache_filename()).display().to_string()))?,
-        "--help" => emit("openpilot-usbgpu-model --boot|--present|--ready|--active-sha|--active-path|--ensure-if-egpu|--prepare-for-startup|--smoke MODEL.pkl [--camera WIDTHxHEIGHT]")?,
+        "--help" => emit("openpilot-usbgpu-model --boot|--ready|--active-sha|--active-path|--ensure-if-egpu|--smoke MODEL.pkl [--camera WIDTHxHEIGHT]")?,
         _ => return Err(Error::Contract("unknown model command").into()),
     }
     Ok(ExitCode::SUCCESS)

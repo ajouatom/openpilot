@@ -124,13 +124,6 @@ fn update(
         }
     }
     let model = fetch_manifest(&super::agent(15), config.manifest_url)?;
-    // Fail before an 800 MB download that could never be installed.
-    if model.precompiled_only() && !super::assets::shipped(&config.paths.assets, &model.sha256) {
-        return Err(super::Error::Invalid(
-            "this version has no eGPU package for the selected model".into(),
-        )
-        .into());
-    }
     let (path, changed) = ensure_fallible(
         &super::agent(30),
         &model,
@@ -168,7 +161,8 @@ fn update(
         detail: None,
     };
     if active.precompiled_only() {
-        if super::precompiled::installed(&active, &config.paths.cache, &config.paths.assets)?
+        // By its hashes: the check before the manager may have run out of time.
+        if super::precompiled::verified(&active, &config.paths.cache, &config.paths.assets)?
             .is_some()
         {
             reporter.update(
@@ -282,7 +276,9 @@ pub fn run_retrying(
     if !(known || present || compiled) {
         return Ok(());
     }
-    if !known {
+    // A model left from another comma proves no eGPU: jetlink keeps the USB port
+    // of a comma that has one away from a Jetson.
+    if present && !known {
         remember(config.params)?;
     }
     deliver(
@@ -295,25 +291,6 @@ pub fn run_retrying(
         cancelled,
     )
     .map(|_| ())
-}
-
-/// Startup is explicitly requested by the launcher: no hardware-history gate and no GPU open.
-/// Unlike background delivery, terminal failure must return false to the launcher.
-pub fn prepare_for_startup(
-    paths: &Paths,
-    manifest_url: &str,
-    retry_network: bool,
-    cancelled: &AtomicBool,
-) -> Result<bool, Error> {
-    deliver(
-        &DeliveryConfig {
-            paths,
-            manifest_url,
-            network_wait_seconds: 0.0,
-        },
-        retry_network,
-        cancelled,
-    )
 }
 
 fn deliver(
@@ -385,4 +362,101 @@ fn deliver(
         }
     }
     Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_plugged_egpu_marks_the_comma_as_having_one() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            models: root.path().join("models"),
+            cache: root.path().join("cache"),
+            assets: root.path().join("assets"),
+        };
+        // The files alone, as after a restored backup.
+        let model = super::super::pinned_manifest();
+        super::super::precompiled::tests::install(&paths.cache, &model);
+        std::fs::File::create(paths.cache.join(model.cache_filename()))
+            .unwrap()
+            .set_len(model.size)
+            .unwrap();
+        let state = serde_json::json!({ "active": model }).to_string();
+        std::fs::write(paths.cache.join("state.json"), state).unwrap();
+        assert!(model::compiled_path(&paths).is_some());
+        let params = Params::open(&root.path().join("params"), "d").unwrap();
+        let usb = root.path().join("usb");
+        let update = || {
+            let config = Config {
+                paths: &paths,
+                params: &params,
+                devices: &usb,
+                manifest_url: "",
+                network_wait_seconds: 0.,
+            };
+            run_retrying(&config, true, &AtomicBool::new(true)).unwrap();
+            remembered(&params).unwrap()
+        };
+        assert!(!update());
+        std::fs::create_dir_all(usb.join("2-1")).unwrap();
+        for (name, value) in [
+            ("idVendor", "add1"),
+            ("idProduct", "0001"),
+            ("speed", "10000"),
+        ] {
+            std::fs::write(usb.join("2-1").join(name), value).unwrap();
+        }
+        assert!(update());
+    }
+
+    /// The check before the manager has a time limit: what it did not finish,
+    /// the updater does.
+    #[test]
+    fn the_updater_finds_a_damaged_install_of_the_right_size() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            models: root.path().join("models"),
+            cache: root.path().join("cache"),
+            assets: root.path().join("assets"),
+        };
+        let (model, path) = super::super::precompiled::tests::small(&paths.cache);
+        std::fs::write(paths.cache.join(model.cache_filename()), "model").unwrap();
+        let state = serde_json::json!({ "active": model }).to_string();
+        std::fs::write(paths.cache.join("state.json"), state).unwrap();
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/manifest.json", server.local_addr().unwrap());
+        let body = serde_json::to_string(&model).unwrap();
+        std::thread::spawn(move || {
+            for stream in server.incoming() {
+                let mut stream = stream.unwrap();
+                let _ = std::io::Read::read(&mut stream, &mut [0; 4096]);
+                let size = body.len();
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n{body}"
+                )
+                .unwrap();
+            }
+        });
+        let config = DeliveryConfig {
+            paths: &paths,
+            manifest_url: &url,
+            network_wait_seconds: 0.,
+        };
+        let check = || {
+            let mut reporter = Reporter::new(&paths.cache, 0.);
+            update(&config, &mut reporter, true, &AtomicBool::new(false))
+        };
+        assert!(check().unwrap());
+        std::fs::write(path, "mXdel").unwrap();
+        // It is fetched again; here the server of the model does not answer.
+        assert!(check().is_err());
+        assert!(
+            super::super::precompiled::installed(&model, &paths.cache, &paths.assets)
+                .unwrap()
+                .is_none()
+        );
+    }
 }

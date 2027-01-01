@@ -78,7 +78,12 @@ fn direct_phone(usb: &Path) -> Option<Host> {
 
 pub fn swap_target(root: &Path, data: Option<&str>, power: Option<&str>) -> Option<Host> {
     match (data, power) {
-        (Some("dfp"), Some("sink")) => Some(Host::Powered),
+        // An eGPU box that powers the comma looks the same until it enumerates,
+        // and it needs the host role: never swap where one has been used.
+        (Some("dfp"), Some("sink")) => {
+            (role(&root.join("data/params/d/UsbGpuHardwareSeen")).as_deref() != Some("1"))
+                .then_some(Host::Powered)
+        }
         (Some("dfp"), Some("source")) => {
             let model = fs::read_to_string(root.join("sys/firmware/devicetree/base/model")).ok()?;
             let road = root.join("data/params/d");
@@ -120,6 +125,37 @@ pub fn host_needed(usb: &Path) -> bool {
         Ok(false)
     };
     crate::gadget::egpu_present(usb).unwrap_or(true) || hub().unwrap_or(true)
+}
+
+/// What the log keeps of the Jetlink port: its roles and what enumerated on it.
+pub fn port(root: &Path) -> String {
+    let path = |absolute: &str| root.join(absolute.trim_start_matches('/'));
+    let word = |absolute: &str| role(&path(absolute)).unwrap_or_else(|| "?".into());
+    let mut devices: Vec<String> = fs::read_dir(path(USB_DEVICES))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            fs::canonicalize(path).is_ok_and(|real| real.to_string_lossy().contains("a600000.dwc3"))
+        })
+        .filter_map(|path| {
+            let name = path.file_name()?.to_str()?;
+            (name.contains('-') && !name.contains(':')).then_some(())?;
+            Some(format!(
+                "{}:{}",
+                role(&path.join("idVendor"))?,
+                role(&path.join("idProduct"))?
+            ))
+        })
+        .collect();
+    devices.sort();
+    format!(
+        "data={} power={} devices=[{}]",
+        word(DATA_ROLE),
+        word(POWER_ROLE),
+        devices.join(" ")
+    )
 }
 
 /// Wait for one stable target while a dock or eGPU enumerates. A swap can
@@ -288,6 +324,10 @@ mod tests {
         assert_eq!(target(Some("ufp"), Some("sink")), None);
         assert_eq!(target(Some("dfp"), Some("source")), None);
         assert_eq!(target(None, Some("sink")), None);
+        // An eGPU was used on this comma: a powering partner stays the device.
+        write(dir.path(), "data/params/d/UsbGpuHardwareSeen", "1");
+        assert_eq!(target(Some("dfp"), Some("sink")), None);
+        write(dir.path(), "data/params/d/UsbGpuHardwareSeen", "0");
         let mut role = DeviceRole::default();
         let mut step = |now: f64, data: &str, needed: bool| {
             role.step(
@@ -390,6 +430,7 @@ mod tests {
         let mut role = DeviceRole::default();
         let target = swap_target(root, Some("dfp"), Some("source")).unwrap();
         assert!(matches!(target, Host::Samsung { .. }));
+        assert_eq!(port(root), "data=dfp power=source devices=[04e8:6860]");
         let step = |role: &mut DeviceRole, now, host| {
             role.step(
                 now,

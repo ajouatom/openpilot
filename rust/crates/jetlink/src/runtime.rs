@@ -116,6 +116,8 @@ pub const PROBE_BUDGET: Duration = Duration::from_millis(100);
 /// and the peer's history runs unevenly.
 pub const WARM_JOIN_FRAMES: u32 = 100;
 pub const WARM_FRAME: Duration = Duration::from_millis(50);
+/// In the error of a peer the speed gate keeps from driving (`status`).
+pub const TOO_SLOW: &str = "frames average";
 
 /// The peer's frame times over the last two seconds, judged against the
 /// comma's 20 Hz. A recurrent graph (N16, Cinque Terre V3) steps its own
@@ -149,9 +151,20 @@ impl SpeedGate {
         (self.recent.len() >= frames)
             .then(|| self.recent.iter().rev().take(frames).sum::<f64>() / frames as f64)
     }
+    /// Not while the longer average would make it leave again at once: the
+    /// frames so far that still count when the first driving one is added.
     pub fn may_join(&self) -> bool {
+        let kept = self.recent.len().min(Self::LEAVE_FRAMES - 1);
         self.mean(Self::JOIN_FRAMES)
             .is_some_and(|mean| mean <= Self::JOIN_MEAN_MS)
+            && self
+                .mean(kept)
+                .is_some_and(|mean| mean <= Self::LEAVE_MEAN_MS)
+    }
+    /// The average that keeps a connected peer from ever joining.
+    pub fn kept_out(&self) -> Option<f64> {
+        self.mean(Self::LEAVE_FRAMES)
+            .filter(|mean| *mean > Self::JOIN_MEAN_MS)
     }
     /// The average that makes the driving peer leave, if it is that slow.
     pub fn too_slow(&self) -> Option<f64> {
@@ -277,6 +290,12 @@ impl Runtime {
             }
         }
     }
+    /// Whatever the peer has shown so far no longer lets it join.
+    fn disqualify(&mut self) {
+        self.probe_passed = false;
+        self.shadow_streak = 0;
+        self.speed.clear();
+    }
     fn lost(&mut self, error: impl std::fmt::Display) {
         if self.status.decision.source == Source::Jetlink {
             let fault = self.path.with_file_name("carrot-jetlink-fault");
@@ -285,16 +304,42 @@ impl Runtime {
             }
         }
         self.detail = error.to_string().chars().take(240).collect();
-        self.probe_passed = false;
-        self.shadow_streak = 0;
+        self.disqualify();
         self.status.decision = self.transition.update(false, self.controls, Outcome::Lost);
         self.cancel();
         self.model = None;
         self.parallax = None;
+        // The caller prepares a map, sound and side strips only for these.
+        self.navigation_model = false;
+        self.parallax_model = None;
         self.identity = None;
         self.abandoned = true;
         self.retry_at = Instant::now() + Duration::from_secs(5);
         // A cancelled worker is drained before any new work is submitted.
+    }
+    /// One answered frame. Sent while the internal model was published it is a
+    /// shadow frame, which qualifies (or not) a join.
+    fn judge(&mut self, elapsed: Duration) {
+        self.speed.record(elapsed.as_secs_f64() * 1000.0);
+        if self.status.decision.source != Source::Jetlink {
+            self.probe_passed = elapsed <= PROBE_BUDGET && self.speed.may_join();
+            self.shadow_streak = if elapsed <= WARM_FRAME {
+                self.shadow_streak.saturating_add(1)
+            } else {
+                0
+            };
+            self.explain_speed();
+        } else if let Some(mean) = self.speed.too_slow() {
+            // Leaves at the next `begin`; the link stays up. With the
+            // fast frames from before it slowed down still counted, it
+            // was back after a few and out again the next frame.
+            self.disqualify();
+            self.detail = format!(
+                "Jetlink {TOO_SLOW} {mean:.0} ms, over the {} ms a 20 Hz frame allows; the internal model drives",
+                SpeedGate::LEAVE_MEAN_MS
+            );
+            eprintln!("{}", self.detail);
+        }
     }
     fn collect(&mut self, result: Result<Complete, Error>) -> Option<DrivingPrediction> {
         let was_connecting = self.connecting;
@@ -333,25 +378,7 @@ impl Runtime {
                 self.parallax = parallax;
                 let elapsed = stages.total();
                 self.last_stages = Some(stages);
-                // Collected for a frame sent while the internal model was
-                // published: a shadow frame, which qualifies (or not) a join.
-                self.speed.record(elapsed.as_secs_f64() * 1000.0);
-                if self.status.decision.source != Source::Jetlink {
-                    self.probe_passed = elapsed <= PROBE_BUDGET && self.speed.may_join();
-                    self.shadow_streak = if elapsed <= WARM_FRAME {
-                        self.shadow_streak.saturating_add(1)
-                    } else {
-                        0
-                    };
-                } else if let Some(mean) = self.speed.too_slow() {
-                    // Leaves at the next `begin`; the link stays up.
-                    self.probe_passed = false;
-                    self.detail = format!(
-                        "Jetlink frames average {mean:.0} ms, over the {} ms a 20 Hz frame allows; the internal model drives",
-                        SpeedGate::LEAVE_MEAN_MS
-                    );
-                    eprintln!("{}", self.detail);
-                }
+                self.judge(elapsed);
                 self.status.execution_ms = elapsed.as_secs_f64() * 1000.0;
                 // As carrot's model.py: a frame over 50 ms is reported, at most
                 // once a second, and still used.
@@ -380,6 +407,20 @@ impl Runtime {
                 }
                 None
             }
+        }
+    }
+    /// Says why a connected peer does not take over, until it is fast enough.
+    fn explain_speed(&mut self) {
+        if self.speed.may_join() {
+            if self.detail.contains(TOO_SLOW) {
+                self.detail.clear();
+            }
+        } else if let (true, Some(mean)) = (self.detail.is_empty(), self.speed.kept_out()) {
+            self.detail = format!(
+                "Jetlink {TOO_SLOW} {mean:.0} ms, joining needs {} ms; the internal model drives",
+                SpeedGate::JOIN_MEAN_MS
+            );
+            eprintln!("{}", self.detail);
         }
     }
     /// Whether frames should carry N16 navigation inputs.
@@ -445,6 +486,10 @@ impl Runtime {
             && self.small_runs >= 3
             && !self.pending;
         self.status.validated = ready;
+        if !camera_ready {
+            // The eGPU drives: what the peer answered before that is old.
+            self.disqualify();
+        }
         // carrot's JoiningModel switches on the first frame and, when the peer
         // does not answer, holds modeld for the whole 150 ms budget every 5 s
         // (dropped frames, commIssue at a standstill). Join only after a
@@ -713,6 +758,94 @@ mod tests {
             .is_some_and(|mean| (mean - 70.).abs() < 1e-9));
         slow.clear();
         assert!(slow.too_slow().is_none());
+    }
+
+    /// Frames of these times against a car that always allows a join, and the
+    /// model that is published for each of them.
+    fn published(runtime: &mut Runtime, times: &[u64], warm: bool) -> Vec<Source> {
+        let allowed = |runtime: &Runtime| ControlState {
+            join_allowed: !warm,
+            warm_join: warm && runtime.shadow_streak >= WARM_JOIN_FRAMES,
+        };
+        let mut sources = Vec::new();
+        for ms in times {
+            let controls = allowed(runtime);
+            runtime.status.decision =
+                runtime
+                    .transition
+                    .update(runtime.probe_passed, controls, Outcome::None);
+            sources.push(runtime.status.decision.source);
+            runtime.judge(Duration::from_millis(*ms));
+        }
+        sources
+    }
+
+    #[test]
+    fn a_peer_that_left_for_speed_earns_the_join_again_from_zero() {
+        for (warm, needed) in [(true, WARM_JOIN_FRAMES as usize), (false, 20)] {
+            let mut runtime = Runtime::new(Path::new("/nonexistent/carrot-jetlink.sock")).unwrap();
+            let fast = published(&mut runtime, &[40; 100], warm);
+            assert_eq!(
+                fast[99],
+                if warm {
+                    Source::Native
+                } else {
+                    Source::Jetlink
+                }
+            );
+            published(&mut runtime, &[60], warm);
+            while runtime.probe_passed {
+                published(&mut runtime, &[60], warm);
+            }
+            // Fast again: back once, with as many new frames as the first time.
+            let again = published(&mut runtime, &[40; 200], warm);
+            let back = again.iter().position(|s| *s == Source::Jetlink).unwrap();
+            assert_eq!(back, needed);
+            assert!(again[back..].iter().all(|s| *s == Source::Jetlink));
+        }
+    }
+
+    #[test]
+    fn a_first_join_is_not_undone_by_the_frames_before_it() {
+        let mut runtime = Runtime::new(Path::new("/nonexistent/carrot-jetlink.sock")).unwrap();
+        published(&mut runtime, &[70; 40], false);
+        let sources = published(&mut runtime, &[45; 100], false);
+        let joined = sources.iter().position(|s| *s == Source::Jetlink).unwrap();
+        assert!(sources[joined..].iter().all(|s| *s == Source::Jetlink));
+        // The same with the window of the longer average not full yet, or full
+        // and about to drop its one fast frame.
+        for before in [vec![60; 19], [vec![18], vec![58; 19]].concat()] {
+            let mut runtime = Runtime::new(Path::new("/nonexistent/carrot-jetlink.sock")).unwrap();
+            published(&mut runtime, &before, false);
+            let sources = published(&mut runtime, &[48; 100], false);
+            let joined = sources.iter().position(|s| *s == Source::Jetlink).unwrap();
+            assert!(sources[joined..].iter().all(|s| *s == Source::Jetlink));
+        }
+    }
+
+    #[test]
+    fn a_peer_too_slow_to_join_says_so_until_it_is_fast() {
+        let mut runtime = Runtime::new(Path::new("/nonexistent/carrot-jetlink.sock")).unwrap();
+        for _ in 0..SpeedGate::LEAVE_FRAMES {
+            assert_eq!(runtime.detail, "");
+            runtime.speed.record(50.);
+            runtime.explain_speed();
+        }
+        assert!(runtime.detail.contains("frames average 50 ms"));
+        for _ in 0..SpeedGate::JOIN_FRAMES {
+            runtime.speed.record(40.);
+            runtime.explain_speed();
+        }
+        assert_eq!(runtime.detail, "");
+    }
+
+    #[test]
+    fn a_lost_peer_needs_no_inputs() {
+        let mut runtime = Runtime::new(Path::new("/nonexistent/carrot-jetlink.sock")).unwrap();
+        runtime.navigation_model = true;
+        runtime.parallax_model = Some(parallax::Profile::NooV8);
+        runtime.lost("unplugged");
+        assert!(!runtime.navigation_model() && runtime.parallax_model().is_none());
     }
 
     #[test]
