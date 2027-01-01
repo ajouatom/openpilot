@@ -478,7 +478,7 @@ async def _run_tool_job(job: Dict[str, Any]) -> None:
             f"git switch -c {shlex.quote(branch)} --track {shlex.quote(f'origin/{branch}')}"
           )
       if fetch_target:
-        rc_one = await _stream_git_steps(job, repo_dir, fetch_branch_commands(repo_dir, *fetch_target), timeout=180)
+        rc_one = await _stream_git_steps(job, repo_dir, fetch_branch_commands(repo_dir, *fetch_target), timeout=900)
         if rc_one != 0:
           jobs.finish(job, ok=False, result=jobs.result_from_log(job, rc_one))
           return
@@ -728,7 +728,7 @@ async def _run_tool_job(job: Dict[str, Any]) -> None:
         return
 
       # Shallow clone: origin/<branch> may be missing or stale (foreign branches are not fetched); refresh it first.
-      rc_one = await _stream_git_steps(job, repo_dir, fetch_branch_commands(repo_dir, "origin", branch, refresh=True), timeout=180)
+      rc_one = await _stream_git_steps(job, repo_dir, fetch_branch_commands(repo_dir, "origin", branch, refresh=True), timeout=900)
       if rc_one != 0:
         jobs.finish(job, ok=False, result=jobs.result_from_log(job, rc_one))
         return

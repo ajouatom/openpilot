@@ -661,10 +661,12 @@ def test_web_branch_list_on_shallow_clone_lists_ls_remote_without_download(web_d
 @pytest.mark.parametrize("api", ["job", "sync"])
 @pytest.mark.parametrize("branch", ["ahead", "same-as-tip"])
 def test_web_checkout_never_fetched_branch_on_shallow_clone(web_dispatcher, api, branch):
-  dispatcher, device, _ = web_dispatcher
+  dispatcher, device, commands = web_dispatcher
   seed, remotes, _ = shallow_layout(device)
   result = dispatch(dispatcher, api, "git_checkout", branch=f"origin/{branch}", kind="remote", remote="origin", name=branch)
   assert result["ok"], result
+  # A slow line gets its time (265 MB for a branch that is new here); a dead one ends after 2 min.
+  assert [cmd[1:5] for cmd in commands if "fetch" in cmd] in ([], [["-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=120"]]), commands
   assert git(device, "branch", "--show-current") == branch
   assert git(device, "rev-parse", "HEAD") == git(seed, "rev-parse", branch)
   assert git(device, "rev-parse", "--abbrev-ref", "@{upstream}") == f"origin/{branch}"

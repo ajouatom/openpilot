@@ -305,7 +305,8 @@ def fetch_branch_commands(repo_dir: str, remote: str, name: str, *, refresh: boo
   # The installer's clone follows its own branch only, and `--track` refuses any other.
   yield ["git", "config", "--replace-all", f"remote.{remote}.fetch", f"+refs/heads/*:refs/remotes/{remote}/*", r"^\+refs/heads/"]
   if refs.get(tracking) != sha:
-    yield ["git", "fetch", *_depth_flags(repo_dir, sha), remote, f"+{local}:{tracking}"]
+    # A branch that is new here is 265 MB, 221 s at 1.2 MB/s: the callers wait 15 min, and below 1 kB/s for 2 min Git gives up itself.
+    yield ["git", "-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=120", "fetch", *_depth_flags(repo_dir, sha), remote, f"+{local}:{tracking}"]
 
 
 def main() -> int:
