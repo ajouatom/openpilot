@@ -130,10 +130,11 @@ pub fn messages(
             {
                 data.insert("ADAPTIVE_CRUISE_MAIN_BTN".into(), 1.);
             }
-            if lfa == 0. && !frame.is_multiple_of(200) && frame % 200 < 12 {
+            if lfa == 0. && !driver_pressed && !frame.is_multiple_of(200) && frame % 200 < 12 {
                 data.insert("LFA_BTN".into(), 1.);
             }
-            if i.hud.enabled && !i.interlock {
+            // What the driver presses goes to the camera as it is: no SET over a cancel.
+            if i.hud.enabled && !i.interlock && !driver_pressed {
                 if !i.main_mode {
                     if frame % 200 > 10 && frame % 200 <= 16 && i.speed > 3. {
                         data.insert("ADAPTIVE_CRUISE_MAIN_BTN".into(), 1.);

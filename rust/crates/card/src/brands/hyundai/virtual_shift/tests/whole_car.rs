@@ -37,6 +37,9 @@ struct Rig {
     /// Its frames come in the cycles in which SCC goes out, or in the others.
     wheel_phase: u32,
     paddles: [bool; 2],
+    /// CRUISE_BUTTONS of the wheel, and those and LFA_BTN of every copy for the camera.
+    button: f64,
+    copies: Vec<[f64; 2]>,
     /// Pressed by another node: a second frame with the counter of the wheel's.
     other: [bool; 2],
     enabled: bool,
@@ -170,6 +173,8 @@ impl Rig {
             counter: 0,
             wheel_phase: 0,
             paddles: [false; 2],
+            button: 0.,
+            copies: Vec::new(),
             other: [false; 2],
             enabled: false,
             gas: 0.,
@@ -300,6 +305,7 @@ impl Rig {
                         ("COUNTER", f64::from(self.counter)),
                         ("LEFT_PADDLE", left),
                         ("RIGHT_PADDLE", right),
+                        ("CRUISE_BUTTONS", self.button),
                     ],
                 ));
             }
@@ -418,6 +424,11 @@ impl Rig {
                 let signal = message.signals.iter().find(|s| s.name == name).unwrap();
                 signal.physical(&signal.raw(&frame.data).unwrap()).unwrap()
             };
+            if (frame.address, frame.bus) == (0x1cf, 2) {
+                let names = ["CRUISE_BUTTONS", "LFA_BTN"];
+                self.copies
+                    .push(names.map(|name| read("CRUISE_BUTTONS", name)));
+            }
             if (frame.address, frame.bus) == (0x400, 0) {
                 self.views.push((self.cycle, frame.data[4]));
             }
@@ -561,6 +572,23 @@ fn with_the_setting_off_the_paddles_do_what_they_always_did() {
     assert_eq!(car.modes(), [1, 0, 1, 0, 1, 0, 1]);
     assert!(car.pause.contains(&true));
     assert!(sent(car.last().accel, 0.8), "the planner may push");
+}
+
+/// The camera's own cruise waits, so its copy gets a SET and an LFA press every 2 s. Python
+/// puts them over the cancel, the gap or the RES that the driver presses.
+#[test]
+fn the_camera_gets_what_the_driver_presses_and_no_set_in_its_place() {
+    let mut car = Rig::new("0");
+    car.enabled = true;
+    for button in [0., 1., 2., 3., 4.] {
+        car.button = button;
+        car.run(2);
+        car.copies.clear();
+        car.run(400);
+        assert_eq!(car.copies.len(), 200);
+        let ours = car.copies.iter().filter(|copy| **copy != [button, 0.]);
+        assert_eq!(ours.count() > 0, button == 0., "{button}");
+    }
 }
 
 #[test]
