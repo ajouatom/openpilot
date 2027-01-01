@@ -1,5 +1,7 @@
+pub mod alt_head_unit;
 pub mod burst;
 pub mod curve;
+pub mod ev4_section;
 mod events;
 mod limits;
 mod merge_guard;
@@ -23,6 +25,9 @@ pub struct Event {
     pub subtype: u8,
     pub target: f64,
     pub cancelled: bool,
+    /// Bumps: the nearest announcement, and whether one came again from nearer.
+    pub min_offset: f64,
+    pub reconfirmed: bool,
 }
 
 #[derive(Default, Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -57,6 +62,9 @@ pub struct Input<'a> {
     /// Alternate eight-byte PROLONG profile on 0x4B8, selected by receipt.
     pub profile_4b8: Option<&'a Values>,
     pub status: Option<&'a Values>,
+    /// Limit and warning code of a 24-byte 0x380.
+    pub status_codes: Option<ev4_section::Status>,
+    pub alt: alt_head_unit::AltInput,
     pub proshort: Option<&'a Values>,
     pub proshort_4b7: Option<&'a Values>,
     pub ramp: Option<&'a Values>,
@@ -101,7 +109,7 @@ pub struct Navigation {
     /// KIA_PV5: wrapped 0x364/0x093 with the 0x380 section status.
     pub wrapped: bool,
     /// KIA_EV4 (carrot 693efb885/e48fff204): wrapped 0x364/0x099/0x093;
-    /// position stays on 0x4B4.
+    /// its 0x363 position is not read.
     pub ev4: bool,
     pub total_distance: f64,
     pub speed_limit_distance: f64,
@@ -125,6 +133,14 @@ pub struct Navigation {
     pub camera_status_target: Option<f64>,
     pub speed_zone_active: bool,
     pub speed_zone_speed: f64,
+    /// EV4: 0x380 confirmed the zone and holds it.
+    pub speed_zone_uses_status: bool,
+    speed_zone_lost: Option<u64>,
+    pub ev4_section: ev4_section::Sections,
+    pub alt: alt_head_unit::AltHeadUnit,
+    on_controlled_access: bool,
+    /// EV4: a kind-7 profile of this limit is a section now.
+    section_alert: Option<f64>,
     /// VehicleNaviSectionAvgControl: 0 holds the section cap through the zone.
     pub section_avg_control: bool,
     pub merge: merge_guard::MergeGuard,
@@ -138,6 +154,9 @@ pub struct Navigation {
     pub school_active: bool,
     pub school_start_distance: f64,
     pub school_uses_status: bool,
+    /// EV4: the 30 km/h of 0x380 confirmed the school zone, not a map warning.
+    pub school_uses_navi_status: bool,
+    school_lost: Option<u64>,
     pub pv5_section_previous: bool,
     pub pv5_completed_speed: f64,
     pub curve: curve::CurveState,
@@ -188,6 +207,12 @@ impl Navigation {
             camera_status_target: None,
             speed_zone_active: false,
             speed_zone_speed: 0.,
+            speed_zone_uses_status: false,
+            speed_zone_lost: None,
+            ev4_section: ev4_section::Sections::default(),
+            alt: alt_head_unit::AltHeadUnit::default(),
+            on_controlled_access: false,
+            section_alert: None,
             section_avg_control: false,
             merge: merge_guard::MergeGuard::default(),
             section_merge_ignored: false,
@@ -197,6 +222,8 @@ impl Navigation {
             school_active: false,
             school_start_distance: 0.,
             school_uses_status: false,
+            school_uses_navi_status: false,
+            school_lost: None,
             pv5_section_previous: false,
             pv5_completed_speed: 0.,
             curve: curve::CurveState::default(),
@@ -222,16 +249,21 @@ impl Navigation {
         self.events.clear();
         self.camera_target = None;
         self.camera_event = None;
+        self.ev4_section.route_reset();
     }
     pub fn clear_school(&mut self) {
         self.school_active = false;
         self.school_start_distance = self.total_distance;
         self.school_uses_status = false;
+        self.school_uses_navi_status = false;
+        self.school_lost = None;
     }
     pub fn clear_speed_zone(&mut self) {
         self.section_exit_sample = None;
         self.speed_zone_active = false;
         self.speed_zone_speed = 0.;
+        self.speed_zone_uses_status = false;
+        self.speed_zone_lost = None;
         self.section_merge_ignored = false;
     }
     pub fn clear_route_filtered(&mut self) {
@@ -241,7 +273,7 @@ impl Navigation {
         self.section_exit_sample = None;
         self.section_warning_tail = false;
         self.events.retain(|event| match event.kind {
-            EventType::Camera => self.mode == 2,
+            EventType::Camera | EventType::School => self.mode == 2,
             EventType::Bump => false,
             EventType::SpeedZone => true,
         });
@@ -258,6 +290,17 @@ impl Navigation {
         }
     }
 
+    /// Where a camera warning that starts now is taken to end. EV4 0x364 warns speed * 7.6 m
+    /// before the camera (16 logged warnings of 60 to 100 km/h).
+    fn camera_warning_target(&self, speed: f64) -> f64 {
+        let lead = if self.ev4 {
+            self.distance_time.max(7.6)
+        } else {
+            self.distance_time
+        };
+        self.total_distance + speed * lead
+    }
+
     pub fn refresh(&mut self, settings: &Params) -> Result<bool, Error> {
         self.params_counter += 1;
         if self.params_counter < 100 {
@@ -270,14 +313,14 @@ impl Navigation {
         let changed = distance_time != self.distance_time;
         self.distance_time = distance_time;
         if changed && self.camera_status_target.is_some() {
-            self.camera_status_target =
-                Some(self.total_distance + self.camera_speed * distance_time);
+            self.camera_status_target = Some(self.camera_warning_target(self.camera_speed));
         }
         let mode = setting_int(settings, "VehicleNaviCanControl")?.clamp(0, 3);
         if mode != self.mode {
             self.mode = mode;
             if mode == 0 {
                 self.clear_events();
+                self.ev4_section.clear();
                 self.clear_speed_zone();
             } else if mode >= 2 {
                 self.clear_route_filtered();
@@ -337,6 +380,8 @@ mod ev4_tests {
             profile_slot1: None,
             profile_4b8: None,
             status: None,
+            status_codes: None,
+            alt: Default::default(),
             proshort: None,
             proshort_4b7: None,
             ramp: None,
@@ -1005,9 +1050,19 @@ mod ev4_tests {
         ]);
         // Route state 1 on path 8: the ramp path 9 would match it.
         let route = segment([0, 0, 0x41, 0, 0, 0, 0, 0]);
-        for (segment_4b9, curves) in [(None, 1), (Some(&route), 0)] {
+        // A 0x4DE that waits for its first position names the head unit.
+        let waiting = Some((
+            100,
+            u64::from_le_bytes([0xff, 0x1f, 0xe0, 0xff, 0xff, 0xff, 0xff, 0xff]),
+        ));
+        for (segment_4b9, position_4de, curves) in [
+            (None, waiting, 1),
+            (None, None, 0),
+            (Some(&route), waiting, 0),
+        ] {
             let mut navigation = Navigation::with(false, false, 3., 1, false);
             let mut step = input(segment_4b9, 100, 0);
+            step.alt.position_4de = position_4de;
             step.proshort_4b7 = Some(&curve);
             step.proshort_4b7_timestamp = 100;
             step.proshort_4b7_size = 8;

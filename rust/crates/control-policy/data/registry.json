@@ -456,6 +456,13 @@
     "siglin": null
   },
   {
+    "fingerprint": "GENESIS_GV80_PE",
+    "interface": "hyundai",
+    "accel": "base",
+    "volt_feedforward": false,
+    "siglin": null
+  },
+  {
     "fingerprint": "GMC_ACADIA",
     "interface": "gm",
     "accel": "gm",

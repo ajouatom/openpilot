@@ -24,11 +24,32 @@ pub struct Inputs {
         std::cell::RefCell<std::collections::HashMap<(u8, u32), (u64, Values)>>,
 }
 
+pub const GV80_PE: &str = "GENESIS_GV80_PE";
+
+/// Register an optional message and refuse frames of another length.
+fn add_sized(parser: &mut Parser, name: &str, now: u64) -> Result<(), Error> {
+    let Some(address) = parser.dbc.names.get(name).copied() else {
+        return Ok(());
+    };
+    parser.add(name, Some(f64::NAN), false, now)?;
+    Ok(parser.enforce_size(address)?)
+}
+
 impl Inputs {
     pub fn new(path: &Path, config: &CarConfig, now: u64) -> Result<Self, Error> {
         let dbc = Arc::new(Dbc::load(path)?);
+        let gv80_pe = config.candidate == GV80_PE;
         let fd = config.flags & f::CANFD != 0;
-        let mut pt = Parser::new(Arc::clone(&dbc), if fd { config.bus.ecan } else { 0 }, now);
+        // An older rust/bin/radarcan-dbc has no such file: card starts without these messages.
+        let overlay = path.with_file_name("hyundai_canfd_gv80_pe.dbc");
+        let pt_dbc = if gv80_pe && overlay.exists() {
+            let mut own = Dbc::load(path)?;
+            own.overlay(Dbc::load(&overlay)?);
+            Arc::new(own)
+        } else {
+            Arc::clone(&dbc)
+        };
+        let mut pt = Parser::new(pt_dbc, if fd { config.bus.ecan } else { 0 }, now);
         let mut alt = if fd {
             Some(Parser::new(Arc::clone(&dbc), config.bus.acan, now))
         } else {
@@ -71,19 +92,42 @@ impl Inputs {
                     "NEW_MSG_4B7",
                     "NEW_MSG_4B0",
                     "NEW_MSG_4BF",
+                    "NEW_MSG_4B5",
+                    "NEW_MSG_4DE",
                 ][..]
             };
             // Stock-navigation inputs are optional: a DBC without one (an older
             // installed rust/bin/radarcan-dbc) must not stop card. Readers already
             // treat an unregistered message as absent.
             for name in names {
-                if dbc.names.contains_key(*name) {
+                if matches!(
+                    *name,
+                    "CANFD_HDA_INFO_364"
+                        | "CANFD_NAVI_SEGMENT_099"
+                        | "CANFD_NAVI_STUB_09A"
+                        | "HDA_INFO_4A3"
+                        | "NEW_MSG_4B4"
+                        | "NEW_MSG_4B9"
+                        | "NEW_MSG_4BF"
+                ) {
+                    // carrot get_can_parsers_canfd `nav_addresses`
+                    add_sized(&mut pt, name, now)?;
+                } else if dbc.names.contains_key(*name) {
                     pt.add(name, Some(f64::NAN), false, now)?;
                 }
             }
-            if config.candidate == "KIA_PV5" {
+            if gv80_pe {
+                for name in [
+                    super::vehicle_gps::HIGH_RATE_MESSAGE,
+                    super::vehicle_gps::HIGH_RATE_HEADING_MESSAGE,
+                    "NEW_MSG_4DC",
+                ] {
+                    add_sized(&mut pt, name, now)?;
+                }
+            }
+            if gv80_pe || matches!(config.candidate.as_str(), "KIA_PV5" | "KIA_EV4") {
                 if let Some(parser) = &mut alt {
-                    parser.add("CANFD_NAVI_STATUS_380", Some(f64::NAN), false, now)?;
+                    add_sized(parser, "CANFD_NAVI_STATUS_380", now)?;
                 }
             }
             if config.flags & f::ALT_BUTTONS == 0 {
@@ -350,9 +394,17 @@ impl Inputs {
                 self.diagnostics.retain_warnings(alt);
             }
         }
+        // carrot `CarInterface.update`: the Comma Pedal parser counts like the others.
+        if let Some(pedal) = &mut self.pedal {
+            if valid {
+                valid = pedal.can_valid();
+            }
+            self.diagnostics.retain_warnings(pedal);
+        }
         let timeout = self.pt.bus_timeout()
             || self.cam.bus_timeout()
-            || self.alt.as_ref().is_some_and(Parser::bus_timeout);
+            || self.alt.as_ref().is_some_and(Parser::bus_timeout)
+            || self.pedal.as_ref().is_some_and(Parser::bus_timeout);
         [valid, timeout]
     }
 }
@@ -400,6 +452,7 @@ mod tests {
             "CANFD_NAVI_PROSHORT_094",
             "CANFD_NAVI_RAMP_098",
             "CANFD_NAVI_STUB_09A",
+            "CANFD_NAVI_STATUS_380",
         ];
         let mut skip = false;
         let mut older = String::new();
@@ -420,13 +473,39 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("hyundai_canfd_generated.dbc");
         std::fs::write(&path, older).unwrap();
-        for candidate in ["HYUNDAI_TUCSON_4TH_GEN", "KIA_EV4"] {
+        for candidate in ["HYUNDAI_TUCSON_4TH_GEN", "KIA_EV4", "KIA_PV5", GV80_PE] {
             let inputs = Inputs::new(&path, &canfd(candidate), 0).unwrap();
             assert!(!inputs.pt.states.contains_key(&0x4B7), "{candidate}");
         }
         let inputs = Inputs::new(&current, &canfd("HYUNDAI_TUCSON_4TH_GEN"), 0).unwrap();
         assert!(inputs.pt.states.contains_key(&0x4BA));
         assert!(inputs.pt.states.contains_key(&0x4B7));
+    }
+
+    #[test]
+    fn a_navigation_frame_of_another_length_is_not_read() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../opendbc_repo/opendbc/dbc/hyundai_canfd_generated.dbc");
+        for (candidate, address, size, wrong) in [
+            ("HYUNDAI_IONIQ_5_PE", 0x4a3, 8, 4),
+            ("HYUNDAI_IONIQ_5_PE", 0x4b9, 8, 1),
+            ("KIA_EV4", 0x364, 16, 12),
+            ("KIA_PV5", 0x099, 24, 8),
+        ] {
+            let mut inputs = Inputs::new(&path, &canfd(candidate), 1).unwrap();
+            let packet = |mono_time, len| Packet {
+                mono_time,
+                frames: vec![openpilot_can::Frame {
+                    address,
+                    data: vec![0; len],
+                    bus: 0,
+                }],
+            };
+            let batch = [packet(2, wrong), packet(3, size), packet(4, wrong)];
+            inputs.update(&batch).unwrap();
+            assert_eq!(inputs.pt.raw[&address].len(), size);
+            assert_eq!(inputs.pt.states[&address].timestamps, [3]);
+        }
     }
 
     #[test]

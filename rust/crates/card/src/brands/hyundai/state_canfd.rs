@@ -1,7 +1,8 @@
 use super::{
     flags as f,
     jerk::CARROT_SPEED,
-    parser_inputs::{Channel, Inputs},
+    navigation::curve::hda_state,
+    parser_inputs::{Channel, Inputs, GV80_PE},
     state::State,
     state_fields::{self, float32, int16},
     wire::{get, Values},
@@ -307,6 +308,14 @@ fn update_road(
     ret.set_cluster_speed_limit(float32(super::lane_hold::cluster_speed_limit(
         state, latest, ccnc,
     ))?);
+    // The last limit and warning of a dead 0x4A3 / 0x364 must not meet the fresh frames of the
+    // other navigation inputs of these cars. The rest keep it, as in carrot.
+    let other_inputs =
+        state.navigation.ev4 || state.config.candidate == GV80_PE || state.navigation.alt.active();
+    let hda = hda.filter(|_| {
+        let stamp = state.inputs.captured_stamp("hda_info_4a3");
+        !other_inputs || hda_state(hda, stamp, state.inputs.pt.last_update).2
+    });
     let mut camera = false;
     if let Some(data) = hda {
         let mut limit = get(data, "SPEED_LIMIT")?;
@@ -325,8 +334,31 @@ fn update_road(
     if state.navigation.wrapped {
         let data = super::state_navigation::data(state)?;
         camera = state.navigation.pv5_camera_warning(&data.input(hda))?;
+    } else if state.config.candidate == GV80_PE
+        && state.metric
+        && ret.reborrow_as_reader().get_speed_limit() == 0.
+    {
+        if let Some(limit) = gv80_pe_status_limit(state) {
+            ret.set_speed_limit(limit);
+        }
     }
     Ok(camera)
+}
+
+/// carrot: A-CAN 0x380 (24 bytes) repeats the cluster speed limit (km/h) in byte 12, used
+/// while HDA_INFO_4A3 has none.
+fn gv80_pe_status_limit(state: &State) -> Option<f32> {
+    const NAME: &str = "CANFD_NAVI_STATUS_380";
+    let alt = state.inputs.alt.as_ref()?;
+    let now = state.inputs.pt.last_update;
+    let limit = *alt
+        .raw
+        .get(&0x380)
+        .filter(|data| data.len() == 24)?
+        .get(12)?;
+    let age = now.checked_sub(state.inputs.stamp(Channel::Alt, NAME))?;
+    (age <= 1_000_000_000 && !alt.bus_timeout() && (1..255).contains(&limit))
+        .then(|| f32::from(limit))
 }
 
 fn update_gear(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> Result<(), Error> {
@@ -346,7 +378,9 @@ fn update_gear(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> 
         // carrot 51058773: GV80 GEAR_ALT holds a step only while in Drive.
         let drive = ret.reborrow_as_reader().get_gear_shifter()? == GearShifter::Drive;
         ret.set_gear_step(
-            if state.config.candidate == "GENESIS_GV80" && !(drive && (1..=8).contains(&step)) {
+            if matches!(state.config.candidate.as_str(), "GENESIS_GV80" | GV80_PE)
+                && !(drive && (1..=8).contains(&step))
+            {
                 0
             } else {
                 step

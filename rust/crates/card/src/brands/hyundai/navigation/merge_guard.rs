@@ -77,11 +77,13 @@ impl MergeGuard {
                 self.warning_speed = speed;
             }
         } else if self.warning {
-            // A falling warning is where the camera was passed.
-            self.last_pass = Some((total, self.warning_speed, now));
+            // A falling warning is where the camera was passed, a lost signal is not.
+            if hda_fresh {
+                self.last_pass = Some((total, self.warning_speed, now));
+                self.pending = false;
+            }
             self.warning = false;
             self.warning_speed = 0.;
-            self.pending = false;
         }
     }
 
@@ -91,6 +93,11 @@ impl MergeGuard {
                 && (now == 0 || at == 0 || (0..=START_CAM_CONFIRM_NS).contains(&elapsed(now, at)))
                 && (speed <= 0. || section_speed <= 0. || (speed - section_speed).abs() < 1.)
         })
+    }
+
+    /// The warning of the start camera has just ended.
+    pub fn start_camera_passed(&self, section_speed: f64, now: u64, total: f64) -> bool {
+        !self.warning && self.start_camera_passed_recently(section_speed, now, total)
     }
 
     fn start_camera_approached(&self, section_speed: f64, now: u64, total: f64) -> bool {

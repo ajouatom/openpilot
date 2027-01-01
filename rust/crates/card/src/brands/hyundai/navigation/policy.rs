@@ -138,7 +138,10 @@ impl Policy {
             .iter()
             .enumerate()
             .filter(|(_, e)| {
-                e.kind == EventType::Bump && e.target > nav.total_distance && !e.cancelled
+                e.kind == EventType::Bump
+                    && e.target > nav.total_distance
+                    && !e.cancelled
+                    && nav.bump_allowed(e, c.v_ego, output.speed_limit)
             })
             .map(|(i, _)| i)
             .collect();
@@ -194,9 +197,10 @@ impl Policy {
         if !active {
             return;
         }
+        let remaining = nav.ev4_section.remaining(nav.total_distance);
         let allowance = self
             .section
-            .allowance_kph(self.time, nav.total_distance, None);
+            .allowance_kph(self.time, nav.total_distance, remaining);
         if allowance > 0. {
             let mut desired = allowance / ratio;
             if 0. < c.cruise_kph && c.cruise_kph < 250. {
@@ -207,19 +211,34 @@ impl Policy {
                 output.speed = navi_speed;
             }
         }
+        // A camera of an `alt_head_unit` needs its warning, and stays skipped by the driver.
+        if nav.alt.active() && output.speed_limit_distance <= 0. {
+            return;
+        }
         let other_camera = output.speed_limit > 0.
             && (output.speed_limit - speed).abs() >= 1.
             && output.speed_limit_distance > 0.;
         if !other_camera {
-            output.speed_limit_distance = nav
+            // The end of an announced EV4 section is its last camera.
+            let ahead = nav
                 .events
                 .iter()
                 .filter(|e| {
                     e.kind == EventType::Camera && e.speed == speed && e.target > nav.total_distance
                 })
                 .map(|e| e.target - nav.total_distance)
-                .reduce(f64::min)
-                .unwrap_or(0.);
+                .chain(remaining.filter(|left| *left <= 1000.))
+                .reduce(f64::min);
+            if !nav.ev4 {
+                output.speed_limit_distance = ahead.unwrap_or(0.);
+            } else if let Some(ahead) = ahead {
+                if output.speed_limit_distance <= 0. || ahead < output.speed_limit_distance {
+                    output.speed_limit_distance = ahead;
+                }
+                if output.speed_limit <= 0. {
+                    output.speed_limit = speed;
+                }
+            }
         }
     }
     /// A + press spent on a camera skip or bump cancel must not also raise the set speed.
@@ -289,6 +308,8 @@ mod tests {
             speed: 80.,
             subtype: 0,
             target,
+            min_offset: 0.,
+            reconfirmed: false,
             cancelled: false,
         }
     }

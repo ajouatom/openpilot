@@ -49,9 +49,8 @@ impl Hyundai {
         for bank in 0..if self.radar_group1 { 2 } else { 1 } {
             for index in 0..self.radar_msg_count {
                 let address = self.radar_start_addr + index;
-                let optional_stale = address
-                    >= self.radar_start_addr + self.radar_required_msg_count
-                    && !self.updated_tracks.contains(address);
+                // Mando: only what this scan brought is a measurement.
+                let stale = self.mando.is_some() && !self.updated_tracks.contains(address);
                 let mut track_state = 0;
                 let valid = if self.radar_group1 {
                     reader.signal(
@@ -80,7 +79,7 @@ impl Hyundai {
                     .pts
                     .get_mut(&id)
                     .ok_or(Error::Contract("Hyundai front point absent"))?;
-                point.measured = valid && !optional_stale;
+                point.measured = valid && !stale;
                 if !point.measured {
                     clear_front(point, base.v_ego);
                 } else if self.radar_group1 {

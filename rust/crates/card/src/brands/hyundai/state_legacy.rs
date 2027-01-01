@@ -1,6 +1,6 @@
 use super::{
     flags as f,
-    parser_inputs::Channel,
+    parser_inputs::{Channel, Inputs},
     state::State,
     state_fields::{self, float32, int16, timestamp},
     Error,
@@ -10,6 +10,60 @@ use openpilot_control_policy::math::clip;
 
 fn pt(state: &mut State, input: (&str, &str), now: u64) -> Result<f64, Error> {
     state.inputs.signal(Channel::Pt, input.0, input.1, now)
+}
+
+/// carrot casper_scc.py `stockFcaFaultConfirmed`, for the log: a front-camera fault counts after
+/// 100 ms, after 200 ms while SCC11 has no object either and nothing warns.
+#[derive(Default)]
+pub(super) struct CasperFca {
+    since: Option<u64>,
+    paired: u64,
+    counter: f64,
+    counter_stamp: u64,
+}
+
+impl CasperFca {
+    fn lasting(
+        &mut self,
+        inputs: &Inputs,
+        channel: Channel,
+        fault: bool,
+        warned: bool,
+    ) -> Result<bool, Error> {
+        let cp = inputs.parser(channel)?;
+        let now = cp.last_update;
+        // Not every car sends SCC11: an unregistered one reads 0.
+        let object = |name: &str| cp.signal("SCC11", name).unwrap_or(0.);
+        if object("AliveCounterACC") != self.counter {
+            self.counter = object("AliveCounterACC");
+            self.counter_stamp = inputs.stamp(channel, "SCC11");
+        }
+        if !fault {
+            self.since = None;
+            self.paired = 0;
+            return Ok(false);
+        }
+        let fca_stamp = inputs.stamp(channel, "FCA11");
+        let since = *self.since.get_or_insert(fca_stamp);
+        let recent = |stamp: u64| stamp > 0 && now.saturating_sub(stamp) <= 50_000_000;
+        let fresh = [
+            self.counter_stamp,
+            fca_stamp,
+            inputs.stamp(channel, "SCC12"),
+        ]
+        .into_iter()
+        .all(recent);
+        let fail = cp.signal("FCA11", "FCA_Failinfo")?;
+        let no_object = object("ACC_ObjStatus") == 2.
+            && object("ACC_ObjDist") > 204.65
+            && object("ACC_ObjRelSpd") > 239.45;
+        if fresh && fail == 3. && no_object {
+            self.paired = now;
+        }
+        let paired = fresh && recent(self.paired) && matches!(fail as u8, 0 | 3) && !warned;
+        let limit = if paired { 200_000_000 } else { 100_000_000 };
+        Ok(now.saturating_sub(since) >= limit)
+    }
 }
 
 pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> Result<(), Error> {
@@ -193,7 +247,16 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
                     .inputs
                     .signal(cruise_channel, "FCA11", "FCA_Status", now)?
                     == 3.;
-            ret.set_stock_scc_fault(fault);
+            let mut scc = |name: &str| state.inputs.signal(cruise_channel, "SCC12", name, now);
+            let scc_fault = scc("ACCFailInfo")? != 0. || scc("ACCMode")? == 3.;
+            let warned = warning || scc_warning || braking || scc("AEB_CmdAct")? != 0.;
+            let aeb_fault = scc("AEB_Failinfo")? != 0.;
+            ret.set_stock_fca_fault(fault);
+            ret.set_stock_scc_fault(scc_fault);
+            let lasting = state
+                .casper_fca
+                .lasting(&state.inputs, cruise_channel, fault, warned)?;
+            ret.set_stock_fca_fault_confirmed(aeb_fault || lasting);
             if fault {
                 warning = false;
                 braking = false;

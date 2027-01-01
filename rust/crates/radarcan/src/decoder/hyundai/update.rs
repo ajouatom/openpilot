@@ -1,5 +1,5 @@
 use super::{corner::Corner, Hyundai};
-use crate::{base::Base, data::Data, Error};
+use crate::{base::Base, data::Data, integer_set::IntegerSet, Error};
 use openpilot_can::Packet;
 
 impl Hyundai {
@@ -26,7 +26,18 @@ impl Hyundai {
             false
         };
         if self.radar_tracks {
-            if let Some(reader) = &mut self.rcp_tracks {
+            if let (Some(reader), Some(scan)) = (&mut self.rcp_tracks, &mut self.mando) {
+                let mut arrivals = IntegerSet::default();
+                reader.update(packets, &mut arrivals)?;
+                if let Some(packet) = packets.last() {
+                    track_ready = scan.ready(
+                        reader,
+                        &mut self.updated_tracks,
+                        arrivals.iter().collect(),
+                        packet.mono_time,
+                    );
+                }
+            } else if let Some(reader) = &mut self.rcp_tracks {
                 reader.update(packets, &mut self.updated_tracks)?;
                 track_ready = self.updated_tracks.contains(self.trigger_msg_tracks);
             }

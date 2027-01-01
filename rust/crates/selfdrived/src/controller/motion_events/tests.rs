@@ -431,3 +431,22 @@ fn unknown_steering_angles_keep_the_take_control_warning() {
         .unwrap();
     assert_eq!(warned_after(true, 30., -99., &state), Some(1));
 }
+
+/// carrot test_casper_diagnostics_do_not_disengage_but_a_panda_fault_still_does.
+#[test]
+fn the_diagnoses_of_a_casper_ev_raise_no_event() {
+    let (mut c, mut p, _, mut car) = fixture();
+    let (names, options) = c.subscription();
+    let state = State::new(&names, options).unwrap();
+    for step in 0..31 {
+        let mut cs = car.get_root::<car_state::Builder<'_>>().unwrap();
+        cs.set_stock_scc_fault(true);
+        cs.set_stock_fca_fault(true);
+        cs.init_radar_input()
+            .set_receive_mono_time(1_000_000_000 + step * 50_000_000);
+        c.events.clear();
+        c.health_events(car.get_root_as_reader().unwrap(), &state, false, &mut p)
+            .unwrap();
+        assert!(!c.events.names().contains(&E::StockSccFault), "{step}");
+    }
+}

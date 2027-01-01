@@ -5,6 +5,7 @@ pub mod identity;
 pub use constructor::Environment;
 mod corner;
 mod front;
+mod mando;
 mod scc;
 mod update;
 
@@ -17,7 +18,6 @@ pub struct Hyundai {
     pub radar_group4: bool,
     pub radar_start_addr: u32,
     pub radar_msg_count: u32,
-    pub radar_required_msg_count: u32,
     pub radar_tracks: bool,
     pub radar_track_mode: i32,
     pub bosch: Option<bosch::receiver::Receiver>,
@@ -25,6 +25,8 @@ pub struct Hyundai {
     pub corner_object_180_tracks: bool,
     pub corner_object_430_tracks: bool,
     pub rcp_tracks: Option<Reader>,
+    /// Classic-CAN Mando front radar only.
+    pub(crate) mando: Option<mando::Scan>,
     pub rcp_scc: Option<Reader>,
     pub rcp_corner_objects: Option<Reader>,
     pub rcp_corner_objects_180: Option<Reader>,

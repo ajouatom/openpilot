@@ -75,6 +75,16 @@ impl Parser {
         Ok(())
     }
 
+    /// Drop frames of another length at a registered address, for protocol
+    /// variants that share it.
+    pub fn enforce_size(&mut self, address: u32) -> Result<(), Error> {
+        self.states
+            .get_mut(&address)
+            .ok_or_else(|| Error::Message(address.to_string()))?
+            .enforce_size = true;
+        Ok(())
+    }
+
     pub fn signal(&self, name: &str, signal: &str) -> Result<f64, Error> {
         let message = self.dbc.message(name)?;
         Self::read_value(message, self.states.get(&message.address), name, signal)

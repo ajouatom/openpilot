@@ -11,6 +11,9 @@ pub struct MessageState {
     pub ignore_alive: bool,
     pub ignore_checksum: bool,
     pub ignore_counter: bool,
+    /// carrot `enforce_size`: a frame of another length is not this message.
+    #[serde(skip)]
+    pub enforce_size: bool,
     pub frequency: f64,
     pub timeout_threshold: f64,
     pub values: Vec<f64>,
@@ -33,6 +36,7 @@ impl MessageState {
             ignore_alive: frequency.is_some_and(f64::is_nan),
             ignore_checksum: false,
             ignore_counter: false,
+            enforce_size: false,
             frequency: frequency.filter(|f| *f > 0.).unwrap_or(0.),
             timeout_threshold: (1e9 / frequency.filter(|f| *f > 0.).unwrap_or(1.)) * 10.,
             values: Vec::new(),
@@ -58,6 +62,9 @@ impl MessageState {
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<bool, Error> {
         let (nanos, data) = packet;
+        if self.enforce_size && data.len() != message.size {
+            return Ok(false);
+        }
         if self.first_seen == 0 {
             self.first_seen = nanos;
         }

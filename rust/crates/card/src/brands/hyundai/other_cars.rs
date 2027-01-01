@@ -1,0 +1,1169 @@
+//! Cars other than the owner's Ioniq 5 PE, fed the frames of the carrot tests.
+use super::{
+    wire::{values, CanWriter},
+    Hyundai, ParamsInput, Setup,
+};
+use openpilot_can::{Frame, Packet};
+use openpilot_cereal::car_capnp::{car_params, car_state};
+use openpilot_params::Params;
+use std::path::{Path, PathBuf};
+
+type Fingerprint = Vec<(u8, Vec<(u32, usize)>)>;
+
+fn dbc() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../opendbc_repo/opendbc/dbc")
+}
+
+struct Car {
+    hyundai: Hyundai,
+    writer: CanWriter,
+    params: Vec<u8>,
+    now: u64,
+    _root: tempfile::TempDir,
+}
+
+impl Car {
+    fn new(candidate: &str, fingerprints: &Fingerprint, settings: &[(&str, &str)]) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let open = || Params::open(root.path(), "d").unwrap();
+        for (key, value) in settings {
+            open().put(key, value.as_bytes()).unwrap();
+        }
+        let params = Hyundai::parameters(ParamsInput {
+            candidate,
+            fingerprints,
+            firmware: &[],
+            alpha_long: false,
+            is_release: false,
+            settings: &open(),
+        })
+        .unwrap();
+        let params = capnp::serialize::write_message_to_words(&params);
+        let mut hyundai = Hyundai::new(Setup {
+            params_bytes: &params,
+            dbc_root: &dbc(),
+            settings: open(),
+            fingerprints,
+            now_ns: 1_000_000_000,
+        })
+        .unwrap();
+        hyundai.state.inputs.pt.controls_ready = true;
+        hyundai.state.inputs.cam.controls_ready = true;
+        let file = if hyundai.state.config.flags & super::flags::CANFD != 0 {
+            "hyundai_canfd_generated.dbc"
+        } else {
+            "hyundai_kia_generic.dbc"
+        };
+        Self {
+            hyundai,
+            writer: CanWriter::new(&dbc().join(file)).unwrap(),
+            params,
+            now: 1_000_000_000,
+            _root: root,
+        }
+    }
+
+    fn params<T>(&self, read: impl Fn(car_params::Reader<'_>) -> T) -> T {
+        let message = capnp::serialize::read_message(
+            self.params.as_slice(),
+            capnp::message::ReaderOptions::new(),
+        )
+        .unwrap();
+        read(message.get_root().unwrap())
+    }
+
+    fn frame(&mut self, name: &str, bus: u8, signals: &[(&str, f64)]) -> Frame {
+        self.writer
+            .frame(name, bus, &values(signals), None)
+            .unwrap()
+    }
+
+    /// One card cycle `step` ns after the last one.
+    fn step<T>(
+        &mut self,
+        step: u64,
+        frames: Vec<Frame>,
+        read: impl Fn(car_state::Reader<'_>) -> T,
+    ) -> T {
+        self.now += step;
+        let packet = Packet {
+            mono_time: self.now,
+            frames,
+        };
+        let message = self.hyundai.update(&[packet], self.now).unwrap();
+        read(message.get_root_as_reader().unwrap())
+    }
+}
+
+fn raw(address: u32, bus: u8, hex: &str) -> Frame {
+    let data = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    Frame { address, data, bus }
+}
+
+/// carrot test_genesis_gv80_pe.py: a 2027 GV80 PE recorded 2026-11-29..12-07.
+mod gv80_pe {
+    use super::*;
+    use crate::firmware::{Catalog, MatchOptions};
+
+    fn fingerprint() -> Fingerprint {
+        let bus0 = [
+            (0x040, 32),
+            (0x060, 32),
+            (0x0a0, 24),
+            (0x0ea, 24),
+            (0x100, 32),
+            (0x125, 16),
+            (0x165, 24),
+            (0x16a, 32),
+            (0x175, 24),
+            (0x1aa, 16),
+            (0x1b5, 32),
+            (0x1cf, 8),
+            (0x1fa, 32),
+            (0x2af, 8),
+            (0x374, 8),
+            (0x3a0, 16),
+            (0x3c1, 8),
+            (0x411, 8),
+            (0x412, 8),
+            (0x413, 8),
+            (0x4a3, 8),
+            (0x4b4, 8),
+            (0x4b8, 8),
+            (0x4b9, 8),
+            (0x4ba, 8),
+            (0x4be, 8),
+            (0x4bf, 8),
+        ];
+        let mut bus1 = vec![
+            (0x100, 32),
+            (0x110, 32),
+            (0x165, 16),
+            (0x230, 8),
+            (0x362, 32),
+            (0x380, 24),
+            (0x3a0, 16),
+        ];
+        bus1.extend((0x235..0x249).map(|address| (address, 32)));
+        bus1.extend((0x3a5..0x3c5).map(|address| (address, 24)));
+        let bus2 = [
+            (0x0cb, 24),
+            (0x12a, 16),
+            (0x160, 16),
+            (0x161, 32),
+            (0x162, 32),
+            (0x1a0, 32),
+            (0x1ba, 24),
+            (0x1da, 32),
+            (0x1e0, 16),
+            (0x1e5, 16),
+            (0x1ea, 32),
+            (0x200, 8),
+        ];
+        vec![(0, bus0.to_vec()), (1, bus1), (2, bus2.to_vec())]
+    }
+
+    const SETTINGS: [(&str, &str); 7] = [
+        ("CanfdHDA2", "1"),
+        ("HyundaiCameraSCC", "1"),
+        ("VehicleNaviCanControl", "1"),
+        ("VehicleNaviSectionAvgControl", "1"),
+        ("EnableRadarTracks", "3"),
+        ("EnableCornerRadar", "2"),
+        ("ControlsReady", "1"),
+    ];
+
+    #[test]
+    fn its_firmware_is_not_the_old_gv80() {
+        let catalog = Catalog::load().unwrap();
+        for name in ["GENESIS_GV80", "GENESIS_GV80_PE"] {
+            let model = catalog.models.iter().find(|m| m.name == name).unwrap();
+            let versions = model
+                .firmware
+                .iter()
+                .map(|ecu| crate::firmware::Firmware {
+                    ecu: ecu.ecu,
+                    fw_version: ecu.versions[0].clone(),
+                    address: ecu.address,
+                    sub_address: ecu.subaddress.unwrap_or(0),
+                    brand: "hyundai".into(),
+                    ..Default::default()
+                })
+                .collect::<Vec<_>>();
+            let found = catalog
+                .match_car(
+                    &versions,
+                    "",
+                    MatchOptions {
+                        exact: true,
+                        fuzzy: true,
+                    },
+                )
+                .unwrap();
+            assert!(found.exact);
+            assert_eq!(found.candidates.into_iter().collect::<Vec<_>>(), [name]);
+        }
+        assert_eq!(
+            catalog.selected_platform("Genesis GV80 PE (with HDA II) 2027"),
+            Some("GENESIS_GV80_PE")
+        );
+    }
+
+    #[test]
+    fn it_steers_by_angle_with_and_without_a_fingerprint() {
+        use super::super::flags as f;
+        let car = Car::new("GENESIS_GV80_PE", &fingerprint(), &SETTINGS);
+        let (flags, ext, angle, wheelbase) = car.params(|cp| {
+            (
+                cp.get_flags(),
+                cp.get_ext_flags(),
+                cp.get_steer_control_type().unwrap() == car_params::SteerControlType::Angle,
+                cp.get_wheelbase(),
+            )
+        });
+        assert!(angle);
+        assert_eq!(wheelbase, 2.95);
+        let expected =
+            f::ANGLE_CONTROL | f::HDA2 | f::ALT_STEERING | f::CAMERA_SCC | f::ALT_GEARS | f::CANFD;
+        assert_eq!(flags, expected);
+        assert_ne!(ext & f::ext::NAVI_CLUSTER, 0);
+        assert_ne!(ext & f::ext::CORNER_235, 0);
+        let car = Car::new("GENESIS_GV80_PE", &vec![(0, vec![]), (1, vec![])], &[]);
+        assert!(car.params(|cp| {
+            cp.get_steer_control_type().unwrap() == car_params::SteerControlType::Angle
+        }));
+    }
+
+    #[test]
+    fn the_warning_of_a_dead_0x4a3_does_not_join_the_limit_of_0x380() {
+        use super::super::parser_inputs::Channel;
+        let mut car = Car::new("GENESIS_GV80_PE", &fingerprint(), &SETTINGS);
+        car.hyundai.state.monitor.count = 123;
+        let hda = (Channel::Pt, "HDA_INFO_4A3", "hda_info_4a3");
+        assert!(car.hyundai.state.inputs.capture(hda, false, 0).unwrap());
+        // A camera warning without a limit, and 80 km/h on A-CAN.
+        let warning = || raw(0x4a3, 0, "0000001000000000");
+        let limit = || raw(0x380, 1, "df2ff8004900000000001042501071000000000000000000");
+        let read =
+            |cs: car_state::Reader<'_>| (cs.get_speed_limit(), cs.get_speed_limit_distance() > 0.);
+        let both = || vec![warning(), limit()];
+        assert_eq!(car.step(10_000_000, both(), read), (80., true));
+        assert_eq!(car.step(2_000_000_000, vec![limit()], read), (80., true));
+        assert_eq!(car.step(10_000_000, vec![limit()], read), (80., false));
+        assert_eq!(car.step(10_000_000, both(), read), (80., true));
+    }
+
+    #[test]
+    fn its_gear_position_navigation_and_speed_limit_are_read() {
+        let mut car = Car::new("GENESIS_GV80_PE", &fingerprint(), &SETTINGS);
+        car.hyundai.state.monitor.count = 122;
+        let mut frames = Vec::new();
+        for name in [
+            "ACCELERATOR_BRAKE_ALT",
+            "TCS",
+            "WHEEL_SPEEDS",
+            "STEERING_SENSORS",
+            "MDPS",
+            "CRUISE_BUTTONS",
+            "CRUISE_BUTTONS_ALT",
+            "DOORS_SEATBELTS",
+            "ESP_STATUS",
+            "BLINKERS",
+        ] {
+            frames.push(car.frame(name, 0, &[]));
+        }
+        for name in [
+            "SCC_CONTROL",
+            "ADRV_0x161",
+            "CCNC_0x162",
+            "ADRV_0x1ea",
+            "ADRV_0x160",
+            "ADRV_0x200",
+            "LFA_ALT",
+            "LFAHDA_CLUSTER",
+        ] {
+            frames.push(car.frame(name, 2, &[]));
+        }
+        // The first gear frame registers GEAR_ALT, the second one is read.
+        let gear = || {
+            raw(
+                0x40,
+                0,
+                "2a1d000010ff07180100ff070000000000000000000000000000000000000000",
+            )
+        };
+        frames.push(gear());
+        car.step(10_000_000, frames, |_| ());
+        let (step, shifter) = car.step(10_000_000, vec![gear()], |cs| {
+            (cs.get_gear_step(), cs.get_gear_shifter().unwrap())
+        });
+        assert_eq!((step, shifter), (0, car_state::GearShifter::Park));
+
+        // 0x4A3 without a limit: the 80 km/h of A-CAN 0x380, for a second.
+        let status = "df2ff8004900000000001042501071000000000000000000";
+        let no_limit = || raw(0x4a3, 0, "0000000000000000");
+        let limit = |cs: car_state::Reader<'_>| cs.get_speed_limit();
+        let frames = vec![no_limit(), raw(0x380, 1, status)];
+        assert_eq!(car.step(10_000_000, frames, limit), 80.);
+        // Never on a car that shows mph.
+        for (counter, unit, expected) in [(1., 1., 0.), (2., 0., 80.)] {
+            let signals = [("COUNTER", counter), ("DISTANCE_UNIT", unit)];
+            let frames = vec![no_limit(), car.frame("CRUISE_BUTTONS_ALT", 0, &signals)];
+            assert_eq!(car.step(10_000_000, frames, limit), expected);
+        }
+        let freeway = raw(0x4a3, 0, "41649a0940000100");
+        assert_eq!(car.step(10_000_000, vec![freeway], limit), 100.);
+        assert_eq!(car.step(10_000_000, vec![no_limit()], limit), 80.);
+        assert_eq!(car.step(1_100_000_000, vec![no_limit()], limit), 0.);
+
+        // 10 Hz 0x2D2 with the heading of 0x2D3; 0x374 at 1 Hz comes second.
+        let mut fix = None;
+        for _ in 0..3 {
+            let frames = vec![
+                raw(0x2d3, 0, "2037150500000000"),
+                raw(0x2d2, 0, "b2b62b1987ae9d5b"),
+                raw(0x374, 0, "a49f1e026f7eaf07"),
+            ];
+            fix = Some(car.step(100_000_000, frames, |cs| {
+                let gps = cs.get_vehicle_gps().unwrap();
+                (
+                    [gps.get_valid(), gps.get_heading_valid()],
+                    [gps.get_latitude(), gps.get_longitude()],
+                    gps.get_heading_deg(),
+                )
+            }));
+        }
+        let (valid, [latitude, longitude], heading) = fix.unwrap();
+        assert_eq!(valid, [true; 2]);
+        assert!((latitude - 35.396376).abs() < 1e-4 && (longitude - 128.834918).abs() < 1e-4);
+        assert!((heading - 77.52).abs() < 0.1);
+
+        // 0x4DC: only a curve of path 9 beside our own path 8 is a ramp.
+        car.step(
+            10_000_000,
+            vec![
+                raw(0x4b9, 0, "cc07410100000000"),
+                raw(0x4dc, 0, "c62781022e00206c"),
+            ],
+            |_| (),
+        );
+        assert_eq!(car.hyundai.state.navigation.curve.path_index, Some(8));
+        assert!(car.hyundai.state.navigation.curve.ramp_curves.is_empty());
+        for (path, length, expected) in [(8, 8, 0), (9, 7, 0), (9, 8, 1)] {
+            // offset 300 m, distance 5, value 490, type 1
+            let bits: u64 = 300 | path << 13 | 5 << 23 | 490 << 33 | 1 << 53;
+            let frame = Frame {
+                address: 0x4dc,
+                data: bits.to_le_bytes()[..length].to_vec(),
+                bus: 0,
+            };
+            car.step(10_000_000, vec![frame], |_| ());
+            assert_eq!(
+                car.hyundai.state.navigation.curve.ramp_curves.len(),
+                expected
+            );
+        }
+    }
+}
+
+/// carrot casper_scc.py: the front-camera (FCA11) and the cruise (SCC12) diagnosis are two.
+#[test]
+fn a_casper_ev_reports_the_front_camera_and_the_cruise_fault_apart() {
+    let fingerprints = vec![(0, vec![(0x38d, 8)]), (2, vec![(0x38d, 8)])];
+    let settings = [("HyundaiCameraSCC", "1")];
+    let mut car = Car::new("HYUNDAI_CASPER_EV", &fingerprints, &settings);
+    let read = |cs: car_state::Reader<'_>| {
+        [
+            cs.get_stock_fca_fault(),
+            cs.get_stock_scc_fault(),
+            cs.get_stock_fcw(),
+        ]
+    };
+    for (cycle, (fca, scc, expected)) in [
+        (vec![], vec![], [false; 3]),
+        (vec![], vec![], [false; 3]),
+        (vec![("CF_VSM_Warn", 1.)], vec![], [false, false, true]),
+        (
+            vec![("FCA_Failinfo", 3.), ("CF_VSM_Warn", 1.)],
+            vec![],
+            [true, false, false],
+        ),
+        (vec![("FCA_Status", 3.)], vec![], [true, false, false]),
+        (vec![], vec![("ACCFailInfo", 1.)], [false, true, false]),
+        (vec![], vec![("ACCMode", 3.)], [false, true, false]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let counter = cycle as f64 + 1.;
+        let fca: Vec<_> = [("CR_FCA_Alive", counter)].into_iter().chain(fca).collect();
+        let scc: Vec<_> = [("CR_VSM_Alive", counter)].into_iter().chain(scc).collect();
+        let frames = vec![car.frame("FCA11", 2, &fca), car.frame("SCC12", 2, &scc)];
+        assert_eq!(car.step(20_000_000, frames, read), expected, "{cycle}");
+    }
+}
+
+/// carrot test_casper_fault_reporting.py: an AEB failure at once, a front-camera fault after
+/// 100 ms, or 200 ms while SCC11 runs without an object and nothing warns.
+#[test]
+fn a_casper_ev_confirms_a_lasting_front_camera_fault() {
+    let fingerprints = vec![(0, vec![(0x38d, 8)]), (2, vec![(0x38d, 8)])];
+    let settings = [("HyundaiCameraSCC", "1"), ("ControlsReady", "1")];
+    let mut car = Car::new("HYUNDAI_CASPER_EV", &fingerprints, &settings);
+    let mut alive = 0.;
+    let mut step =
+        |fail: f64, aeb: f64, warn: f64, object: (f64, f64, f64), counter: Option<f64>| {
+            alive = (alive + 1.) % 15.;
+            let frames = vec![
+                car.frame(
+                    "FCA11",
+                    2,
+                    &[
+                        ("CR_FCA_Alive", alive),
+                        ("FCA_Failinfo", fail),
+                        ("CF_VSM_Warn", warn),
+                    ],
+                ),
+                car.frame(
+                    "SCC12",
+                    2,
+                    &[("CR_VSM_Alive", alive), ("AEB_Failinfo", aeb)],
+                ),
+                car.frame(
+                    "SCC11",
+                    2,
+                    &[
+                        ("AliveCounterACC", counter.unwrap_or(alive)),
+                        ("ACC_ObjStatus", object.0),
+                        ("ACC_ObjDist", object.1),
+                        ("ACC_ObjRelSpd", object.2),
+                    ],
+                ),
+            ];
+            car.step(20_000_000, frames, |cs| cs.get_stock_fca_fault_confirmed())
+        };
+    const LEAD: (f64, f64, f64) = (1., 24., -1.5);
+    const NO_OBJECT: (f64, f64, f64) = (2., 204.7, 239.5);
+    // SCC11 is registered once the monitor has seen it.
+    for _ in 0..110 {
+        assert!(!step(0., 0., 0., LEAD, None));
+    }
+    assert!(step(0., 1., 0., LEAD, None));
+    for (object, warn, counter, limit) in [
+        (LEAD, 0., None, 100),
+        (NO_OBJECT, 0., None, 200),
+        (NO_OBJECT, 1., None, 100),
+        (NO_OBJECT, 0., Some(3.), 100),
+    ] {
+        for _ in 0..4 {
+            assert!(!step(0., 0., 0., LEAD, counter));
+        }
+        for ms in (0..=limit).step_by(20) {
+            let confirmed = step(3., 0., warn, object, counter);
+            assert_eq!(confirmed, ms == limit, "{object:?} {warn} {counter:?} {ms}");
+        }
+    }
+}
+
+/// carrot `CarInterface.update`: canValid covers every parser, the Comma Pedal's too.
+#[test]
+fn a_ray_ev_without_its_pedal_sensor_has_no_valid_can() {
+    let fingerprints = vec![(0, vec![(0x201, 6)])];
+    let mut car = Car::new("KIA_RAY_EV", &fingerprints, &[("CommaPedalEnabled", "1")]);
+    assert_ne!(
+        car.hyundai.state.config.flags & super::flags::PEDAL_INTERCEPTOR,
+        0
+    );
+    let mut pedal = CanWriter::new(&dbc().join("pedal_interceptor.dbc")).unwrap();
+    let mut valid = Vec::new();
+    for cycle in 0..60 {
+        let counter = f64::from(cycle);
+        let mut frames = vec![car.frame("CLU11", 0, &[("CF_Clu_AliveCnt1", counter % 16.)])];
+        // The sensor stops after the first half second, the bus does not.
+        if cycle < 25 {
+            let signals = values(&[("COUNTER_PEDAL", counter % 16.)]);
+            frames.push(pedal.frame("GAS_SENSOR", 0, &signals, None).unwrap());
+        }
+        valid.push(car.step(20_000_000, frames, |cs| {
+            (cs.get_can_valid(), cs.get_can_timeout())
+        }));
+    }
+    assert_eq!(valid[24], (true, false));
+    assert_eq!(valid[30], (true, false), "within ten frames");
+    assert_eq!(valid[45], (false, false), "the bus itself is alive");
+}
+
+/// carrot test_ev4_navi.py, with its logged frames.
+mod ev4_navigation {
+    use super::*;
+
+    /// 77: a 30 km/h zone, 157: a 100 km/h zone.
+    const PROFILE_30: &str = "f00c8affffffffff7700000000e0080cffffffffffffffff";
+    const PROFILE_100: &str = "e20b3affffffffff5701000000e0080cffffffffffffffff";
+    /// An end camera of 90 km/h at 1998 m.
+    const PROFILE_END_90: &str = "e61a72ffffffffff30010000cee7080cffffffffffffffff";
+    /// 0x094: at 1990 m a section of 7940 m, 90 km/h.
+    const SECTION_90: &str = "34a1c8ffffffffffc607f9c60000136effffffffffffffffffffffffffffffff";
+
+    /// A-CAN 0x380 with (warning code, limit).
+    fn status(warning: u8, limit: u8) -> Frame {
+        let mut frame = raw(0x380, 1, "a4d3a9000000200000000012001071000000000000000000");
+        frame.data[10] = warning;
+        frame.data[12] = limit;
+        frame
+    }
+
+    struct Drive(Car, f64);
+
+    impl Drive {
+        fn new(school: bool) -> Self {
+            let mut settings = vec![
+                ("HyundaiCameraSCC", "1"),
+                ("VehicleNaviCanControl", "1"),
+                ("VehicleNaviSectionAvgControl", "1"),
+                ("VehicleSpeedCameraDistanceTime", "60"),
+                ("ControlsReady", "1"),
+            ];
+            if school {
+                settings.push(("VehicleNaviSchoolZoneControl", "1"));
+            }
+            let mut car = Car::new("KIA_EV4", &vec![(0, vec![(0x1cf, 8)])], &settings);
+            // Every message is captured in cycle 123, once seen; it is fed from here on.
+            car.hyundai.state.monitor.count = 122;
+            let frames = vec![
+                raw(0x93, 0, "ffffffffffffffffffffffffffffffffffffffffffffffff"),
+                raw(0x94, 0, "ffffffffffffffffffffffffffffffffffffffffffffffff"),
+                raw(0x364, 0, "ffffffffffffffffffffffffffffffff"),
+                raw(0x99, 0, "ffffffffffffffffffffffffffffffffffffffffffffffff"),
+            ];
+            car.step(10_000_000, frames, |_| ());
+            // As if 0x364 had not come for long.
+            let mut drive = Self(car, 1.01);
+            drive.at(4., 0., vec![]);
+            drive
+        }
+
+        /// What carState says at `time` s and `distance` m: school zone, section, its speed.
+        fn at(&mut self, time: f64, distance: f64, frames: Vec<Frame>) -> (bool, bool, f32) {
+            let step = ((time - self.1) * 1e9).round() as u64;
+            self.1 = time;
+            self.0.hyundai.state.navigation.total_distance = distance;
+            self.0.step(step, frames, |cs| {
+                (
+                    cs.get_school_zone_active(),
+                    cs.get_vehicle_navi_section_active(),
+                    cs.get_vehicle_navi_speed(),
+                )
+            })
+        }
+
+        fn hda(&mut self, limit: f64, source: f64, link: f64) -> Frame {
+            self.0.frame(
+                "CANFD_HDA_INFO_364",
+                0,
+                &[
+                    ("LinkClass", link),
+                    ("SPEED_LIMIT", limit),
+                    ("CountryCode", 410.),
+                    ("MapSource", source),
+                ],
+            )
+        }
+
+        fn section(&self) -> Option<super::super::navigation::ev4_section::Section> {
+            self.0.hyundai.state.navigation.ev4_section.current
+        }
+    }
+
+    #[test]
+    fn a_school_zone_is_confirmed_and_held_by_the_cluster_limit() {
+        for (warning, limit, setting, expected) in [
+            (0, 30, true, true),
+            (0, 0, true, false),
+            (0, 60, true, false),
+            (0, 30, false, false),
+        ] {
+            let mut drive = Drive::new(setting);
+            assert!(!drive.at(5., 0., vec![status(warning, limit)]).0);
+            let frames = vec![status(warning, limit), raw(0x93, 0, PROFILE_30)];
+            assert_eq!(drive.at(5.6, 0., frames).0, expected, "{limit} {setting}");
+        }
+        // Logged gaps: no limit for 4 s, 7.7 s with the pedestrian warning.
+        let mut drive = Drive::new(true);
+        assert!(!drive.at(5., 0., vec![status(0, 30)]).0);
+        assert!(
+            drive
+                .at(5.6, 0., vec![status(0, 30), raw(0x93, 0, PROFILE_30)])
+                .0
+        );
+        let mut time = 5.6;
+        for (warning, limit, cycles) in [(0, 0, 8), (1, 30, 10), (1, 0, 16), (0, 30, 4), (0, 0, 16)]
+        {
+            for _ in 0..cycles {
+                time += 0.5;
+                assert!(drive.at(time, 0., vec![status(warning, limit)]).0, "{time}");
+            }
+        }
+        assert!(!drive.at(time + 0.5, 0., vec![status(0, 0)]).0, "after 8 s");
+        // Another limit, or no 0x380 for 1.5 s.
+        for (after, frames) in [(0.5, vec![status(0, 60)]), (1.5, vec![])] {
+            let mut drive = Drive::new(true);
+            let frame = raw(0x93, 0, PROFILE_30);
+            assert!(drive.at(5., 0., vec![status(0, 30), frame]).0);
+            assert!(!drive.at(5. + after, 0., frames).0);
+        }
+    }
+
+    #[test]
+    fn a_kind_7_profile_starts_a_section_only_with_the_alert_of_the_cluster() {
+        for (warning, limit, expected) in [
+            (0x10, 100, true),
+            (0, 100, false),
+            (0x10, 60, false),
+            (0x1b, 100, false),
+        ] {
+            let mut drive = Drive::new(false);
+            drive.at(5., 0., vec![status(warning, limit)]);
+            let frames = vec![status(warning, limit), raw(0x93, 0, PROFILE_100)];
+            let (_, section, speed) = drive.at(5.4, 0., frames);
+            assert_eq!(
+                (section, speed == 100.),
+                (expected, expected),
+                "{warning} {limit}"
+            );
+            if expected {
+                assert!(drive.at(6., 0., vec![status(0, 100)]).1);
+                let again = vec![status(0, 100), raw(0x93, 0, PROFILE_100)];
+                assert!(drive.at(6.5, 0., again).1, "a repeat without the alert");
+                assert!(!drive.at(7., 0., vec![status(0, 60)]).1);
+            }
+        }
+    }
+
+    #[test]
+    fn the_alert_needs_a_passed_start_camera_while_0x364_is_alive() {
+        let mut drive = Drive::new(false);
+        // Ramp to freeway inside the section: no camera, no section.
+        let mut time = 5.;
+        for (distance, source, link, expected) in [
+            (100., 1., 2., false),
+            (170., 1., 1., false),
+            (500., 2., 1., false),
+            (650., 1., 1., true),
+        ] {
+            time += 2.;
+            let hda = drive.hda(100., source, link);
+            drive.at(time, distance, vec![hda, status(0x10, 100)]);
+            let frames = vec![
+                drive.hda(100., source, link),
+                status(0x10, 100),
+                raw(0x93, 0, PROFILE_100),
+            ];
+            let section = drive.at(time + 0.4, distance + 10., frames).1;
+            assert_eq!(section, expected, "{distance}");
+        }
+    }
+
+    #[test]
+    fn an_announced_section_runs_from_its_start_to_its_end() {
+        let mut drive = Drive::new(false);
+        let frames = vec![status(0, 60), raw(0x94, 0, SECTION_90)];
+        assert!(!drive.at(5., 1000., frames).1);
+        assert_eq!(
+            drive.section().map(|s| (s.start, s.end)),
+            Some((2990., 10930.))
+        );
+        // The approach road has another limit for long.
+        for half in 0..20 {
+            assert!(
+                !drive
+                    .at(5.5 + f64::from(half) * 0.5, 2000., vec![status(0, 60)])
+                    .1
+            );
+        }
+        for (time, distance, limit, inside) in [
+            (20., 2989., 90, false),
+            (20.5, 2990., 90, true),
+            (21., 3500., 0, true),
+            (21.5, 3510., 60, false),
+            (22., 3520., 90, true),
+            (22.5, 10929., 90, true),
+            (23., 10930., 90, false),
+        ] {
+            let (_, section, speed) = drive.at(time, distance, vec![status(0, limit)]);
+            assert_eq!((section, speed == 90.), (inside, inside), "{distance}");
+        }
+        assert_eq!(drive.section(), None);
+        // The start is reached on another road: gone after 3 s of its limit.
+        drive.at(24., 1000., vec![status(0, 90), raw(0x94, 0, SECTION_90)]);
+        for half in 0..6 {
+            drive.at(24.5 + f64::from(half) * 0.5, 3000., vec![status(0, 60)]);
+            assert!(drive.section().is_some());
+        }
+        drive.at(27.5, 3000., vec![status(0, 60)]);
+        assert_eq!(drive.section(), None);
+    }
+
+    /// 0000034e (2026-11-27): 0x364 warned and an unconfirmed kind 7 came 622 m before the start.
+    #[test]
+    fn a_section_starts_at_its_camera_and_not_at_the_first_warning() {
+        let mut drive = Drive::new(false);
+        let announced = "0000000000000000cc07798b0000116affffffffffffffffffffffffffffffff";
+        drive.at(5., 4375.5, vec![status(0, 100), raw(0x94, 0, announced)]);
+        assert_eq!(drive.section().map(|s| s.speed), Some(80.));
+        let kind_7: [f64; 5] = [f64::from(0x117), 0., 1., 8., 16.];
+        let names = [
+            "PROLONG_VALUE",
+            "PROLONG_OFFSET",
+            "PROLONG_CYCLIC_COUNTER",
+            "PROLONG_PATH_INDEX",
+            "PROLONG_PROFILE_TYPE",
+        ];
+        let signals: Vec<_> = names.into_iter().zip(kind_7).collect();
+        let frames = vec![
+            drive.hda(80., 2., 1.),
+            drive.0.frame("CANFD_NAVI_PROFILE_093", 0, &signals),
+        ];
+        assert!(!drive.at(7., 5749.9, frames).1);
+        let frames = vec![drive.hda(80., 1., 1.)];
+        assert_eq!(drive.at(8., 6369.2, frames), (false, true, 80.));
+        let frames = vec![drive.hda(80., 1., 1.)];
+        assert!(drive.at(9., 7369.2, frames).1);
+    }
+
+    #[test]
+    fn a_section_joined_without_its_start_camera_is_dropped() {
+        let mut drive = Drive::new(false);
+        drive.at(5., 1000., vec![raw(0x94, 0, SECTION_90)]);
+        for (index, distance) in [2600., 2800., 2950., 2995., 3100., 3200.]
+            .into_iter()
+            .enumerate()
+        {
+            let frames = vec![drive.hda(90., 1., 1.)];
+            assert!(!drive.at(6. + index as f64 * 0.5, distance, frames).1);
+        }
+        assert_eq!(drive.section(), None);
+    }
+
+    #[test]
+    fn the_end_camera_moves_the_end_and_gives_the_distance_left() {
+        let mut drive = Drive::new(false);
+        drive.at(5., 1000., vec![status(0, 90), raw(0x94, 0, SECTION_90)]);
+        drive.at(
+            5.5,
+            8880.,
+            vec![status(0, 90), raw(0x93, 0, PROFILE_END_90)],
+        );
+        assert_eq!(drive.section().map(|s| s.end), Some(10878.));
+        let left = |drive: &mut Drive, time: f64, distance: f64| {
+            drive.at(time, distance, vec![status(0, 90)]);
+            let out = drive.0.hyundai.state.out.get_root_as_reader();
+            let cs: car_state::Reader<'_> = out.unwrap();
+            (cs.get_speed_limit(), cs.get_speed_limit_distance())
+        };
+        assert_eq!(left(&mut drive, 6., 10278.), (90., 600.));
+        assert!(drive.at(6.5, 10877., vec![status(0, 90)]).1);
+        assert!(!drive.at(7., 10878., vec![status(0, 90)]).1);
+    }
+
+    #[test]
+    fn a_new_route_keeps_only_the_section_the_car_is_in() {
+        let reset = |drive: &mut Drive| {
+            let mut signals = vec![("BYTE_3", f64::from(2 << 6)), ("BYTE_4", 1.)];
+            signals.extend([("BYTE_1", 0.), ("BYTE_2", 0.)]);
+            drive.0.frame("CANFD_NAVI_SEGMENT_099", 0, &signals)
+        };
+        let mut drive = Drive::new(false);
+        drive.at(5., 1000., vec![status(0, 90), raw(0x94, 0, SECTION_90)]);
+        let frames = vec![reset(&mut drive), status(0, 90)];
+        drive.at(5.5, 1100., frames);
+        assert_eq!(drive.section(), None, "only announced");
+        drive.at(6., 1000., vec![status(0, 90), raw(0x94, 0, SECTION_90)]);
+        assert!(drive.at(6.5, 3000., vec![status(0, 90)]).1);
+        let frames = vec![reset(&mut drive), status(0, 90)];
+        assert!(
+            drive.at(7., 9050., frames).1,
+            "a tunnel resets the route too"
+        );
+    }
+
+    /// The user's rule that a section holds its limit with the setting off is not for an EV4.
+    #[test]
+    fn without_the_average_setting_there_is_no_section() {
+        let mut drive = Drive::new(false);
+        drive.0.hyundai.state.navigation.section_avg_control = false;
+        drive.at(5., 1000., vec![status(0, 90), raw(0x94, 0, SECTION_90)]);
+        assert_eq!(
+            drive.at(5.5, 3000., vec![status(0, 90)]),
+            (false, false, 0.)
+        );
+        assert!(drive.section().unwrap().entered);
+        let mut drive = Drive::new(false);
+        drive.0.hyundai.state.navigation.section_avg_control = false;
+        drive.at(5., 0., vec![status(0x10, 100)]);
+        let frames = vec![status(0x10, 100), raw(0x93, 0, PROFILE_100)];
+        assert_eq!(drive.at(5.4, 0., frames), (false, false, 0.));
+        assert!(drive.0.hyundai.state.navigation.speed_zone_active);
+    }
+
+    /// carrot reads 0x363 there; neither a spot warning nor 0x4B4 makes a section.
+    #[test]
+    fn a_spot_warning_with_0x4b4_or_0x4b8_is_no_section() {
+        let mut drive = Drive::new(false);
+        drive.0.hyundai.state.monitor.count = 122;
+        // POS_RANGE_AVG_SPEED 70
+        let position = || raw(0x4b4, 0, "0000c00800000000");
+        drive.at(5., 0., vec![position()]);
+        let zone = raw(0x4b8, 0, "b700000000000804");
+        for (time, mut frames) in [(5.1, vec![zone]), (5.2, vec![])] {
+            frames.extend([drive.hda(80., 2., 1.), position()]);
+            assert!(!drive.at(time, 10., frames).1);
+        }
+        assert!(!drive.0.hyundai.state.navigation.speed_zone_active);
+    }
+
+    #[test]
+    fn a_lost_warning_is_not_the_start_camera_of_a_section() {
+        let mut drive = Drive::new(false);
+        let warning = drive.hda(90., 2., 1.);
+        drive.at(5., 0., vec![warning]);
+        drive.at(7.5, 50., vec![]);
+        drive.at(8., 60., vec![raw(0x94, 0, SECTION_90)]);
+        let merge = &drive.0.hyundai.state.navigation.merge;
+        assert!(!merge.start_camera_passed(90., 9_000_000_000, 60.));
+        for (time, distance) in [(70., 1600.), (90., 2060.)] {
+            let quiet = drive.hda(90., 1., 1.);
+            assert!(!drive.at(time, distance, vec![quiet]).1, "{distance}");
+        }
+        // Lost within 150 m of the start, it does not move the start to here either.
+        let mut drive = Drive::new(false);
+        drive.at(5., 1000., vec![raw(0x94, 0, SECTION_90)]);
+        let warning = drive.hda(90., 2., 1.);
+        drive.at(6., 2860., vec![warning]);
+        assert!(!drive.at(8.5, 2900., vec![]).1);
+        assert!(drive.at(9., 2990., vec![]).1);
+    }
+
+    #[test]
+    fn on_route_only_mode_another_path_drops_the_announced_section() {
+        let route = |path: u8| {
+            let mut frame = raw(0x99, 0, "0000000000000000000041050000000000000000ffffffff");
+            frame.data[9] = (path & 7) << 5;
+            frame
+        };
+        let mut drive = Drive::new(false);
+        drive.0.hyundai.state.navigation.mode = 3;
+        drive.at(5., 1000., vec![route(8), raw(0x94, 0, SECTION_90)]);
+        assert!(drive.section().is_some());
+        drive.at(5.5, 1100., vec![route(9)]);
+        assert_eq!(drive.section(), None);
+    }
+
+    #[test]
+    fn a_route_that_leaves_the_section_has_no_average() {
+        for (display, distance, expected) in [
+            (0x42, 3000., false),
+            (0x43, 3000., false),
+            (0x42, 7850., true),
+            (0xb7, 3000., true),
+        ] {
+            let mut drive = Drive::new(false);
+            drive.at(5., 1000., vec![status(0, 90), raw(0x94, 0, SECTION_90)]);
+            assert!(drive.at(5.5, 3000., vec![status(0, 90)]).1);
+            let receiver = drive.0.hyundai.state.inputs.navi_tbt.as_ref().unwrap();
+            let mut tbt = CanWriter::from_dbc(std::sync::Arc::clone(&receiver.dbc));
+            let signals = values(&[
+                ("ALIVE_COUNTER", 1.),
+                ("TBT_DISPLAY_TYPE", f64::from(display)),
+                ("TBT_DISTANCE_TURN_POINT", distance),
+                ("TBT_SCALE", 0.),
+            ]);
+            let turn = tbt.frame("CANFD_NAVI_TBT_2A3", 0, &signals, None).unwrap();
+            assert_eq!(
+                drive.at(6., 3100., vec![status(0, 90), turn]).1,
+                expected,
+                "{display:x} {distance}"
+            );
+            assert!(drive.section().is_some());
+        }
+    }
+
+    #[test]
+    fn a_warning_finds_the_camera_690_m_ahead() {
+        let mut drive = Drive::new(false);
+        drive.at(5., 0., vec![raw(0x93, 0, PROFILE_END_90)]);
+        let frames = vec![drive.hda(90., 2., 1.)];
+        drive.at(5.2, 1998. - 690., frames);
+        let navigation = &drive.0.hyundai.state.navigation;
+        assert_eq!(navigation.camera_target, Some(1998.));
+    }
+
+    #[test]
+    fn a_pv5_shows_its_navigation_with_0x364_alone() {
+        let mut car = Car::new("KIA_PV5", &vec![(0, vec![(0x1cf, 8)])], &[]);
+        car.hyundai.state.monitor.count = 122;
+        let available = |cs: car_state::Reader<'_>| cs.get_vehicle_navi_available();
+        assert!(!car.step(10_000_000, vec![], available));
+        let hda = || raw(0x364, 0, "a4517e0000000000416e9a0900000100");
+        car.step(10_000_000, vec![hda()], available);
+        assert!(car.step(10_000_000, vec![hda()], available));
+    }
+}
+
+/// carrot test_speed_camera.py: 0x4DE, 0x4B5 and 0x4B8 instead of 0x4B4, 0x4B9 and 0x4BE, on a
+/// car of any name.
+mod alt_head_unit {
+    use super::*;
+
+    /// 0x4DE of a GV80: average 85 in a section of 110, none, and waiting for a position.
+    const IN_SECTION: &str = "0500b98a108ac895";
+    const NO_SECTION: &str = "0200014070730430";
+    const WAITING: &str = "ff1fe0ffffffffff";
+    /// 0x4B4 of the same drive: the road class reads as an average of 92.
+    const ROAD_CLASS: &str = "0d0085cbb18948a5";
+
+    fn frame(address: u32, bits: u64) -> Frame {
+        Frame {
+            address,
+            data: bits.to_le_bytes().to_vec(),
+            bus: 0,
+        }
+    }
+    /// 0x4B5: path 8, road class, and whether guidance runs.
+    fn segment(road: u64, guidance: bool) -> Frame {
+        frame(0x4b5, 8 << 13 | road << 32 | u64::from(guidance) << 35)
+    }
+    /// 0x4B4: the horizon at `offset` (path 8), or restarted (path 0).
+    fn horizon(path: u64, road: u64) -> Frame {
+        frame(0x4b4, path << 13 | road << 24)
+    }
+    fn bump(offset: u64) -> Frame {
+        frame(0x4b8, 6 | offset << 32 | 8 << 48 | 16 << 54)
+    }
+
+    struct Drive(Car);
+
+    impl Drive {
+        fn new() -> Self {
+            let settings = [
+                ("HyundaiCameraSCC", "1"),
+                ("VehicleNaviCanControl", "1"),
+                ("VehicleNaviSectionAvgControl", "1"),
+                ("VehicleNaviSchoolZoneControl", "1"),
+                ("VehicleSpeedCameraDistanceTime", "60"),
+            ];
+            let mut car = Car::new("HYUNDAI_IONIQ_5", &vec![(0, vec![(0x1cf, 8)])], &settings);
+            car.hyundai.state.monitor.count = 123;
+            let mut drive = Self(car);
+            drive.capture();
+            drive
+        }
+
+        /// As after cycle 123, with every optional message captured.
+        fn capture(&mut self) {
+            use super::super::parser_inputs::Channel;
+            let inputs = &mut self.0.hyundai.state.inputs;
+            for (name, key) in [
+                ("HDA_INFO_4A3", "hda_info_4a3"),
+                ("NEW_MSG_4B4", "navi_position_4b4"),
+                ("NEW_MSG_4B9", "navi_segment_4b9"),
+                ("NEW_MSG_4B8", "navi_profile_4b8"),
+            ] {
+                assert!(inputs.capture((Channel::Pt, name, key), false, 0).unwrap());
+            }
+        }
+
+        fn hda(&mut self, limit: f64, source: f64) -> Frame {
+            let signals = [("SPEED_LIMIT", limit), ("MapSource", source)];
+            self.0.frame("HDA_INFO_4A3", 0, &signals)
+        }
+
+        /// (section, its speed, bump distance, school zone) after 0.1 s.
+        fn at(&mut self, distance: f64, frames: Vec<Frame>) -> (bool, f32, f32, bool) {
+            self.0.hyundai.state.navigation.total_distance = distance;
+            self.0.step(100_000_000, frames, |cs| {
+                (
+                    cs.get_vehicle_navi_section_active(),
+                    cs.get_vehicle_navi_speed(),
+                    cs.get_speed_bump_distance(),
+                    cs.get_school_zone_active(),
+                )
+            })
+        }
+    }
+
+    #[test]
+    fn a_section_comes_from_0x4de_and_never_from_the_road_class() {
+        for (position, limit, expected) in [
+            (Some(WAITING), 100., false),
+            (Some(NO_SECTION), 100., false),
+            (Some(IN_SECTION), 110., true),
+            // Any other head unit: 0x4B4 has the average.
+            (None, 100., true),
+        ] {
+            let mut drive = Drive::new();
+            let mut frames = vec![drive.hda(limit, 2.), raw(0x4b4, 0, ROAD_CLASS)];
+            frames.extend(position.map(|position| raw(0x4de, 0, position)));
+            let (section, speed, ..) = drive.at(0., frames);
+            assert_eq!(section, expected, "{position:?}");
+            assert!(!section || f64::from(speed) == limit);
+        }
+        // It ends with 0x4DE although the warning stays, and with 0x4DE itself.
+        for (frames, cycles) in [(vec![raw(0x4de, 0, NO_SECTION)], 1), (vec![], 11)] {
+            let mut drive = Drive::new();
+            let start = vec![drive.hda(110., 2.), raw(0x4de, 0, IN_SECTION)];
+            assert!(drive.at(0., start).0);
+            let mut section = true;
+            for _ in 0..cycles {
+                section = drive.at(10., frames.clone()).0;
+            }
+            assert!(!section);
+        }
+        // A short 0x4DE says nothing.
+        let mut drive = Drive::new();
+        let mut short = raw(0x4de, 0, IN_SECTION);
+        short.data.truncate(4);
+        let frames = vec![drive.hda(100., 2.), raw(0x4b4, 0, ROAD_CLASS), short];
+        assert!(drive.at(0., frames).0);
+    }
+
+    #[test]
+    fn a_bump_needs_a_small_road_and_a_camera_its_warning() {
+        let mut drive = Drive::new();
+        let start = vec![raw(0x4de, 0, NO_SECTION), segment(3, true), bump(317)];
+        assert_eq!(drive.at(0., start).2, 0., "a main road");
+        drive.at(0., vec![raw(0x4b8, 0, "b10000002c010804")]);
+        let state = &drive.0.hyundai.state;
+        assert_eq!(state.navigation.camera_target, None, "50 km/h at 300 m");
+        assert_eq!(state.navigation.events.len(), 2);
+        assert_eq!(drive.at(0., vec![segment(6, true)]).2, 317.);
+        // Guidance ends: the old route goes.
+        assert_eq!(drive.at(0., vec![segment(6, false)]).2, 0.);
+        assert!(drive.0.hyundai.state.navigation.events.is_empty());
+        // With a 0x4B9 nothing of this holds.
+        let mut drive = Drive::new();
+        let standard = frame(0x4b9, 8 << 13 | 1 << 22 | 3 << 24);
+        let frames = vec![raw(0x4de, 0, NO_SECTION), standard, bump(317)];
+        assert_eq!(drive.at(0., frames).2, 317.);
+    }
+
+    #[test]
+    fn on_a_class_5_road_only_a_bump_announced_again_from_nearer_counts() {
+        let mut drive = Drive::new();
+        let start = vec![raw(0x4de, 0, NO_SECTION), segment(5, true), bump(450)];
+        assert_eq!(drive.at(0., start).2, 0.);
+        assert_eq!(drive.at(250., vec![bump(200)]).2, 200.);
+        let hda = drive.hda(60., 1.);
+        assert_eq!(drive.at(250., vec![hda]).2, 0., "60 km/h road");
+        let hda = drive.hda(50., 1.);
+        assert_eq!(drive.at(250., vec![hda]).2, 200.);
+        assert_eq!(drive.at(250., vec![segment(4, true)]).2, 0.);
+    }
+
+    #[test]
+    fn a_new_horizon_keeps_the_bumps_on_a_straight_road_and_the_near_ones_after_a_turn() {
+        for (road, angle, kept) in [
+            (6, 8., vec![97, 134, 195, 300]),
+            (4, 8., vec![97, 134]),
+            (6, 80., vec![97, 134]),
+        ] {
+            let mut drive = Drive::new();
+            let mut frames = vec![raw(0x4de, 0, NO_SECTION), segment(6, false)];
+            for name in ["STEERING_SENSORS", "MDPS"] {
+                frames.push(drive.0.frame(name, 0, &[("STEERING_ANGLE", angle)]));
+            }
+            drive.at(0., frames.clone());
+            drive.at(0., frames);
+            for offset in [97, 134, 195, 300] {
+                drive.at(0., vec![bump(offset)]);
+            }
+            drive.at(0., vec![horizon(0, road)]);
+            let events = &drive.0.hyundai.state.navigation.events;
+            let left: Vec<_> = events.iter().map(|event| event.target as i32).collect();
+            assert_eq!(left, kept, "{road} {angle}");
+        }
+    }
+
+    #[test]
+    fn in_a_section_a_camera_needs_its_warning_and_stays_skipped() {
+        for (source, skipped, expected) in [(1., false, 0.), (2., false, 80.), (2., true, 0.)] {
+            let mut drive = Drive::new();
+            let camera = frame(0x4b8, 0x172 | 80 << 32 | 8 << 48 | 16 << 54);
+            let mut frames = vec![drive.hda(110., source), raw(0x4de, 0, IN_SECTION), camera];
+            if skipped {
+                drive.at(0., std::mem::take(&mut frames));
+                drive.0.hyundai.state.navigation.camera_policy.skipped = true;
+                drive.0.hyundai.state.navigation_config.skip_box = true;
+            }
+            drive.0.step(100_000_000, frames, |cs| {
+                assert!(cs.get_vehicle_navi_section_active());
+                assert_eq!(
+                    cs.get_speed_limit_distance(),
+                    expected,
+                    "{source} {skipped}"
+                );
+            });
+        }
+    }
+
+    #[test]
+    fn a_dead_0x4a3_starts_no_section() {
+        let mut drive = Drive::new();
+        let hda = drive.hda(110., 1.);
+        drive.at(0., vec![hda, raw(0x4de, 0, NO_SECTION)]);
+        drive.0.step(2_000_000_000, vec![], |_| ());
+        assert!(!drive.at(0., vec![raw(0x4de, 0, IN_SECTION)]).0);
+        let hda = drive.hda(110., 1.);
+        assert!(drive.at(0., vec![hda]).0);
+        // A running one stays while 0x4DE says so.
+        let frames = vec![raw(0x4de, 0, IN_SECTION)];
+        let section = |cs: car_state::Reader<'_>| cs.get_vehicle_navi_section_active();
+        assert!(drive.0.step(2_100_000_000, frames, section));
+    }
+
+    #[test]
+    fn a_late_0x4b9_ends_what_the_other_frames_said() {
+        let mut drive = Drive::new();
+        assert_eq!(drive.at(0., vec![segment(3, true), bump(317)]).2, 0.);
+        let standard = frame(0x4b9, 8 << 13 | 1 << 22 | 3 << 24);
+        assert_eq!(drive.at(10., vec![standard]).2, 0.);
+        assert_eq!(drive.at(20., vec![bump(200)]).2, 200.);
+    }
+
+    #[test]
+    fn invalid_0x4b5_frames_do_not_keep_the_guidance() {
+        let mut drive = Drive::new();
+        drive.at(0., vec![segment(6, true)]);
+        let guidance = |drive: &mut Drive, step: u64| {
+            drive.0.step(step, vec![frame(0x4b5, u64::MAX)], |_| ());
+            drive.0.hyundai.state.navigation.alt.guidance
+        };
+        assert!(guidance(&mut drive, 600_000_000_000));
+        assert!(!guidance(&mut drive, 10_000_000));
+    }
+
+    #[test]
+    fn on_route_only_mode_another_path_drops_the_school_zone() {
+        let mut drive = Drive::new();
+        drive.0.hyundai.state.navigation.mode = 3;
+        let school = frame(0x4b8, 9 | 400 << 32 | 8 << 48 | 16 << 54);
+        drive.at(0., vec![segment(6, true), school]);
+        assert_eq!(drive.0.hyundai.state.navigation.events.len(), 1);
+        let other = frame(0x4b5, 9 << 13 | 14 << 32);
+        assert!(!drive.at(250., vec![other]).3);
+    }
+
+    #[test]
+    fn a_school_zone_is_announced_before_its_start() {
+        let mut drive = Drive::new();
+        let school = frame(0x4b8, 9 | 400 << 32 | 8 << 48 | 16 << 54);
+        let start = vec![raw(0x4de, 0, NO_SECTION), segment(6, true), school];
+        assert!(!drive.at(0., start).3);
+        assert!(!drive.at(249., vec![]).3);
+        assert!(drive.at(250., vec![]).3);
+        assert!(!drive.at(401., vec![]).3);
+    }
+}

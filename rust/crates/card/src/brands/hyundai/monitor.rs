@@ -137,7 +137,6 @@ impl Monitor {
                             },
                             "hda_info_4a3",
                         ),
-                        ("NEW_MSG_4B4", "navi_position_4b4"),
                         (
                             if ev4 {
                                 "CANFD_NAVI_SEGMENT_099"
@@ -173,13 +172,28 @@ impl Monitor {
                     ] {
                         inputs.capture((Channel::Pt, name, key), false, now)?;
                     }
-                    if ev4 {
+                    if ev4 || config.candidate == super::parser_inputs::GV80_PE {
                         inputs.capture(
-                            (Channel::Pt, "CANFD_NAVI_RAMP_098", "navi_ramp_098"),
+                            (
+                                Channel::Pt,
+                                if ev4 {
+                                    "CANFD_NAVI_RAMP_098"
+                                } else {
+                                    "NEW_MSG_4DC"
+                                },
+                                "navi_ramp_098",
+                            ),
                             false,
                             now,
                         )?;
-                    } else {
+                    }
+                    // carrot reads the position of an EV4 on 0x363.
+                    if !ev4 {
+                        inputs.capture(
+                            (Channel::Pt, "NEW_MSG_4B4", "navi_position_4b4"),
+                            false,
+                            now,
+                        )?;
                         inputs.capture(
                             (Channel::Pt, "NEW_MSG_4B7", "navi_proshort_4b7"),
                             false,
