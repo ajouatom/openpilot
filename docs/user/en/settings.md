@@ -122,7 +122,7 @@ Ignoring `x0.01`, `x0.001`, `cm`, `km/h`, or `%` can make a value appear one hun
 
 ## Settings map
 
-The current `carrot_settings.json` contains **272 parameters**. The first screen lists only the main settings; 156 settings that are rarely changed are folded under a related one. Where a row shows **Details (count)**, tap it or the row to open them. The new Carrot Web lists the folded settings by name below the row.
+The current `carrot_settings.json` contains **289 parameters**. The first screen lists only the main settings; 156 settings that are rarely changed are folded under a related one. Where a row shows **Details (count)**, tap it or the row to open them. The new Carrot Web lists the folded settings by name below the row.
 
 A setting that does nothing on the current car and device is not listed. The car is known from the last drive (brand, CAN-FD or not, angle or torque steering, openpilot longitudinal or not, and so on), the device as C4 or C3. An IONIQ 5 PE with a C4, for example, lists about 90 rows and no torque-steering or Tesla settings. A car that has not been driven yet, or is only recorded as a dashcam, hides nothing because of the car.
 
@@ -132,9 +132,9 @@ The counts below include folded and hidden settings.
 
 | Category | Count | Groups |
 |---|---:|---|
-| Driving control | 188 | Startup and auto, Tesla, buttons and presets, steering, speed and deceleration, cruise and following gap |
-| Vehicle and hardware | 24 | Hyundai/Kia, indicator control, CAN FD/HDA, radar, driver monitoring, vehicle assistance, device hardware |
-| Display | 33 | Information, path, brightness/on-road view, external HUD |
+| Driving control | 190 | Startup and auto, Tesla, buttons and presets, steering, speed and deceleration, cruise and following gap |
+| Vehicle and hardware | 26 | Hyundai/Kia, indicator control, CAN FD/HDA, radar, driver monitoring, vehicle assistance, device hardware |
+| Display | 34 | Information, path, brightness/on-road view, external HUD |
 | System | 8 | Recording/power, camera, network/map, sound, software |
 
 This branch's own [Joongyu Lab](#joongyu-lab) menu (31 settings) comes first among the settings categories and is split into Turnlight Settings, Cruise & Speed, [CAN-FD] Blind-Spot Camera and Device.
@@ -157,7 +157,7 @@ With `AutoRoadSpeedOnEngage` on (off by default), `RES/+` engages at the road sp
 
 ## Driving control
 
-These 188 settings can affect driving behavior. Change one item at a time.
+These 190 settings can affect driving behavior. Change one item at a time.
 
 <a id="start-auto"></a>
 ### Startup and auto — 9 settings; Tesla — 18 settings
@@ -179,7 +179,7 @@ These 188 settings can affect driving behavior. Change one item at a time.
 - `TeslaAutoSpeedLimit`: default OFF; full restart required. ON permits automatic speed-wheel adjustment toward the vehicle DAS limit with extension CAN and alpha longitudinal; OFF removes automatic wheel output, not manual scrolling. Previously implicit activation now requires opting in. Adjustment continues during navigation/Carrot speed control; existing navigation slowdown limits still constrain the actual driving target. See [automatic cruise set speed](tesla.md#automatic-cruise-speed).
 - `DisableMinSteerSpeed` is vehicle-specific and relates to low-speed steering restrictions on SMDPS-equipped cars.
 
-### Buttons and presets — 15 settings
+### Buttons and presets — 16 settings
 
 Select a section title for the code-based state machine, units, and application conditions.
 
@@ -351,7 +351,7 @@ Vehicle and hardware has 26 general menu settings and 1 search-only driver-monit
 | Radar | `EnableRadarTracks`, `RadarTrackFlip`, `EnableCornerRadar`, `CarrotRadarMode`, `CarrotRadarCutInSensitivity` | SCC/front radar (including supported Bosch passive reception), front-track orientation, corner radar, and Carrot Radar processing and cut-in sensitivity |
 | Driver monitoring | `DriverMonitoringEnabled` (search only), `DriverMonitoringMode`, `CarrotVisionEnabled`, `MuteDoor`, `MuteSeatbelt` | Driver monitoring and selected vehicle alerts |
 | Vehicle assistance | `MaxAngleFrames`, `SpeedFromPCM` | Steering-angle frames and stock-SCC speed control |
-| Device hardware | `CommaPedalEnabled`, `HardwareC3xLite` | Comma Pedal permission for vehicles without ACC, and C3X Lite hardware configuration |
+| Device hardware | `CommaPedalEnabled`, `HardwareC3xLite`, `JetlinkTransport` | Comma Pedal permission for vehicles without ACC, C3X Lite hardware configuration, and the external compute link |
 
 `CanfdBvmView` (cluster blind-spot camera) sends 0x400 (SVM_STATUS) at the stock 5 Hz on CAN FD cars to show a side camera in the cluster. Each frame goes out right behind the car's own 0x400, so that the two do not collide on the bus; where the car sends none it keeps its own 5 Hz. `0` off (default, back to `0` after a reboot), `1` left, `2` right, `3` the stock view value 7, `4` alternate sides (`CanfdBvmAltTime`, 0.1 s units, default 1.0 s, at least 0.2 s), `11–16` send the stock values 1–6 as-is (1–3 left, 4–6 right). `CanfdBvmReverse` shows `1` left or `2` right first while in reverse. Panda passes only the values 1–7, and nothing is sent on an HDA2 harness where ECAN is bus 1. Some cars have a stock SVM sending the same ID, so set it back to `0` if the cluster shows anything odd or warns. The panda safety code changed, so the panda firmware is updated after this update. The three settings are under [CAN-FD] Blind-Spot Camera in this branch's own [Joongyu Lab](#joongyu-lab) menu.
 
@@ -435,7 +435,7 @@ A saved change takes effect at the **next vehicle-parameter initialization**; it
 <a id="display"></a>
 ## Display
 
-Display contains 33 settings. External-HUD settings control the layout and output of separate display hardware.
+Display contains 34 settings. External-HUD settings control the layout and output of separate display hardware.
 
 `ClusterHud` (External HUD Display) switches a **direct USB HUD** on or off. A HUD connected to Jetson starts automatically even when this value is `0`, and normally turns its display off with ignition. Use the existing always-on `ClusterHudDebug` modes to keep it visible offroad. Brightness and layout settings also apply to the Jetson HUD.
 
@@ -474,7 +474,7 @@ Onroad, the main UI uses CPU 6 and the external HUD uses CPU 7 with low-priority
 
 Negative relative speed means the gap is closing; positive relative speed means it is opening. Lead values display as zero when no lead is detected, and this setting changes only the diagnostic display, with no effect on vehicle control.
 
-**Onroad Graphics** (`CarrotUiRenderer`) defaults to Legacy (`0`). Select `1` (Modern) and reboot for the new driving view on comma 3 and 3X: speed, lead distance, lanes, turn guidance and alerts are laid out differently, Home and Settings stay the same. The previous screen shows if the installed version has no Modern library or Modern fails, and while the map panel (`ShowNavMap`) is on. **It has no effect on the comma 4 screen.**
+**Onroad Graphics** (`CarrotUiRenderer`) defaults to Legacy (`0`). Select `1` (Modern) and reboot for the new driving view on comma 3 and 3X: speed, lead distance, lanes, turn guidance and alerts are laid out differently, Home and Settings stay the same. The previous screen shows if the installed version has no Modern library or Modern fails, and while the map panel (`ShowNavMap`) is on. **It has no effect on the comma 4 screen, so the menu does not show it there.**
 
 **Carrot Web Version** (`CarrotWebMode`) defaults to the current web (`0`). Select `1` and reboot for Modern. See [connection and recovery](carrot-web.md#web-version).
 

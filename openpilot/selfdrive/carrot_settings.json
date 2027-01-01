@@ -6343,6 +6343,7 @@
       "max": 1,
       "default": 0,
       "unit": 1,
+      "hidden_devices": ["mici"],
       "control": "select",
       "options": {
         "ko": [
