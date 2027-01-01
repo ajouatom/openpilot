@@ -258,9 +258,10 @@ void Panda::can_reset_communications() {
 }
 
 bool Panda::unpack_can_buffer(uint8_t *data, uint32_t &size, std::vector<can_frame> &out_vec) {
-  int pos = 0;
+  uint32_t pos = 0;
 
-  while (pos <= size - sizeof(can_header)) {
+  // A USB read may end in the middle of a header, even on the first read.
+  while (size - pos >= sizeof(can_header)) {
     can_header header;
     memcpy(&header, &data[pos], sizeof(can_header));
 
@@ -287,13 +288,14 @@ bool Panda::unpack_can_buffer(uint8_t *data, uint32_t &size, std::vector<can_fra
       canData.src += CAN_RETURNED_BUS_OFFSET;
     }
 
-    canData.dat.assign((char *)&data[pos + sizeof(can_header)], data_len);
+    canData.len = data_len;
+    memcpy(canData.dat.data(), &data[pos + sizeof(can_header)], data_len);
 
     pos += sizeof(can_header) + data_len;
   }
 
   // move the overflowing data to the beginning of the buffer for the next round
-  memmove(data, &data[pos], size - pos);
+  if (pos > 0 && pos < size) memmove(data, &data[pos], size - pos);
   size -= pos;
 
   return true;
