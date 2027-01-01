@@ -16,6 +16,9 @@ root=/data/carrot
 trust="$root/trust/7000"
 delivery=openpilot/selfdrive/carrot/web_prebuilt/aarch64
 package="$repo/$delivery"
+# A package built before the built-in Discord addresses were removed still has
+# them. These switches turn off only those, an address the owner set is used.
+export CARROT_DISCORD_WEBHOOK_DISABLE=1 CARROT_SUPPORT_DISCORD_WEBHOOK_DISABLE=1
 export CARROT_WEB_CORES="${CARROT_WEB_CORES:-0,1,2}" CARROT_WEB_WATCHDOG_PID=$$
 stopping=0
 trap 'stopping=1' INT TERM
