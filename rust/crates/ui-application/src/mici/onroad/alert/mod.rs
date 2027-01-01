@@ -55,6 +55,16 @@ fn remember(
     }
 }
 
+/// selfdrived translates its own alerts; these are made here. The language can change
+/// while this program runs.
+fn translated(mut selection: Selection, tr: impl Fn(&str) -> String) -> Selection {
+    if let Selection::Fallback(alert) = &mut selection {
+        alert.text1 = tr(&alert.text1);
+        alert.text2 = tr(&alert.text2);
+    }
+    selection
+}
+
 /// The side a lane notice points to.
 #[derive(Clone, Copy, PartialEq)]
 enum Side {
@@ -102,7 +112,7 @@ impl Alerts {
         let input = Input::read(&self.context)?;
         let seen = blinker::seen(&self.context.messages.borrow().state, input.now)?;
         Ok(remember(
-            self.policy.select(&input),
+            translated(self.policy.select(&input), |text| self.context.tr(text)),
             seen,
             &mut self.previous,
         ))
@@ -182,6 +192,41 @@ mod tests {
             seen.push((level * 100.).round());
         }
         assert_eq!(seen, [70., 80., 90., 100., 75., 50., 25., 0.]);
+    }
+
+    #[test]
+    fn the_call_to_take_over_is_in_the_language_of_the_screen() {
+        let root = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../openpilot/selfdrive/ui/translations"
+        );
+        let words =
+            openpilot_ui_framework::multilang::Multilang::new(root.as_ref(), Some("ko")).unwrap();
+        let policy = Policy::new(true, str::to_owned);
+        let mut shown = |started: i64, now: f64| {
+            let input = Input {
+                current: Alert::default(),
+                enabled: true,
+                updated: false,
+                receive_frame: 11,
+                receive_time: 1.,
+                started_frame: started,
+                started_time: 1.,
+                now,
+                tici: true,
+            };
+            match translated(policy.select(&input), |text| words.tr(text).to_owned()) {
+                Selection::Fallback(alert) => (alert.text1, alert.text2),
+                _ => panic!("no fallback"),
+            }
+        };
+        for (started, now, texts) in [
+            (12, 7., ["openpilot 사용 불가", "시작 대기 중"]),
+            (10, 7., ["즉시 수동 조작하세요", "시스템 응답 없음"]),
+            (10, 17., ["시스템 응답 없음", "장치 재시작"]),
+        ] {
+            assert_eq!(shown(started, now), (texts[0].into(), texts[1].into()));
+        }
     }
 
     #[test]
