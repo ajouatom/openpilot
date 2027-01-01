@@ -14,6 +14,9 @@ use tokio::{
     task::JoinHandle,
 };
 
+/// Asked right before a job does anything; an error ends it unstarted.
+pub type Guard = Box<dyn Fn() -> Result<(), String> + Send>;
+
 pub struct Service {
     pub jobs: Arc<Store>,
     pub config: Arc<Config>,
@@ -47,7 +50,7 @@ impl Service {
             },
         }
     }
-    pub fn start(self: &Arc<Self>, body: Value) -> Result<Reply, Error> {
+    pub fn start(self: &Arc<Self>, body: Value, guard: Option<Guard>) -> Result<Reply, Error> {
         if let Err(value) = Action::parse(body.get("action")) {
             return Ok(Reply { status: 400, value });
         }
@@ -56,7 +59,7 @@ impl Service {
         let id = self.jobs.create(action, body.clone(), None)?;
         let context = self.context(Some(id.clone()));
         self.register(tokio::spawn(async move {
-            execute(context, body).await;
+            execute(context, body, guard).await;
         }))?;
         Ok(Reply::ok(Value::object([
             ("ok", Value::Bool(true)),
@@ -70,7 +73,7 @@ impl Service {
         let (reply, response) = oneshot::channel();
         self.register(tokio::spawn(async move {
             let _owned = admission;
-            let result = execute(context, body).await;
+            let result = execute(context, body, None).await;
             let _sent = reply.send(result);
         }))?;
         response
@@ -129,8 +132,8 @@ impl Drop for Service {
         }
     }
 }
-async fn execute(mut context: Context, body: Value) -> Reply {
-    let result = dispatch::run(&mut context, &body).await;
+async fn execute(mut context: Context, body: Value, guard: Option<Guard>) -> Reply {
+    let result = dispatch::run(&mut context, &body, guard).await;
     let reply = match result {
         Ok(reply) => reply,
         Err(Failure::Cancelled) => return Reply::error(503, "Tools operation cancelled"),
@@ -169,4 +172,61 @@ async fn execute(mut context: Context, body: Value) -> Reply {
         }
     }
     reply
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tools::config::Paths;
+
+    /// A voice job was confirmed at a standstill; the car leaves, or the
+    /// permission is taken back, before the job starts.
+    #[tokio::test]
+    async fn a_guarded_job_asks_again_before_it_does_anything() {
+        let root = tempfile::tempdir().unwrap();
+        let at = |name: &str| root.path().join(name);
+        let service = Service::new(Config {
+            paths: Paths {
+                repository: at("repo"),
+                lock: at("lock"),
+                launcher: at("launcher"),
+                videos: at("videos"),
+                logs: at("logs"),
+                carrot: at("carrot"),
+                calibration: [at("cal1"), at("cal2")],
+                tmux_log: at("tmux"),
+                backup: at("backup"),
+                history: at("history.json"),
+            },
+            params: None,
+            git_status: None,
+            auto_update: None,
+        });
+        std::fs::create_dir(at("videos")).unwrap();
+        let video = at("videos").join("a.mp4");
+        std::fs::write(&video, b"x").unwrap();
+        let body = || Value::object([("action", Value::text("delete_all_videos"))]);
+        let status = |reply: Reply| {
+            let id = reply.value.get("job_id").string().unwrap();
+            let service = Arc::clone(&service);
+            async move {
+                loop {
+                    let job = service.jobs.get(&id).unwrap().unwrap();
+                    if !job.get("status").text_eq("running") {
+                        return job;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            }
+        };
+        let moving: Guard = Box::new(|| Err("the car moves".into()));
+        let job = status(service.start(body(), Some(moving)).unwrap()).await;
+        assert!(job.get("status").text_eq("failed"));
+        assert!(job.get("log").string().unwrap().contains("the car moves"));
+        assert!(video.is_file(), "nothing was deleted");
+        let standing: Guard = Box::new(|| Ok(()));
+        let job = status(service.start(body(), Some(standing)).unwrap()).await;
+        assert!(job.get("status").text_eq("done"));
+        assert!(!video.exists());
+    }
 }

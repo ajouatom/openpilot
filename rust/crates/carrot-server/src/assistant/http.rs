@@ -337,13 +337,13 @@ async fn drive(app: &Application, call: &Call<'_>) -> Result<Value, Fault> {
     }
 }
 
-fn tools(app: &Application, call: &Call<'_>) -> Result<Value, Fault> {
+fn tools(app: &Arc<Application>, call: &Call<'_>) -> Result<Value, Fault> {
     let mut slot = lock(&app.assistant.tools)?;
     let path = app.config.state.join("assistant_tools_grants.json");
     let service = loaded(&mut slot, &path, Tools::new)?;
     tools_op(
         service,
-        &ToolJobs(app),
+        &ToolJobs { app, call },
         app.bluetooth_http.stationary(),
         call,
     )
@@ -523,11 +523,14 @@ impl Device for Params<'_> {
 }
 
 /// The Tools dispatcher behind a confirmed voice action (`make_service`).
-struct ToolJobs<'a>(&'a Application);
+struct ToolJobs<'a> {
+    app: &'a Arc<Application>,
+    call: &'a Call<'a>,
+}
 
 impl ToolJobs<'_> {
     fn service(&self) -> Result<&Arc<crate::tools::service::Service>, Fault> {
-        self.0
+        self.app
             .tools
             .as_ref()
             .ok_or_else(|| invalid("Tools service unavailable"))
@@ -546,7 +549,26 @@ impl Jobs for ToolJobs<'_> {
 
     fn start(&self, body: Value) -> Result<String, Fault> {
         let body = crate::Value::parse(&body.to_string()).map_err(fault)?;
-        let reply = self.service()?.start(body).map_err(fault)?;
+        let (app, token, origin) = (
+            Arc::clone(self.app),
+            self.call.token.to_owned(),
+            self.call.origin.to_owned(),
+        );
+        // assistant_tools.py start(…, guard): the job runs a little later than
+        // the confirmation, and the car may have left in between.
+        let guard = move || {
+            lock(&app.assistant.tools)?
+                .as_ref()
+                .ok_or_else(|| invalid("Voice permission store unavailable"))?
+                .may_run(&token, &origin, app.bluetooth_http.stationary())
+        };
+        let reply = self
+            .service()?
+            .start(
+                body,
+                Some(Box::new(move || guard().map_err(|error| error.to_string()))),
+            )
+            .map_err(fault)?;
         if reply.status != 200 {
             return Err(invalid("Unknown tool action"));
         }
@@ -564,7 +586,7 @@ impl Jobs for ToolJobs<'_> {
     }
 
     fn record(&self, enabled: bool) -> Result<(), Fault> {
-        let params = backend(self.0)?;
+        let params = backend(self.app)?;
         let native = params
             .native_params()
             .ok_or_else(|| invalid("Device Params unavailable"))?;
@@ -775,6 +797,24 @@ mod tests {
             self.records.borrow_mut().push(enabled);
             Ok(())
         }
+    }
+
+    #[test]
+    fn a_confirmed_tool_may_run_only_while_permitted_and_standing() -> Result<(), Fault> {
+        let dir = tempfile::tempdir().map_err(fault)?;
+        let mut service = Tools::new(&dir.path().join("grants.json"))?;
+        let token = service.permissions.enable(ORIGIN, true)?;
+        assert!(service.may_run(&token, ORIGIN, true).is_ok());
+        assert!(matches!(
+            service.may_run(&token, ORIGIN, false),
+            Err(Fault::Invalid(_))
+        ));
+        service.revoke(&token, ORIGIN)?;
+        assert!(matches!(
+            service.may_run(&token, ORIGIN, true),
+            Err(Fault::Permission(_))
+        ));
+        Ok(())
     }
 
     #[test]
