@@ -1,7 +1,7 @@
 use crate::Error;
 use chrono::{DateTime, Datelike, Local, NaiveDateTime};
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -111,4 +111,124 @@ pub fn valid(clock: &dyn Clock, systemd: &Path) -> Result<bool, Error> {
     let (minimum, maximum) = bounds(clock, systemd)?;
     let now = clock.local(clock.wall_seconds()?)?;
     Ok(minimum < now && now < maximum)
+}
+
+/// carrot-wip timed.py ClockSync: a plausible calendar date alone does not confirm an offline
+/// boot clock. The network or a matching GPS fix must, and a later step takes that back.
+pub struct ClockSync {
+    /// systemd-timesyncd's marker, gone with every boot.
+    pub network: PathBuf,
+    /// The floor of the next offline boot, outside Git and the restorable settings.
+    pub saved: PathBuf,
+    offset: Option<f64>,
+    marker: u128,
+    next_save: f64,
+}
+impl Default for ClockSync {
+    fn default() -> Self {
+        Self::new(
+            "/run/systemd/timesync/synchronized".into(),
+            "/data/carrot/state/last_synced_epoch".into(),
+        )
+    }
+}
+impl ClockSync {
+    pub fn new(network: PathBuf, saved: PathBuf) -> Self {
+        Self {
+            network,
+            saved,
+            offset: None,
+            marker: 0,
+            next_save: 0.0,
+        }
+    }
+    /// Whether `wall` is to be trusted `boot` seconds after start.
+    pub fn update(&mut self, wall: f64, boot: f64, gps_epoch: Option<f64>) -> bool {
+        let marker = self
+            .network
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .ok()
+            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+            .map_or(0, |time| time.as_nanos());
+        // The same marker does not vouch for a new date after an unexplained step.
+        let network = marker > 0
+            && marker != self.marker
+            && (-2.0..=boot + 2.0)
+                .contains(&(wall - Duration::from_nanos(marker as u64).as_secs_f64()));
+        if marker > 0 {
+            self.marker = marker;
+        }
+        if network || gps_epoch.is_some_and(|gps| (wall - gps).abs() < 10.0) {
+            self.offset = Some(wall - boot);
+        }
+        if !self
+            .offset
+            .is_some_and(|offset| (wall - boot - offset).abs() < 10.0)
+        {
+            self.offset = None;
+            return false;
+        }
+        if boot >= self.next_save {
+            self.next_save = boot + 300.0;
+            if let Err(error) = self.remember(wall) {
+                eprintln!("timed.failed_saving_epoch: {error}");
+            }
+        }
+        true
+    }
+    fn remember(&self, wall: f64) -> std::io::Result<()> {
+        if let Some(parent) = self.saved.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let temporary = self.saved.with_extension("tmp");
+        std::fs::write(&temporary, format!("{}", wall.trunc()))?;
+        std::fs::rename(temporary, &self.saved)
+    }
+}
+
+#[cfg(test)]
+mod sync_tests {
+    use super::*;
+
+    fn sync(root: &Path) -> ClockSync {
+        ClockSync::new(root.join("marker"), root.join("state/time"))
+    }
+    fn touch(path: &Path, epoch: u64) {
+        std::fs::File::create(path)
+            .unwrap()
+            .set_modified(UNIX_EPOCH + Duration::from_secs(epoch))
+            .unwrap();
+    }
+    const WALL: f64 = 1_760_000_000.0;
+
+    // The two cases of carrot-wip system/tests/test_clock_sync.py.
+    #[test]
+    fn offline_floor_is_not_a_clock_fix_and_a_step_needs_a_fresh_anchor() {
+        let root = tempfile::tempdir().unwrap();
+        let mut sync = sync(root.path());
+        assert!(!sync.update(WALL + 30.0, 30.0, None));
+        touch(&sync.network, 1_760_007_200);
+        assert!(sync.update(WALL + 7201.0, 44.0, None));
+        assert_eq!(std::fs::read(&sync.saved).unwrap(), b"1760007201");
+        assert!(sync.update(WALL + 7211.0, 54.0, None));
+        assert!(!sync.update(WALL + 7200.0, 65.0, None));
+        std::fs::remove_file(&sync.network).unwrap();
+        assert!(!sync.update(WALL + 7201.0, 66.0, None));
+        touch(&sync.network, 1_760_007_200);
+        assert!(!sync.update(WALL + 7202.0, 67.0, None));
+    }
+
+    #[test]
+    fn only_a_matching_fix_can_confirm_the_system_clock() {
+        let root = tempfile::tempdir().unwrap();
+        let mut sync = sync(root.path());
+        assert!(!sync.update(WALL, 30.0, Some(WALL + 120.0)));
+        assert!(!sync.saved.exists());
+        assert!(sync.update(WALL + 120.0, 31.0, Some(WALL + 120.5)));
+        assert!(sync.update(WALL + 121.0, 32.0, None));
+        assert_eq!(std::fs::read(&sync.saved).unwrap(), b"1760000120");
+        assert!(sync.update(WALL + 420.0, 331.0, None));
+        assert_eq!(std::fs::read(&sync.saved).unwrap(), b"1760000420");
+    }
 }
