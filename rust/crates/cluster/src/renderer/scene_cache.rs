@@ -83,4 +83,35 @@ mod tests {
         let next = cache.get(&state, true, false, &theme, None);
         assert!(!Arc::ptr_eq(&original, &next));
     }
+    #[test]
+    fn a_side_the_corner_radar_blocks_turns_its_line_orange() {
+        const ORANGE: [u8; 4] = [255, 134, 28, 255];
+        let theme = crate::config::light_theme();
+        for usb_drive in [false, true] {
+            let mut cache = SceneCache::default();
+            let mut state = ClusterUiState {
+                lanes: [-0.5, 0.5]
+                    .map(|offset| crate::models::LaneMarking {
+                        offset,
+                        ..Default::default()
+                    })
+                    .into(),
+                ..Default::default()
+            };
+            let mut orange = |state: &ClusterUiState| {
+                let scene = cache.get(state, false, usb_drive, &theme, None);
+                scene
+                    .lane_markings
+                    .iter()
+                    .filter(|strip| strip.color == ORANGE)
+                    .count()
+            };
+            assert_eq!(orange(&state), 0);
+            state.corner_blocked = [false, true];
+            assert_eq!(orange(&state), 1, "{usb_drive}");
+            // The blind spot has its own sign.
+            state.right_blindspot = true;
+            assert_eq!(orange(&state), 0, "{usb_drive}");
+        }
+    }
 }
