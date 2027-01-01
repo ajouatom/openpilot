@@ -111,7 +111,34 @@ impl Input {
                 state.cruise_override_color_mode = i64::from(result.speed_color_mode);
             }
         }
+        state.corner_blocked = if state.onroad {
+            self.corner_blocked(now)?
+        } else {
+            [false; 2]
+        };
         self.usb_drive_inputs(state, now, connected)
+    }
+    /// Only in D, from messages that are all current.
+    fn corner_blocked(&self, now: f64) -> Result<[bool; 2], Error> {
+        for name in ["carState", "radarState", "modelV2"] {
+            let topic = self.subscriber.state.topic(name)?;
+            let stamp = topic.log_mono_time.to_f64().unwrap_or(0.) / 1e9;
+            let recent = |time: f64| (0.0..0.35).contains(&(now - time));
+            if !(topic.alive && topic.valid && recent(topic.receive_time) && recent(stamp)) {
+                return Ok([false; 2]);
+            }
+        }
+        if self
+            .data("carState")?
+            .field("gearShifter")
+            .text()
+            .as_deref()
+            != Some("drive")
+        {
+            return Ok([false; 2]);
+        }
+        let meta = self.data("modelV2")?.field("meta");
+        Ok(["cornerBlockedLeft", "cornerBlockedRight"].map(|name| meta.flag(name, false)))
     }
     fn carrot_cruise_color(&self, car: Data<'_>) -> Result<Option<[u8; 4]>, Error> {
         let live = |name| {
@@ -240,6 +267,67 @@ mod tests {
         assert_eq!(color(0, 1, 0, false, live, live), green);
         assert_eq!(color(0, 1, 1, false, live, live), None);
         assert_eq!(color(0, 0, 0, false, live, live), None);
+    }
+
+    /// `test_corner_warning_requires_fresh_drive_inputs_and_supports_old_messages`.
+    #[test]
+    fn the_corner_warning_needs_fresh_messages_and_gear_d() {
+        use openpilot_cereal::car_capnp::car_state::GearShifter;
+        use openpilot_messaging::state::Mirror;
+        let names = ["carState", "radarState", "modelV2"];
+        // `broken` is the service with (valid, alive, received, logged) of its own.
+        let blocked = |gear, right, broken: Option<(usize, (bool, bool, f64, u64))>| {
+            let mut input = Input::detached(0.).unwrap();
+            let mut messages = [(); 3].map(|()| capnp::message::Builder::new_default());
+            let [car, radar, model] = &mut messages;
+            car.init_root::<event::Builder>()
+                .init_car_state()
+                .set_gear_shifter(gear);
+            radar.init_root::<event::Builder>().init_radar_state();
+            model
+                .init_root::<event::Builder>()
+                .init_model_v2()
+                .init_meta()
+                .set_corner_blocked_right(right);
+            let events = messages.map(|m| capnp::serialize::write_message_to_words(&m));
+            let entries: Vec<_> = (0..3)
+                .map(|i| {
+                    let (valid, alive, receive_time, log_mono_time) = broken
+                        .filter(|(index, _)| *index == i)
+                        .map_or((true, true, 10., 10_000_000_000), |(_, state)| state);
+                    Mirror {
+                        name: names[i],
+                        event: Some(&events[i]),
+                        valid,
+                        alive,
+                        receive_time,
+                        log_mono_time,
+                    }
+                })
+                .collect();
+            input.subscriber.state.mirror(&entries).unwrap();
+            input.corner_blocked(10.1).unwrap()
+        };
+        let drive = GearShifter::Drive;
+        assert_eq!(blocked(drive, false, None), [false, false]);
+        assert_eq!(blocked(drive, true, None), [false, true]);
+        for service in 0..3 {
+            for broken in [
+                (false, true, 10., 10_000_000_000),
+                (true, false, 10., 10_000_000_000),
+                (true, true, 9., 10_000_000_000),
+                (true, true, 10., 9_000_000_000),
+            ] {
+                assert_eq!(blocked(drive, true, Some((service, broken))), [false; 2]);
+            }
+        }
+        for gear in [
+            GearShifter::Park,
+            GearShifter::Reverse,
+            GearShifter::Neutral,
+        ] {
+            assert_eq!(blocked(gear, true, None), [false; 2]);
+        }
     }
 
     #[test]

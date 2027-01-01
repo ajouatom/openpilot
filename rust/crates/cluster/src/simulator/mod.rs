@@ -150,6 +150,7 @@ impl ClusterSimulator {
             right_signal: self.elapsed < self.right_signal_until,
             left_blindspot: false,
             right_blindspot: false,
+            corner_blocked: [false; 2],
             lane_change: self
                 .lane_change_direction
                 .map(|direction| direction.text().into()),

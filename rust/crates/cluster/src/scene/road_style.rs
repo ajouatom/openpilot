@@ -86,9 +86,9 @@ pub fn lane_highlight_color(route_mode: bool) -> Color {
 }
 
 #[must_use]
-pub fn bsd_lane_marking_offsets(state: &ClusterUiState) -> Vec<f64> {
+pub fn blocked_offsets(state: &ClusterUiState, [left, right]: [bool; 2]) -> Vec<f64> {
     let mut offsets = Vec::new();
-    if state.left_blindspot {
+    if left {
         offsets.push(
             if state.highlight_lane.as_deref() == Some("left") {
                 state.highlight_lane_offset.unwrap_or(-1.0)
@@ -97,7 +97,7 @@ pub fn bsd_lane_marking_offsets(state: &ClusterUiState) -> Vec<f64> {
             } + 0.5,
         );
     }
-    if state.right_blindspot {
+    if right {
         offsets.push(
             if state.highlight_lane.as_deref() == Some("right") {
                 state.highlight_lane_offset.unwrap_or(1.0)
@@ -110,12 +110,16 @@ pub fn bsd_lane_marking_offsets(state: &ClusterUiState) -> Vec<f64> {
 }
 
 #[must_use]
-pub fn lane_marking_color_for_state(marking: &LaneMarking, offsets: &[f64]) -> [u8; 3] {
-    if offsets
-        .iter()
-        .any(|offset| (marking.offset - offset).abs() <= 0.45)
-    {
+pub fn lane_marking_color_for_state(marking: &LaneMarking, bsd: &[f64], corner: &[f64]) -> [u8; 3] {
+    let on = |offsets: &[f64]| {
+        offsets
+            .iter()
+            .any(|offset| (marking.offset - offset).abs() <= 0.45)
+    };
+    if on(bsd) {
         RED
+    } else if on(corner) {
+        [255, 134, 28]
     } else {
         marking.color
     }
@@ -134,4 +138,25 @@ pub fn data_geometry_mode_for_state(state: &ClusterUiState) -> bool {
             .lanes
             .iter()
             .any(|marking| !marking.model_points.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `test_corner_warning_is_per_side_and_does_not_replace_bsd`.
+    #[test]
+    fn the_corner_radar_line_is_orange_and_yields_to_the_blind_spot() {
+        let state = ClusterUiState::default();
+        let lane = |offset| LaneMarking {
+            offset,
+            ..Default::default()
+        };
+        let bsd = blocked_offsets(&state, [true, false]);
+        let corner = blocked_offsets(&state, [true, true]);
+        let color = |offset| lane_marking_color_for_state(&lane(offset), &bsd, &corner);
+        assert_eq!(color(-0.5), RED);
+        assert_eq!(color(0.5), [255, 134, 28]);
+        assert_eq!(color(1.5), lane(1.5).color);
+    }
 }

@@ -20,6 +20,7 @@ impl Default for ClusterUiState {
             right_signal: false,
             left_blindspot: false,
             right_blindspot: false,
+            corner_blocked: [false; 2],
             lane_change: None,
             lane_change_phase: "idle".into(),
             lane_change_progress: 0.0,

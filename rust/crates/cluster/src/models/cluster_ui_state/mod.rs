@@ -24,6 +24,9 @@ pub struct ClusterUiState {
     pub right_signal: bool,
     pub left_blindspot: bool,
     pub right_blindspot: bool,
+    /// Left, right: the corner radar keeps a lane change from that side.
+    #[serde(default)]
+    pub corner_blocked: [bool; 2],
     pub lane_change: Option<String>,
     pub lane_change_phase: String,
     pub lane_change_progress: f64,

@@ -5,7 +5,7 @@ use crate::models::{
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SceneStateKey {
-    visibility: [bool; 5],
+    visibility: [bool; 7],
     speed_kph: f64,
     steering: f64,
     vision_yaw_rate_rps: Option<f64>,
@@ -50,6 +50,8 @@ impl SceneStateKey {
                 state.extra_right_lane_visible,
                 state.left_blindspot,
                 state.right_blindspot,
+                state.corner_blocked[0],
+                state.corner_blocked[1],
             ],
             speed_kph: state.speed_kph,
             steering: state.steering,
@@ -95,6 +97,8 @@ impl SceneStateKey {
                 state.extra_right_lane_visible,
                 state.left_blindspot,
                 state.right_blindspot,
+                state.corner_blocked[0],
+                state.corner_blocked[1],
             ]
             && self.speed_kph.eq(&state.speed_kph)
             && self.steering.eq(&state.steering)
@@ -154,7 +158,7 @@ impl SceneStateKey {
     }
 }
 
-pub const SCENE_STATE_FIELDS: [&str; 38] = [
+pub const SCENE_STATE_FIELDS: [&str; 39] = [
     "speed_kph",
     "steering",
     "vision_yaw_rate_rps",
@@ -174,6 +178,7 @@ pub const SCENE_STATE_FIELDS: [&str; 38] = [
     "extra_right_lane_visible",
     "left_blindspot",
     "right_blindspot",
+    "corner_blocked",
     "model_path",
     "route_overlay",
     "detected_vehicles",
