@@ -121,7 +121,9 @@ impl DashSpeed {
         self.last_save = now;
         self.dirty = false;
         let (learned, path) = (self.learned.clone(), self.path.clone());
-        std::thread::spawn(move || learned.write(&path));
+        // Without a thread the planner goes on; the next write has it all.
+        let writer = std::thread::Builder::new().name("dash-speed".into());
+        let _ = writer.spawn(move || learned.write(&path));
     }
 
     /// What the screen shows too much at this true speed, m/s.
