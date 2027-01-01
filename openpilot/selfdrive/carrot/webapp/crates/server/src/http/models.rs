@@ -82,15 +82,42 @@ fn snapshot(
         models::{GpuRecovery, GpuStatus, ModelBlock, ModelKind},
     };
 
-    let files = source.models.as_ref().ok_or(ErrorCode::Unavailable)?;
-    if !matches!(op, Operation::Read) && !source.write_models {
-        return Err(ErrorCode::Unavailable);
-    }
     let error = |e| match e {
         ModelError::Invalid => ErrorCode::InvalidRequest,
         ModelError::Conflict => ErrorCode::Conflict,
         ModelError::Read(_) => ErrorCode::Unavailable,
     };
+    if source.recovers() {
+        let files = source
+            .recovery_models
+            .as_ref()
+            .ok_or(ErrorCode::Unavailable)?;
+        let change = match &op {
+            Operation::Read => None,
+            Operation::Select(change) if matches!(change.kind, ModelKind::Internal) => {
+                Some((change.id.as_str(), change.expected.as_str()))
+            }
+            _ => return Err(ErrorCode::Unavailable),
+        };
+        let (internal, internal_failed) = files.recovery_internal(change).map_err(error)?;
+        // The recovery endpoint has no external choices or evidence of a running engine.
+        return Ok(ModelSnapshot {
+            internal: group(internal),
+            internal_failed,
+            external: carrot_protocol::models::ModelGroup {
+                current: None,
+                pending: String::new(),
+                options: Vec::new(),
+            },
+            jetson_fresh: false,
+            gpu: None,
+            jetlink: None,
+        });
+    }
+    let files = source.models.as_ref().ok_or(ErrorCode::Unavailable)?;
+    if !matches!(op, Operation::Read) && !source.write_models {
+        return Err(ErrorCode::Unavailable);
+    }
     let library = match op {
         Operation::Select(change) => files
             .select(
