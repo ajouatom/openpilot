@@ -242,7 +242,9 @@ def test_fixed_tuning_catalog_hides_longitudinal_pid_settings(settings, brand):
   assert hidden.isdisjoint(visible_names)
   assert hidden.isdisjoint(menu_names)
   assert all(
-    group["count"] == sum(1 for item in filtered_groups[group["group"]] if not item.get("detail_parent"))
+    group["count"] == sum(
+      1 for item in filtered_groups[group["group"]] if not item.get("detail_parent") and not item.get("search_only")
+    )
     for group in filtered_groups_list
   )
 
