@@ -1467,8 +1467,36 @@ msgid "✓ SUBSCRIBED"
 msgstr "✓ 已訂閱"
 
 #: openpilot/selfdrive/selfdrived/events.py
+msgid "전방 물체 주의"
+msgstr "注意前方障礙物"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "전방을 확인하고 감속을 준비하세요"
+msgstr "請觀察前方並準備減速"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Steer manually"
+msgstr "請手動轉向"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Steering assist at limit"
+msgstr "轉向輔助已達上限"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Steering assist near limit"
+msgstr "轉向輔助接近上限"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "No lane on that side"
+msgstr "該側沒有車道"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "This line is not to be crossed"
+msgstr "此線不可跨越"
+
+#: openpilot/selfdrive/selfdrived/events.py
 msgid "신호가바뀌었어요."
-msgstr ""
+msgstr "號誌已變化"
 
 #: openpilot/selfdrive/ui/widgets/setup.py
 msgid "🔥 Firehose Mode 🔥"

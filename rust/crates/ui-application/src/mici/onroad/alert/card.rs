@@ -652,11 +652,11 @@ mod tests {
     }
 
     #[test]
-    fn every_alert_is_read_to_its_last_letter_in_korean_and_english() {
+    fn every_alert_is_read_to_its_last_letter_in_every_language() {
         let font = std::fs::read(format!("{ROOT}assets/fonts/KaiGenGothicKR-Bold.ttf")).unwrap();
         let pen = Pen(Face::parse(&font, 0).unwrap());
         let (mut count, mut least, mut deepest) = (0, f32::MAX, 0_f32);
-        for language in ["en", "ko"] {
+        for language in ["en", "ko", "zh-CHS", "zh-CHT"] {
             let words =
                 Multilang::new(format!("{ROOT}ui/translations").as_ref(), Some(language)).unwrap();
             for (source, values) in alerts() {

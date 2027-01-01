@@ -240,6 +240,67 @@ mod tests {
         openpilot_ui_framework::multilang::Multilang::new(root.as_ref(), Some(language)).unwrap()
     }
 
+    /// Every text that is not made by a callback, as the screen gets it.
+    fn texts(language: &str) -> Vec<(String, String)> {
+        let words = words(language);
+        let mut texts = Vec::new();
+        for mici in [false, true] {
+            for entry in Catalog::load(mici).unwrap().definitions() {
+                for category in &entry.definitions {
+                    if let Definition::Static { alert } = &category.definition {
+                        for text in [&alert.alert_text_1, alert.wire_text_2().unwrap()] {
+                            texts.push((entry.name.clone(), words.tr(text).to_owned()));
+                        }
+                    }
+                }
+            }
+        }
+        texts
+    }
+
+    #[test]
+    fn no_korean_alert_text_reaches_another_language() {
+        let hangul = |c: char| ('가'..='힣').contains(&c);
+        for language in ["en", "zh-CHS", "zh-CHT"] {
+            for (event, text) in texts(language) {
+                assert!(!text.contains(hangul), "{language} {event}: {text}");
+            }
+            // The notices that this branch adds (`steering_notice`, `lane_notice`).
+            let words = words(language);
+            for text in [
+                "Steer manually",
+                "Steering assist near limit",
+                "Steering assist at limit",
+                "No lane on that side",
+                "This line is not to be crossed",
+            ] {
+                assert!(
+                    language == "en" || words.tr(text) != text,
+                    "{language}: {text}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn korean_alerts_say_what_happened_and_what_to_do() {
+        let texts = texts("ko");
+        for (event, text) in [
+            ("startup", "언제든 직접 운전할 준비를 하세요"),
+            ("manualRestart", "직접 출발하세요"),
+            ("speedTooLow", "오픈파일럿이 해제되었습니다"),
+            ("speedTooLow", "속도가 너무 낮습니다"),
+            ("pedalPressed", "페달에서 발을 떼세요"),
+            ("brakeHold", "오토홀드 작동 중"),
+            ("trafficSignChanged", "신호가 바뀌었습니다"),
+        ] {
+            let found = texts
+                .iter()
+                .any(|(name, shown)| name == event && shown == text);
+            assert!(found, "{event}: {text}");
+        }
+    }
+
     /// Steering stays on at this stage, so the text asks and does not announce.
     #[test]
     fn the_last_attention_stage_asks_the_driver_to_drive() {
