@@ -1383,7 +1383,6 @@ window.CarrotTranslations.register("zh", {
     update_ago_minutes: "{m}分{s}秒前",
     update_ago_seconds: "{s}秒前",
     update_ago_now: "刚刚",
-    git_reset_head_prompt: "请选择基于 HEAD 的重置模式。",
     carrot_vision_enabled_inactive: "请在设置中启用 Carrot Vision。",
     carrot_vision_enabled_check_failed: "无法检查 Carrot Vision 设置。",
     waiting_model: "等待 modelV2...",

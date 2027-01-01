@@ -1570,7 +1570,6 @@ window.CarrotTranslations.register("ko", {
     update_ago_minutes: "{m}분 {s}초 전",
     update_ago_seconds: "{s}초 전",
     update_ago_now: "방금 전",
-    git_reset_head_prompt: "HEAD 기준 리셋 방식을 선택하세요.",
     carrot_vision_enabled_inactive: "Carrot Vision 사용 설정을 켜세요.",
     carrot_vision_enabled_check_failed: "Carrot Vision 설정을 확인할 수 없습니다.",
     waiting_model: "modelV2 대기 중...",
