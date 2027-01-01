@@ -204,7 +204,7 @@ pub(crate) struct DayBuffers {
 
 /// Hue (0 to 179) and saturation of one pixel like OpenCV's 8-bit RGB2HSV. The hue is the same
 /// number; the saturation can be one off, for OpenCV itself rounds the end of a row differently.
-fn hue_saturation(pixel: &[u8]) -> [u8; 2] {
+pub(crate) fn hue_saturation(pixel: &[u8]) -> [u8; 2] {
     let [r, g, b] = [0, 1, 2].map(|i| i32::from(pixel[i]));
     let v = r.max(g).max(b);
     let d = v - r.min(g).min(b);

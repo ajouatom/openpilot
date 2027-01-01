@@ -219,6 +219,7 @@ fn run_classical_selected(
             thread::sleep(Duration::from_secs_f64(worker::next_delay(
                 now() - work_start,
                 cpu() - cpu_start,
+                false,
             )));
             continue;
         }
@@ -235,6 +236,8 @@ fn run_classical_selected(
             continue;
         }
         let stamp = meta.timestamp_eof as f64 / 1e9;
+        let mut stopped = false;
+        let mut confirmations = serde_json::Map::new();
         let full;
         let road;
         let result = if (meta.width, meta.height) == (1344, 760) {
@@ -249,6 +252,10 @@ fn run_classical_selected(
                 brake_observer.horizon(false),
                 false,
             )?;
+            stopped = brake_observer.stopped_in_drive();
+            confirmations = tracker
+                .confirm
+                .apply(stamp, pixels.rgb(), &result, true, stopped);
             road = Some(pixels);
             result
         } else {
@@ -267,10 +274,21 @@ fn run_classical_selected(
         let result_now = monotonic_ns();
         let fresh = worker::result_fresh(meta.timestamp_eof, result_now);
         let recorded_monotonic_ns = monotonic_ns();
+        let waiting = road.is_some()
+            && tracker.confirm.waiting(
+                meta.timestamp_eof,
+                stopped && fresh,
+                &result,
+                !confirmations.is_empty(),
+            );
         let work_ms = (now() - work_start) * 1000.;
         let cpu_ms = (cpu() - cpu_start) * 1000.;
         let start_guard_transport = observation_requested(config, "start_guard_enabled", mode)?;
         let mut record = json!({"mode":"tracking_observation","algorithm_sha256":algorithm,"stream":"road","frame_id":meta.frame_id,"frame_gap":gap,"timestamp_eof":meta.timestamp_eof,"recorded_monotonic_ns":recorded_monotonic_ns,"reference_width":1344,"reference_height":760,"input_age_ms":(i128::from(input_now)-i128::from(meta.timestamp_eof)) as f64/1e6,"result_age_ms":(i128::from(result_now)-i128::from(meta.timestamp_eof)) as f64/1e6,"work_ms":work_ms,"cpu_ms":cpu_ms,"tracks":result["tracks"],"daytime_comparison":true,"start_guard_transport":start_guard_transport,"assist_transport":false,"revalidated":true,"single_tracker":true,"verified_lamps":true,"session":identity,"prediction":if fresh{result["state"].clone()}else{json!("unknown")},"fresh":fresh,"reason":if fresh{result["reason"].clone()}else{json!("stale_result")},"control_permission":false});
+        // Beside the tracks, never in them: only the display reads these.
+        record["confirmations"] = confirmations.into();
+        record["drive_stopped"] = stopped.into();
+        record["signal_wait_boost"] = waiting.into();
         event("signalTrackingShadow", record.clone())?;
         if let Some(latest) = &wide.latest {
             record["wide"] = latest.clone();
@@ -319,6 +337,7 @@ fn run_classical_selected(
         thread::sleep(Duration::from_secs_f64(worker::next_delay(
             now() - work_start,
             road_cpu,
+            waiting,
         )));
     }
     if let Some(why) = paused {

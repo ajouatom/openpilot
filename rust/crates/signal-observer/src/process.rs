@@ -1,4 +1,5 @@
 //! Causal image correspondence; previous pixels establish identity, never color.
+mod confirm;
 mod road_pixels;
 use crate::{
     detector::{detect_with_buffers, gray_view, roi, DayBuffers, Detection},
@@ -6,6 +7,7 @@ use crate::{
         arrow_beside, deep_red, illuminated_green, lamp_evidence_with, red_beside, red_row, Rgb,
     },
 };
+pub use confirm::Confirm;
 use openpilot_opencv_runtime as cv;
 use openpilot_plannerd::signal::tracker::{overlap, Frame, Tracker};
 pub use road_pixels::RoadPixels;
@@ -25,6 +27,8 @@ pub struct Process {
     day: DayBuffers,
     template_end: usize,
     search_end: usize,
+    /// For the screen and the waiting pace only; a new Process forgets it too.
+    pub confirm: Confirm,
 }
 /// sin(0.5 deg). A signal hangs above the camera, a car's lamps and their
 /// reflections do not: in 89 labelled segments (12-20..12-22) 149 of 158 false

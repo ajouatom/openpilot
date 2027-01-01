@@ -564,6 +564,8 @@ Other:
 
 `SignalAssistMode` defaults to `0`. Mode `0` disables auxiliary recognition, display and control; `1` enables recognition throughout driving, display, alerts and the stopped-red departure veto; `2` also enables moving-red preparation. Modes `1` and `2` display observations even when longitudinal control is inactive. The ring shows recognition and the centre dot shows actual assistance. Previous results dim for at most two seconds from capture, then turn unknown/gray; this display memory is never a control input.
 
+On comma 4 (1344×760 camera), a dim green lamp is checked again while standing in D, and a green after a red that only showed as a yellow halo is confirmed by looking back at earlier pictures. Both only turn the on-screen colour green; they never release the stopped-red departure veto or affect deceleration preparation. In Park with driving assistance off, image analysis rests until you press the brake or shift out of Park.
+
 A new stop for a light begins when the driving model plans to lose more than 30 % of the speed or to come down under 11 km/h. In modes `1` and `2` the colour the camera names decides as well.
 
 - With a red in the last second the model's plan is enough from 40 km/h on. Below that the score described here must be high as well.

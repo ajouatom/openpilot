@@ -54,8 +54,10 @@ impl CapturePolicy {
                 .is_some_and(|elapsed| elapsed < SIGNAL_INTERVAL_NS)
     }
 }
-pub fn next_delay(wall: f64, cpu: f64) -> f64 {
-    0_f64.max(0.05 - wall).max(2. * cpu - wall)
+/// At most half a core, 70 % of it while waiting at a red (see process::Confirm).
+pub fn next_delay(wall: f64, cpu: f64, waiting: bool) -> f64 {
+    let period = if waiting { cpu * 10. / 7. } else { 2. * cpu };
+    0_f64.max(0.05 - wall).max(period - wall)
 }
 pub fn result_fresh(eof_ns: u64, now_ns: u64) -> bool {
     now_ns >= eof_ns && now_ns - eof_ns <= 200_000_000
@@ -243,7 +245,9 @@ mod tests {
         );
         assert!(!result_fresh(10, 9));
         assert!(result_fresh(10, 200_000_010));
-        assert_eq!(next_delay(0.01, 0.07), 0.13);
+        assert_eq!(next_delay(0.01, 0.07, false), 0.13);
+        assert!((next_delay(0.01, 0.07, true) - 0.09).abs() < 1e-12);
+        assert!((next_delay(0.01, 0.005, true) - 0.04).abs() < 1e-12);
     }
     #[test]
     fn signal_frames_are_two_apart_and_never_late_ones() {
@@ -287,9 +291,9 @@ mod tests {
             (0.010, 0.005, 0.040),
             (0.200, 0.200, 0.200),
         ] {
-            assert!((next_delay(wall, cpu) - expected).abs() < 1e-12);
-            assert!(wall + next_delay(wall, cpu) + 1e-12 >= 0.05);
-            assert!(wall + next_delay(wall, cpu) + 1e-12 >= 2. * cpu);
+            assert!((next_delay(wall, cpu, false) - expected).abs() < 1e-12);
+            assert!(wall + next_delay(wall, cpu, false) + 1e-12 >= 0.05);
+            assert!(wall + next_delay(wall, cpu, false) + 1e-12 >= 2. * cpu);
         }
     }
 }

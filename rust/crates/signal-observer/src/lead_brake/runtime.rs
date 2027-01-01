@@ -56,6 +56,10 @@ fn still_first(stood: bool, speed: f64) -> bool {
     speed.abs() <= 0.3 || stood && speed.is_finite() && !departed_signal_stop(speed)
 }
 
+fn standing(can: bool, drive: bool, still_without_gas: bool, speed: f64) -> bool {
+    can && drive && still_without_gas && speed.abs() < 0.1
+}
+
 fn on_mainline(state: &openpilot_messaging::state::State, current: f64) -> Result<bool, Error> {
     let car = state.topic("carState")?;
     let plan = state.topic("longitudinalPlan")?;
@@ -161,6 +165,28 @@ impl Runtime {
             Ok(rest(parked(state), brake, on_mainline(state, now())?))
         })();
         result.unwrap_or(None)
+    }
+
+    /// Standing in D on a fresh carState. Read after rest().
+    pub fn stopped_in_drive(&self) -> bool {
+        (|| -> Result<bool, Error> {
+            let sub = self.subscriber.as_ref().ok_or("road subscriber absent")?;
+            let topic = sub.state.topic("carState")?;
+            if !topic.fresh(now(), 0.13) {
+                return Ok(false);
+            }
+            let event::CarState(car) = topic.event()?.which()? else {
+                return Ok(false);
+            };
+            let car = car?;
+            Ok(standing(
+                car.get_can_valid() && !car.get_can_timeout(),
+                car.get_gear_shifter()? == car_state::GearShifter::Drive,
+                car.get_standstill() && !car.get_gas_pressed(),
+                f64::from(car.get_v_ego()),
+            ))
+        })()
+        .unwrap_or(false)
     }
 
     /// The car has stood and not left yet, with no car close ahead. Read after rest().
@@ -466,6 +492,15 @@ mod tests {
                 .iter()
                 .all(|name| topics.contains(name)));
         }
+    }
+
+    #[test]
+    fn standing_needs_can_drive_standstill_and_no_gas() {
+        assert!(standing(true, true, true, 0.));
+        assert!(!standing(false, true, true, 0.));
+        assert!(!standing(true, false, true, 0.));
+        assert!(!standing(true, true, false, 0.));
+        assert!(!standing(true, true, true, 0.2));
     }
 
     #[test]
