@@ -202,6 +202,30 @@ pub(crate) struct DayBuffers {
     hsv: Vec<u8>,
 }
 
+/// Hue (0 to 179) and saturation of one pixel like OpenCV's 8-bit RGB2HSV. The hue is the same
+/// number; the saturation can be one off, for OpenCV itself rounds the end of a row differently.
+fn hue_saturation(pixel: &[u8]) -> [u8; 2] {
+    let [r, g, b] = [0, 1, 2].map(|i| i32::from(pixel[i]));
+    let v = r.max(g).max(b);
+    let d = v - r.min(g).min(b);
+    if d == 0 {
+        return [0, 0];
+    }
+    let sector = if v == r {
+        g - b
+    } else if v == g {
+        b - r + 2 * d
+    } else {
+        r - g + 4 * d
+    };
+    let hue = (sector * (((30 << 12) + d / 2) / d) + 2048) >> 12;
+    let saturation = (d * (((255 << 12) + v / 2) / v) + 2048) >> 12;
+    [
+        (if hue < 0 { hue + 180 } else { hue }) as u8,
+        saturation as u8,
+    ]
+}
+
 pub fn day_proposals(
     rgb: &Rgb,
     gray: &[u8],
@@ -236,11 +260,14 @@ fn day_with_buffers(
         (f64::from(w) * 0.80) as i32,
         (f64::from(h) * 0.52) as i32,
     );
-    let patch = rgb
-        .crop([ox, oy, ex, ey])
-        .ok_or(cv::Error::Contract("day proposal region is empty"))?;
-    let width = patch.width as usize;
-    let height = patch.height as usize;
+    if ox >= ex || oy >= ey {
+        return Err(cv::Error::Contract("day proposal region is empty"));
+    }
+    let (width, height) = ((ex - ox) as usize, (ey - oy) as usize);
+    let row = |y: usize| {
+        let start = 3 * ((y + oy as usize) * w as usize + ox as usize);
+        &rgb.data[start..start + 3 * width]
+    };
     let DayBuffers {
         value: val,
         mask,
@@ -250,37 +277,54 @@ fn day_with_buffers(
     val.resize(count, 0);
     // OpenCV's 8-bit HSV V channel is the maximum of the three RGB bytes.
     // Compute the same top hat before asking for hue and saturation.
-    for (v, p) in val.iter_mut().zip(patch.data.chunks_exact(3)) {
-        *v = p[0].max(p[1]).max(p[2]);
+    for (y, val) in val.chunks_exact_mut(width).enumerate() {
+        for (v, p) in val.iter_mut().zip(row(y).chunks_exact(3)) {
+            *v = p[0].max(p[1]).max(p[2]);
+        }
     }
     let top = cv::morphology_tophat(
-        gray_view(val, patch.width, patch.height)?,
+        gray_view(val, width as u32, height as u32)?,
         cv::Dimensions::new(15, 15)?,
     )?;
     let top = top.view().data();
     mask.resize(count, 0);
     mask.fill(0);
     hsv.resize(width * 3, 0);
-    let layout = cv::ImageLayout::new(cv::Dimensions::new(patch.width, 1)?, cv::Format::Rgb)?;
+    let layout = cv::ImageLayout::new(cv::Dimensions::new(width as u32, 1)?, cv::Format::Rgb)?;
+    let color = |hue: u8, saturation: u8| {
+        if (hue <= 12 || hue >= 170) && saturation >= 90 {
+            RED
+        } else {
+            let green = 38..=if conservative_green { 90 } else { 105 };
+            u8::from(green.contains(&hue) && saturation >= 65)
+        }
+    };
     let mut any = false;
     for y in 0..height {
-        let start = y * width;
-        let mut converted = false;
-        for i in start..start + width {
-            if top[i] < 70 || val[i] < 140 {
+        let (start, pixels) = (y * width, row(y));
+        let (mut hits, mut converted) = (0, false);
+        let mask = &mut mask[start..start + width];
+        let row = top[start..].iter().zip(&val[start..start + width]);
+        for (x, (&top, &val)) in row.enumerate() {
+            if top < 70 || val < 140 {
                 continue;
             }
             if !converted {
-                // Never compact pixels: keep the original OpenCV row width and tail.
-                let row = &patch.data[3 * start..3 * (start + width)];
-                cv::rgb_to_hsv_into(cv::ImageView::new(row, layout)?, hsv)?;
+                // One pixel at a time while they are few and one more or less in saturation
+                // cannot matter to `color`, then OpenCV for the whole row.
+                hits += 1;
+                let [hue, saturation] = hue_saturation(&pixels[3 * x..]);
+                if hits < 9 && !matches!(saturation, 64 | 65 | 89 | 90) {
+                    mask[x] = color(hue, saturation);
+                    any |= mask[x] != 0;
+                    continue;
+                }
+                cv::rgb_to_hsv_into(cv::ImageView::new(pixels, layout)?, hsv)?;
                 converted = true;
             }
-            let p = &hsv[3 * (i - start)..];
-            let r = (p[0] <= 12 || p[0] >= 170) && p[1] >= 90;
-            let g = (38..=if conservative_green { 90 } else { 105 }).contains(&p[0]) && p[1] >= 65;
-            mask[i] = if r { RED } else { u8::from(g) };
-            any |= r || g;
+            let p = &hsv[3 * x..];
+            mask[x] = color(p[0], p[1]);
+            any |= mask[x] != 0;
         }
     }
     if !any {
@@ -309,8 +353,8 @@ fn day_with_buffers(
         let (cx, cy) = (c.center[0] + f64::from(ox), c.center[1] + f64::from(oy));
         let values = roi(
             val,
-            patch.width as usize,
-            patch.height as usize,
+            width,
+            height,
             [local_x, local_y, local_x + cw, local_y + ch],
         )
         .ok_or(cv::Error::Contract("day core sample is empty"))?;
@@ -663,6 +707,55 @@ pub(crate) fn detect_with_buffers(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 739 is the width of the searched region of the road camera. Seven pixels are less than
+    /// OpenCV's vectors take: the way it does the end of a row.
+    #[test]
+    fn every_colour_has_the_hue_of_opencv_and_its_saturation_within_one() {
+        cv::initialize(1).unwrap();
+        for (width, step) in [(739, 739), (7, 77)] {
+            let dims = cv::Dimensions::new(width, 1).unwrap();
+            let layout = cv::ImageLayout::new(dims, cv::Format::Rgb).unwrap();
+            let (mut row, mut hsv) = (vec![0; layout.len()], vec![0; layout.len()]);
+            for first in (0..1_u32 << 24).step_by(step) {
+                for (i, pixel) in row.chunks_exact_mut(3).enumerate() {
+                    pixel.copy_from_slice(&(first + i as u32).to_le_bytes()[..3]);
+                }
+                cv::rgb_to_hsv_into(cv::ImageView::new(&row, layout).unwrap(), &mut hsv).unwrap();
+                for (pixel, expected) in row.chunks_exact(3).zip(hsv.chunks_exact(3)) {
+                    let [hue, saturation] = hue_saturation(pixel);
+                    assert_eq!(hue, expected[0], "{pixel:?}");
+                    assert!(saturation.abs_diff(expected[1]) <= 1, "{pixel:?}");
+                }
+            }
+        }
+    }
+
+    /// OpenCV gives this red a saturation of 90 inside a row and 89 at its end, where it is
+    /// too pale: the last columns must stay as OpenCV has them.
+    #[test]
+    fn a_pale_red_at_the_right_end_of_the_region_is_no_light() {
+        cv::initialize(1).unwrap();
+        let (w, h) = (1344_i32, 760_i32);
+        let found = |x: i32| {
+            let mut data = vec![6; (w * h * 3) as usize];
+            for i in (200..204).flat_map(|y| (x..x + 3).map(move |x| (y * w + x) as usize * 3)) {
+                data[i..i + 3].copy_from_slice(&[208, 136, 135]);
+            }
+            let rgb = Rgb {
+                width: w as u32,
+                height: h as u32,
+                data,
+            };
+            let gray = cv::rgb_to_gray(rgb.view().unwrap()).unwrap();
+            let mut day = DayBuffers::default();
+            day_with_buffers(&rgb, gray.view().data(), true, &mut day, true).unwrap();
+            day.mask.iter().filter(|&&m| m == RED).count()
+        };
+        assert_eq!(found(1000), 12);
+        assert_eq!(found(336 + 736), 0);
+    }
+
     /// 12-29 06:11 (route 7d segment 5): a red over the first car, not white in the wide
     /// camera's night picture.
     #[test]
