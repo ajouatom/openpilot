@@ -115,7 +115,9 @@ class DeviceBuildTests(unittest.TestCase):
                f'{start}\n{block}\necho compiles')
         self.bash(run, check=False)
         self.assertEqual((self.root / 'rust/bin/openpilot-process-child').read_text(), 'old\n')
-        self.assertEqual(self.bash(run).stdout, 'compiles\n')  # the next start does not take it for built
+        self.assertEqual((self.root / 'rust/bin/.assets').exists(), 'exit 7' not in cut)  # half a bundle is unpacked again
+        again = run.replace('exit 7', 'true')  # this time the power stays
+        self.assertEqual(self.bash(again).stdout, 'compiles\n')  # the next start does not take it for built
 
   def test_a_selectable_model_that_did_not_unpack_is_not_taken_for_installed(self):
     loop = part('for internal in cheddar', 'done')

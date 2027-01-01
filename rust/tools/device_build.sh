@@ -314,7 +314,8 @@ if [[ -L rust/bin || ! -f $assets_stamp || $(<"$assets_stamp") != "$assets_id" ]
     rm rust/bin || fail 'Could not replace the packaged runtime link'
   fi
   # The bundle brings older programs too: cut off before the install below they must not count as built.
-  rm -f "$stamp" || fail 'Could not invalidate build stamp'
+  # Nor may a bundle half unpacked count as unpacked.
+  rm -f "$stamp" "$assets_stamp" || fail 'Could not invalidate build stamp'
   unpack assets . || fail 'Could not unpack runtime files'
   # The runtime bundle (unchanged since 11-09) still carries the 10-22 panda
   # firmware and overwrites the newer one tracked in Git. The old firmware
