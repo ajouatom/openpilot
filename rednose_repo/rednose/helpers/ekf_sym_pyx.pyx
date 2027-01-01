@@ -66,6 +66,8 @@ cdef extern from "rednose/helpers/ekf_sym.h" namespace "EKFS":
     void predict(double t)
     optional[Estimate] predict_and_update_batch(double t, int kind, vector[MapVectorXd] z, vector[MapMatrixXdr] z,
         vector[vector[double]] extra_args, bool augment)
+    vector[Estimate] predict_and_update_pair(double t, int kind1, MapVectorXd z1, MapMatrixXdr R1,
+                                            int kind2, MapVectorXd z2, MapMatrixXdr R2) except +
 
 # Functions like `numpy_to_matrix` are not possible, cython requires default
 # constructor for return variable types which aren't available with Eigen::Map
@@ -178,6 +180,23 @@ cdef class EKF_sym_pyx:
       z,  # TODO: take return values?
       extra_args,
     )
+
+  def predict_and_update_pair(self, double t,
+                              int kind1, np.ndarray[np.float64_t, ndim=1, mode='c'] z1 not None,
+                              np.ndarray[np.float64_t, ndim=2, mode='c'] R1 not None,
+                              int kind2, np.ndarray[np.float64_t, ndim=1, mode='c'] z2 not None,
+                              np.ndarray[np.float64_t, ndim=2, mode='c'] R2 not None):
+    """Return the second posterior and both innovations, before replaying later observations."""
+    if (z1.shape[0] != 3 or z2.shape[0] != 3 or R1.shape[0] != 3 or R1.shape[1] != 3
+        or R2.shape[0] != 3 or R2.shape[1] != 3):
+      raise ValueError("expected two 3D measurements and 3x3 covariance matrices")
+    cdef vector[Estimate] res = self.ekf.predict_and_update_pair(
+      t, kind1, MapVectorXd(<double*> z1.data, 3), MapMatrixXdr(<double*> R1.data, 3, 3),
+      kind2, MapVectorXd(<double*> z2.data, 3), MapMatrixXdr(<double*> R2.data, 3, 3))
+    if res.empty():
+      return None
+    return (vector_to_numpy(res[1].xk), matrix_to_numpy(res[1].Pk),
+            vector_to_numpy(res[0].y[0]), vector_to_numpy(res[1].y[0]))
 
   def augment(self):
     raise NotImplementedError()  # TODO
