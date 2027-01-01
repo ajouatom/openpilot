@@ -944,6 +944,7 @@ impl DesireHelper {
     ) -> Result<u8, InvalidModel> {
         // An update that fails validation leaves nothing of an older frame.
         self.gates = Gates::default();
+        self.desire_log.clear();
         self.lane_change_refused = false;
         self.lane_change_again = false;
         // A turn-intent candidate is taken by this update or never.
@@ -1479,7 +1480,7 @@ impl DesireHelper {
                 && (0. ..=GAP_S).contains(&(now - t));
             let lever_turn = lever_maneuver(lever, car.v_ego, self.config.latched_turn, true).0
                 == Some(LeverChoice::Turn);
-            Take::decide(
+            let take = Take::decide(
                 self.config.lever_turn_intent,
                 latched,
                 // On the left the detector itself tells a turn from a lane change
@@ -1488,7 +1489,13 @@ impl DesireHelper {
                     || direction == 1 && self.lane_change_direction != 2,
                 self.gates,
                 lever_turn,
-            )
+            );
+            // The score saw the last frame; the warning may have come on in this one.
+            if take == Take::Applied && by_rule && self.left.bsd_hold_counter > 0 {
+                Take::CarBeside
+            } else {
+                take
+            }
         });
         let applied = self.turn_intent_take == Some(Take::Applied);
         if applied {
@@ -2042,11 +2049,6 @@ impl DesireHelper {
         // fell; 28 of 282 changes in the 12-16 to 12-22 logs ended like that
         // without the lines ever moving over. Say in desireLog whether they
         // did. The last laneChangeFinishing frame holds the verdict.
-        for told in [CROSSED, DENIED] {
-            if let Some(at) = self.desire_log.find(told) {
-                self.desire_log.truncate(at);
-            }
-        }
         if changing {
             let left = self.lane_change_direction == 1;
             let since = self.logged_crossing.update(&input.model.lane_lines, left);
@@ -2377,6 +2379,34 @@ mod lever_turn_tests {
         drive.helper.turn_intent = Some((1, drive.now));
         drive.step(&left);
         assert_ne!(drive.helper.turn_intent_take, Some(Take::Applied));
+    }
+
+    #[test]
+    fn a_left_candidate_waits_for_a_car_that_came_up_after_its_score() {
+        let left = with_lever(road(), 1, 2);
+        let mut beside = left.clone();
+        beside.car.left_blindspot = true;
+        // The other cars' rules do not look beside the car; the gesture does not either.
+        for (scored, input, take, desire) in [
+            (true, &left, Take::Applied, 1),
+            (false, &beside, Take::Applied, 1),
+            (true, &beside, Take::CarBeside, 0),
+        ] {
+            let mut drive = Drive::new(true);
+            let ask = |drive: &mut Drive, input: &Input| {
+                drive.helper.turn_intent = Some((1, drive.now));
+                drive.helper.rule_turn = scored;
+                drive.step(input);
+                (drive.helper.turn_intent_take, drive.helper.desire)
+            };
+            drive.run(&left, 10);
+            assert_eq!(ask(&mut drive, input), (Some(take), desire));
+            if desire == 0 {
+                // Like the detector: 2 s after the warning, and then only when asked anew.
+                drive.run(&left, 39);
+                assert_eq!(ask(&mut drive, &left), (Some(Take::Applied), 1));
+            }
+        }
     }
 
     /// Steering assist drops out at a stop: the request comes back with it, but
@@ -3179,6 +3209,21 @@ mod atc_tests {
         d.open_right_lane(0, 11);
         assert_eq!(d.step(15), State::PreLaneChange);
         assert!(d.helper.right.lane_available_trigger);
+    }
+
+    #[test]
+    fn desire_log_says_only_what_holds_in_this_frame() {
+        let mut d = Drive::new();
+        assert!(d.helper.desire_log.starts_with("right:ALC="));
+        d.input.navigation.atc_type.clear();
+        assert_eq!(d.step(1), State::Off);
+        assert_eq!(d.helper.desire_log, "");
+        d.input.car.trailer_connected = true;
+        d.step(1);
+        assert_eq!(d.helper.desire_log, "TRAILER:MANEUVER_BLOCKED");
+        d.input.car.trailer_connected = false;
+        d.step(1);
+        assert_eq!(d.helper.desire_log, "");
     }
 
     #[test]

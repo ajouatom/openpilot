@@ -184,6 +184,8 @@ pub enum Take {
     NotTurnAllowed,
     /// BlinkerLatchedTurn is 0 or the car is faster than it.
     LatchedTurnSpeed,
+    /// The left blind-spot warning came on after the score: it asks again.
+    CarBeside,
 }
 
 impl Take {
@@ -224,6 +226,7 @@ impl Take {
             Self::NotVehicleReady => "notVehicleReady",
             Self::NotTurnAllowed => "notTurnAllowed",
             Self::LatchedTurnSpeed => "latchedTurnSpeed",
+            Self::CarBeside => "carBeside",
         }
     }
 }
