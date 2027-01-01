@@ -45,6 +45,8 @@ settle_files() {
       timeout 60 git -c filter.lfs.process='git-lfs filter-process' -c filter.lfs.required=true update-index -- "${files[@]}"
   } || true
 }
+# Without these two nothing drives, whatever the stamps say.
+models_there() { [[ -s rust/bin/driving-models/current.json && -s rust/bin/driver-models/current.json ]]; }
 # The launcher does the same, but only after a build. A comma whose first
 # install fails here must stay reachable.
 enable_ssh() {
@@ -142,7 +144,7 @@ else
       broken='Could not go back to the previous executables'
   fi
   settle_files
-  if [[ -z $broken ]] && install_codec && [[ -x rust/bin/openpilot-launch && -f $stamp && $(<"$stamp") == "$head" ]]; then
+  if [[ -z $broken ]] && install_codec && models_there && [[ -x rust/bin/openpilot-launch && -f $stamp && $(<"$stamp") == "$head" ]]; then
     if [[ ! -f rust/bin/.prebuilt-os && $prebuilt != local ]] ||
        [[ ( $prebuilt == 1 || $prebuilt == local ) && -f /VERSION && -f rust/bin/.prebuilt-os &&
           $(<rust/bin/.prebuilt-os) == "$(< /VERSION)" ]]; then
@@ -306,7 +308,7 @@ unpack() {  # bundle destination
 bundle_id() { grep " $1\.tar\.zst\." device-inputs/MANIFEST | sha256sum | cut -d' ' -f1; }
 assets_id=$(bundle_id assets)
 assets_stamp=rust/bin/.assets
-if [[ -L rust/bin || ! -f $assets_stamp || $(<"$assets_stamp") != "$assets_id" ]]; then
+if [[ -L rust/bin || ! -f $assets_stamp || $(<"$assets_stamp") != "$assets_id" ]] || ! models_there; then
   status 'Preparing runtime files'
   if [[ -L rust/bin ]]; then
     rm rust/bin || fail 'Could not replace the packaged runtime link'
@@ -340,9 +342,11 @@ for internal in cheddar popv2 nd dtr6; do
   grep -q " $internal\.tar\.zst\." device-inputs/MANIFEST || continue
   internal_id=$(bundle_id "$internal")
   internal_stamp=rust/bin/.$internal
-  [[ -f $internal_stamp && $(<"$internal_stamp") == "$internal_id" ]] && continue
+  [[ -s rust/bin/driving-models-$internal/current.json && -f $internal_stamp &&
+     $(<"$internal_stamp") == "$internal_id" ]] && continue
   status "Preparing internal model $internal"
-  rm -rf "rust/bin/driving-models-$internal"
+  # With its stamp: else the version before this one takes it for installed if the unpacking fails.
+  rm -rf "rust/bin/driving-models-$internal" "$internal_stamp"
   if unpack "$internal" .; then
     echo "$internal_id" > "$internal_stamp"
   else
@@ -362,7 +366,7 @@ if grep -q " recog\.tar\.zst\." device-inputs/MANIFEST; then
   recog_stamp=rust/bin/.recog
   if [[ ! -f $recog_stamp || $(<"$recog_stamp") != "$recog_id" ]]; then
     status 'Preparing recognizer model'
-    rm -rf openpilot/selfdrive/carrot/xiaoge/assets/recog
+    rm -rf openpilot/selfdrive/carrot/xiaoge/assets/recog "$recog_stamp"
     if unpack recog .; then
       echo "$recog_id" > "$recog_stamp"
     else
