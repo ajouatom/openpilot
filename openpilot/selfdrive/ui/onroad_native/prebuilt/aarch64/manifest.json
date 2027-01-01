@@ -1,0 +1,15 @@
+{
+  "abi": 3,
+  "assets": [
+    "fonts/OFL.txt",
+    "fonts/PretendardVariable.ttf",
+    "images/carrot-wheel-cap.png",
+    "images/carrot-wheel-lane.png",
+    "images/carrot-wheel.png",
+    "images/carrot.png",
+    "images/experimental.png"
+  ],
+  "files": {
+    "libcarrot_onroad.so": "5eaa24a694f6dc63c40eb3b00dbb119ed3f870d20de15ef647fedf8428e08993"
+  }
+}
