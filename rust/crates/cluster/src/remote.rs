@@ -113,6 +113,15 @@ fn device_stats(bytes: &[u8]) -> Option<SystemStats> {
     })
 }
 
+/// The phone gets no nav-model map: screen 7 would wait for it for ever.
+fn phone_screen(mode: i64) -> i64 {
+    if mode == crate::config::CLUSTER_SCREEN_MODE_NAV_MODEL {
+        0
+    } else {
+        mode
+    }
+}
+
 impl RemoteHud {
     /// `root` holds the comma's asset tree (`openpilot/selfdrive/...`);
     /// `params_dir` is a private directory for the mirrored Params.
@@ -132,7 +141,7 @@ impl RemoteHud {
             theme_mode: preferences.theme.into(),
             language: preferences.display.language.into(),
             is_metric: preferences.display.is_metric,
-            screen_mode: preferences.screen_mode,
+            screen_mode: phone_screen(preferences.screen_mode),
             panel_layout: preferences.panel_layout,
             ..Options::default()
         };
@@ -460,7 +469,7 @@ impl RemoteHud {
         let preferences =
             Reader::new(Some(Params::for_runtime_at(&self.params_dir)?)).snapshot();
         self.renderer.set_theme_mode(preferences.theme);
-        self.renderer.set_screen_mode(preferences.screen_mode);
+        self.renderer.set_screen_mode(phone_screen(preferences.screen_mode));
         self.renderer.set_panel_layout(preferences.panel_layout);
         self.renderer
             .set_display_preferences(preferences.display.language, preferences.display.is_metric);
@@ -521,4 +530,25 @@ fn shift_nanos(mono: u64, shift: f64) -> u64 {
         .map(|mono| mono + shift * 1e9)
         .and_then(|shifted| shifted.round_ties_even().to_u64())
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 7 draws the map of mapsd, which stays on the comma.
+    #[test]
+    fn the_nav_model_screen_is_the_ordinary_one_on_a_phone() -> Result<()> {
+        let root = tempfile::tempdir().map_err(openpilot_params::Error::from)?;
+        let params_dir = root.path().join("params");
+        Params::for_runtime_at(&params_dir)?.put("ClusterHudScreenMode", b"7")?;
+        let mut hud = RemoteHud::new(root.path(), &params_dir, 1920, 480)?;
+        assert_eq!(hud.renderer.screen_mode, 0);
+        for (sent, shown) in [("Ng==", 6), ("Nw==", 0)] {
+            let params = serde_json::json!({ "ClusterHudScreenMode": sent });
+            hud.write_params(params.as_object().expect("an object"))?;
+            assert_eq!(hud.renderer.screen_mode, shown);
+        }
+        Ok(())
+    }
 }
