@@ -263,6 +263,16 @@ def main() -> int:
   print(output, flush=True)
   if rc:
     return rc
+  # Never discard tracked changes to discover a divergent history afterwards.
+  for left, right in (("HEAD", target), (target, "HEAD")):
+    rc = subprocess.call(["git", "merge-base", "--is-ancestor", left, right], **child_lock_kwargs())
+    if rc == 0:
+      break
+    if rc != 1:
+      return rc
+  else:
+    print("Diverged. Select a recovery branch explicitly.", flush=True)
+    return 1
   for args in (["reset", "--hard"], ["merge", "--ff-only", target]):
     rc = subprocess.call(["git", *args], **child_lock_kwargs())
     if rc:

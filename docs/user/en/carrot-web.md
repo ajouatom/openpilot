@@ -36,6 +36,18 @@ For AR overlays, select `0` and reboot. If the new service fails to start, the d
 
 The following sections describe the Legacy interface available for recovery.
 
+### Legacy recovery on port 6999
+
+This page opens when you select Legacy Web or the modern recovery server repeatedly fails to start. Look for `git pull` and `restore official` in **Git**. Modern recovery has a different menu.
+
+Park, connect over a trusted private network and open **Git** on port 6999. Back up edits before proceeding.
+
+- **git pull** stops before resetting files if histories diverge or the comparison fails. A successful pull can discard edits.
+- **git sync** removes unused local branches only after fetching successfully. Branches used by other worktrees stay in place. Unique tips remain under `refs/carrot/sync/`.
+- **git reset** restores tracked files offline at the current commit. **restore official** resets to the confirmed branch and commit on `ajouatom/openpilot`. Select again if the target changes. Check the automatic update target after switching or recovering.
+
+Official recovery replaces the remote and tracked files. Untracked files in the way may be lost. A tracking failure after checkout reports the previous configuration file. If the external model cannot be confirmed, check support in the new version before rebooting. Recovery leaves model preferences untouched.
+
 ## Pages at a glance
 
 Navigation may appear as a left rail on a wide display or a bottom bar on a portrait phone.
