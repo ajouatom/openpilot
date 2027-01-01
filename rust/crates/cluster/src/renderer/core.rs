@@ -54,6 +54,7 @@ pub struct ClusterUiRenderer {
     pub(super) media_support: super::media_support::MediaSupport,
     pub(super) nav_model: super::nav_model::NavModelMap,
     pub(super) gear: super::gear::GearScreens,
+    pub(super) usb: super::usb_drive::UsbScreen,
     pub(super) indicator: openpilot_ui_core::indicator_display::Reader,
 }
 
@@ -109,6 +110,7 @@ impl ClusterUiRenderer {
             media_support: super::media_support::MediaSupport::default(),
             nav_model: super::nav_model::NavModelMap::default(),
             gear: super::gear::GearScreens::default(),
+            usb: super::usb_drive::UsbScreen::default(),
             indicator: openpilot_ui_core::indicator_display::Reader::default(),
             options,
         };
@@ -197,6 +199,8 @@ impl ClusterUiRenderer {
         self.gfx.native = None;
         self.font = 0;
         self.korean_font = None;
+        self.usb.faces = None;
+        self.usb.active = false;
         camera_result
     }
     pub fn set_stats_provider(&mut self, provider: Box<dyn StatsProvider>) {
@@ -374,7 +378,7 @@ impl ClusterUiRenderer {
                 break;
             }
         }
-        Ok(())
+        self.load_usb_faces()
     }
 }
 impl Drop for ClusterUiRenderer {

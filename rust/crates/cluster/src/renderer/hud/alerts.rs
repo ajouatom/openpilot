@@ -110,6 +110,9 @@ impl ClusterUiRenderer {
     /// # Errors
     /// Returns native text and texture resource errors.
     pub fn draw_center_clock(&mut self, state: &ClusterUiState, center_x: f64) -> Result<()> {
+        if self.usb.active {
+            return Ok(());
+        }
         let style = StrokeStyle {
             color: [10, 13, 16, 255],
             width: 2,

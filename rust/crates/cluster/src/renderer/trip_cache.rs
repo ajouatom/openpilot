@@ -18,6 +18,7 @@ struct Key {
     layout: i64,
     width: i32,
     height: i32,
+    usb: bool,
 }
 #[derive(Default)]
 pub(super) struct TripCache {
@@ -44,6 +45,7 @@ impl ClusterUiRenderer {
             self.trip_cache.visible = false;
             return Ok(());
         }
+        self.usb_drive_select(state);
         if self.effective_screen_mode(state) != 5 {
             self.trip_cache.visible = false;
             return Ok(());
@@ -55,6 +57,7 @@ impl ClusterUiRenderer {
             layout: self.panel_layout,
             width: self.options.width,
             height: self.options.height,
+            usb: self.usb.active,
         };
         let refresh = !self.trip_cache.visible
             || !self.trip_cache.valid

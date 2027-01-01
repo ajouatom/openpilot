@@ -118,7 +118,14 @@ fn nonnegative(distance: f64) -> f64 {
 pub fn format_radar_distance(distance_m: f64, is_metric: bool) -> String {
     let distance = nonnegative(distance_m);
     if is_metric {
-        format!("{distance:.0} m")
+        // carrot 45864b4cb: one decimal below 10 m.
+        if distance < 10.0 {
+            format!("{:.1} m", (distance * 10.0 + 0.5).floor() / 10.0)
+        } else if distance.is_finite() {
+            format!("{:.0} m", (distance + 0.5).floor())
+        } else {
+            "--".into()
+        }
     } else {
         format!("{:.0} ft", distance * METERS_TO_FEET)
     }

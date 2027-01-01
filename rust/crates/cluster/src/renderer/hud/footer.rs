@@ -5,6 +5,7 @@ use crate::renderer::tokens::{
     FPS_STATUS_DOT_TEXT_GAP, FPS_STATUS_MAX_TEXT_W, GIT_STATUS_BOTTOM_MARGIN,
     GIT_STATUS_DOT_RADIUS, GIT_STATUS_DOT_TEXT_GAP, GIT_STATUS_MARGIN, GIT_STATUS_MAX_TEXT_W,
 };
+use crate::renderer::usb_drive::Type;
 use crate::renderer::{Anchor, ClusterUiRenderer, Point, Result, StrokeStyle};
 
 impl ClusterUiRenderer {
@@ -16,6 +17,27 @@ impl ClusterUiRenderer {
         network: Option<&str>,
         fps: Option<f64>,
     ) -> Result<()> {
+        if self.usb.active {
+            let mut right = Type {
+                align: 1.,
+                room: 170.,
+                ..Type::PLAIN
+            };
+            if let Some(network) = network.filter(|network| !network.is_empty()) {
+                self.usb_type(network, [862., 444.], 23., [247, 245, 242], right)?;
+            }
+            if let Some(fps) = fps.filter(|fps| *fps != 0.) {
+                right.room = 0.;
+                self.usb_type(
+                    &format!("{fps:.1} Hz"),
+                    [862., 413.],
+                    22.,
+                    [247, 245, 242],
+                    right,
+                )?;
+            }
+            return Ok(());
+        }
         if status.is_none() && network.is_none() {
             return Ok(());
         }

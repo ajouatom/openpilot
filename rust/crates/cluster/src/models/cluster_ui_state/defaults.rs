@@ -185,6 +185,7 @@ impl Default for ClusterUiState {
             recorded_cutin_active: false,
             recorded_cutin_sound: false,
             alert: None,
+            usb: crate::models::UsbDriveInput::default(),
         }
     }
 }

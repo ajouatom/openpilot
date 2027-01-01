@@ -56,11 +56,17 @@ impl Input {
                 simulator: ClusterSimulator::default(),
             },
             InputSource::Live => {
-                let mut live = crate::live::Input::new(
-                    args.live.live_include_can && !args.live.live_no_can,
-                    u64::try_from(args.live_timeout_ms)
-                        .map_err(|e| Error::Invalid(e.to_string()))?,
-                )?;
+                let include_can = args.live.live_include_can && !args.live.live_no_can;
+                let timeout = u64::try_from(args.live_timeout_ms)
+                    .map_err(|e| Error::Invalid(e.to_string()))?;
+                let mut live = if matches!(
+                    args.output,
+                    crate::runtime_args::Output::Usb | crate::runtime_args::Output::Both
+                ) {
+                    crate::live::Input::for_usb_drive(include_can, timeout)?
+                } else {
+                    crate::live::Input::new(include_can, timeout)?
+                };
                 live.set_profile_enabled(args.diagnostics.profile_render);
                 Source::Live(Box::new(live))
             }

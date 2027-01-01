@@ -24,6 +24,9 @@ impl ClusterUiRenderer {
     /// # Errors
     /// Returns native icon, font, and drawing resource errors.
     pub fn draw_drive_status(&mut self, state: &ClusterUiState) -> Result<()> {
+        if self.usb.active {
+            return self.draw_usb_drive_status(state);
+        }
         let gear = state
             .gear_text
             .as_deref()
@@ -146,7 +149,11 @@ impl ClusterUiRenderer {
         }
         self.draw_bottom_icon(texture, paint)
     }
-    fn draw_lfa_status_icon(&mut self, state: &ClusterUiState, bottom: f64) -> Result<()> {
+    pub(in crate::renderer) fn draw_lfa_status_icon(
+        &mut self,
+        state: &ClusterUiState,
+        bottom: f64,
+    ) -> Result<()> {
         let theme = self.current_theme();
         let active = state.lfa_active.unwrap_or(false);
         let texture = if active {

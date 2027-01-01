@@ -62,6 +62,9 @@ impl ClusterUiRenderer {
     /// # Errors
     /// Returns font, texture, TPMS, and native drawing failures.
     pub fn draw_speed_block(&mut self, state: &ClusterUiState, tpms_offset: f64) -> Result<()> {
+        if self.usb.active {
+            return self.draw_usb_speed_block(state, tpms_offset);
+        }
         self.draw_speed_base(state)?;
         self.draw_driving_mode_indicator(state)?;
         self.draw_model_traffic_state(state.traffic_state)?;
@@ -191,8 +194,7 @@ impl ClusterUiRenderer {
     }
     fn draw_model_traffic_state(&mut self, state: i64) -> Result<()> {
         if openpilot_ui_core::signal_display::display_requested() {
-            let (color, held, _) =
-                openpilot_ui_core::signal_display::signal_display_status();
+            let (color, held, _) = openpilot_ui_core::signal_display::signal_display_status();
             let [r, g, b] = openpilot_ui_core::signal_display::ring_rgb(color, held);
             for offset in [2., 3., 4.] {
                 self.gfx.circle_lines(

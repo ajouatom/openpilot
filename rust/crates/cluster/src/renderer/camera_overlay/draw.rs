@@ -98,9 +98,19 @@ impl ClusterUiRenderer {
             .iter()
             .chain(&scene.road_edges)
             .chain(&scene.lane_markings)
-            .chain(&scene.planned_path)
         {
             self.draw_camera_overlay_strip(strip, view, scene.scene_shift_x_m)?;
+        }
+        if self.usb.active {
+            self.draw_usb_path(
+                &scene.planned_path,
+                state,
+                Some((view, scene.scene_shift_x_m)),
+            )?;
+        } else {
+            for strip in &scene.planned_path {
+                self.draw_camera_overlay_strip(strip, view, scene.scene_shift_x_m)?;
+            }
         }
         self.profile_add("render_world.camera_projected_overlay.strips", start);
         let start = self.profile_start();

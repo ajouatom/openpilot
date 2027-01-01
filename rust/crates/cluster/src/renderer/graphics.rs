@@ -221,6 +221,58 @@ impl Graphics {
             color(tint),
         )?)
     }
+    /// Quads (four vertices each) with interpolated vertex colours.
+    ///
+    /// # Errors
+    /// Returns coordinate conversion or native graphics errors.
+    pub fn quads(&mut self, vertices: &[([f64; 3], [u8; 4])]) -> Result<()> {
+        const RL_QUADS: i32 = 7;
+        let backend = self.backend()?;
+        backend.begin_vertices(RL_QUADS);
+        let result = vertices.iter().try_for_each(|([x, y, z], tint)| {
+            let point = openpilot_startup_ui::renderer::Vector3 {
+                x: scalar(*x)?,
+                y: scalar(*y)?,
+                z: scalar(*z)?,
+            };
+            backend.color4(color(*tint));
+            backend.vertex3(point);
+            Ok(())
+        });
+        backend.end_vertices();
+        result
+    }
+    /// # Errors
+    /// Returns coordinate conversion or native graphics errors.
+    pub fn circle_gradient(
+        &mut self,
+        center: Point,
+        radius: f64,
+        inner: impl IntoColor,
+        outer: impl IntoColor,
+    ) -> Result<()> {
+        self.backend()?.circle_gradient(
+            point(center)?,
+            scalar(radius)?,
+            [color(inner), color(outer)],
+        );
+        Ok(())
+    }
+    /// A rectangle fading from `top` to `bottom`.
+    ///
+    /// # Errors
+    /// Returns coordinate conversion or native graphics errors.
+    pub fn gradient_v(
+        &mut self,
+        value: Rect,
+        top: impl IntoColor,
+        bottom: impl IntoColor,
+    ) -> Result<()> {
+        let (top, bottom) = (color(top), color(bottom));
+        self.backend()?
+            .gradient(rect(value)?, [top, bottom, bottom, top]);
+        Ok(())
+    }
     /// # Errors
     /// Returns coordinate conversion or native graphics errors.
     pub fn push_matrix(&mut self) -> Result<()> {

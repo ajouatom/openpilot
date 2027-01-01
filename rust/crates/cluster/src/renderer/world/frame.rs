@@ -36,7 +36,7 @@ impl ClusterUiRenderer {
                 height,
             )?;
         }
-        let result = self.draw_scene_geometry(scene);
+        let result = self.draw_scene_geometry(scene, state);
         let cleanup = if translated {
             self.gfx.viewport(0, 0, width, height)
         } else {
@@ -76,7 +76,7 @@ impl ClusterUiRenderer {
         };
         result.and(cleanup)
     }
-    fn draw_scene_geometry(&mut self, scene: &ClusterScene) -> Result<()> {
+    fn draw_scene_geometry(&mut self, scene: &ClusterScene, state: &ClusterUiState) -> Result<()> {
         let start = self.profile_start();
         self.gfx.begin_mode3d(&scene.camera)?;
         self.profile_add("draw_scene.begin_mode_3d", start);
@@ -93,8 +93,12 @@ impl ClusterUiRenderer {
                     ("draw_scene.planned_path", &scene.planned_path),
                 ] {
                     let start = self.profile_start();
-                    for strip in strips {
-                        self.draw_strip(strip)?;
+                    if self.usb.active && name == "draw_scene.planned_path" {
+                        self.draw_usb_path(strips, state, None)?;
+                    } else {
+                        for strip in strips {
+                            self.draw_strip(strip)?;
+                        }
                     }
                     self.profile_add(name, start);
                 }

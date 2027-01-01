@@ -7,7 +7,7 @@ mod scratch;
 mod strip;
 mod vehicle;
 pub use camera::{camera_for_state, CameraOverlayCamera};
-pub use projection::{projection, screen_xy, CameraOverlayProjection};
+pub use projection::{projection, screen_xy, screen_xy_within, CameraOverlayProjection};
 use std::ops::Range;
 pub use vehicle::{vehicle_draw_key, vehicle_frame, vehicle_overlay_label, VehicleFrame};
 

@@ -41,6 +41,9 @@ impl ClusterUiRenderer {
     /// # Errors
     /// Returns native drawing and font resource failures.
     pub fn draw_accel_block(&mut self, state: &ClusterUiState) -> Result<()> {
+        if self.usb.active {
+            return Ok(());
+        }
         let theme = self.current_theme();
         let body = GaugeBody {
             center_x: SIDE_GAUGE_LEFT_CENTER_X,
@@ -122,6 +125,9 @@ impl ClusterUiRenderer {
     /// # Errors
     /// Returns native drawing and font resource failures.
     pub fn draw_steering_output_block(&mut self, state: &ClusterUiState) -> Result<()> {
+        if self.usb.active {
+            return Ok(());
+        }
         let theme = self.current_theme();
         let body = GaugeBody {
             center_x: SIDE_GAUGE_LEFT_CENTER_X + SIDE_GAUGE_COLUMN_GAP,

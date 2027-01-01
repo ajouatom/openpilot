@@ -1,3 +1,5 @@
+mod usb_drive;
+pub use usb_drive::{DriverEyes, UsbDriveInput};
 mod radar;
 pub use radar::*;
 mod enums;
