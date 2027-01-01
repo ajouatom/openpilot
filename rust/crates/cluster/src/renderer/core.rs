@@ -248,7 +248,11 @@ impl ClusterUiRenderer {
         self.trip_cache.invalidate();
     }
     pub fn set_screen_mode(&mut self, mode: i64) {
-        self.screen_mode = if (-1..=6).contains(&mode) { mode } else { 0 };
+        self.screen_mode = if (-1..=config::CLUSTER_SCREEN_MODE_NAV_MODEL).contains(&mode) {
+            mode
+        } else {
+            0
+        };
         self.trip_cache.invalidate();
     }
     pub fn set_panel_layout(&mut self, mode: i64) {

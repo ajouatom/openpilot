@@ -66,17 +66,6 @@ If raising one value produces no change, another source may already be lower. Ch
 > [!NOTE]
 > CarrotMan and CarrotLink are not currently supported. Features requiring external route, turn-by-turn, or road input may be unavailable in a given setup; describing their internal calculations does not imply support for those former connection methods.
 
-### Catalog defaults and initial Params can differ
-
-| Parameter | Catalog default | Initial Params value |
-|---|---:|---:|
-| `AutoCurveSpeedFactor` | 100 | 120 |
-| `AutoNaviSpeedCtrlEnd` | 6 | 7 |
-| `MapTurnSpeedFactor` | 100 | 90 |
-| `AutoRoadSpeedAdjust` | 0 | 50 |
-
-Record the value currently shown on the device before changing anything.
-
 <a id="speed-camera"></a>
 ## 1. Speed cameras
 
@@ -199,7 +188,7 @@ This does not guarantee speedometer error or any legal tolerance. A wrong input 
 
 External camera alerts use `AutoNaviSpeedCtrlEnd`. Stock navigation (vNAVI) cameras use `VehicleNaviSpeedCtrlEnd`. Both allow 3–20 seconds in one-second steps. Speed bumps, curves and virtual camera distance have separate settings.
 
-At the first startup after updating, a missing stock setting inherits the previous valid completion time once. The two values then change independently. A fresh installation initializes both to 7 seconds. The external catalog default remains 6 seconds.
+At the first startup after updating, a missing stock setting inherits the previous valid completion time once. The two values then change independently. Both default to 7 seconds.
 
 The completion time sets a distance margin at the target speed.
 
@@ -211,7 +200,7 @@ At a 60 km/h target (about 16.7 m/s), 6 seconds is about 100 m and 10 seconds is
 
 Stock and external navigation cameras and bumps use the configured rate and completion margin directly. No fixed two-second lead or 80% rate scaling is added.
 
-The catalog default and initial Params value are both `120`, corresponding to `1.20 m/s²`. Updating the software does not change an existing saved setting.
+The default is `120`, corresponding to `1.20 m/s²`. Updating the software does not change an existing saved setting.
 
 The stored value is multiplied by `0.01 m/s²` to calculate the approach curve for cameras and speed bumps:
 
@@ -267,7 +256,7 @@ All of these must be true: automatic increase is not paused; a lead is within ab
 ### `AutoRoadSpeedAdjust`
 
 > [!IMPORTANT]
-> The current code returns before this setting is evaluated when the ceiling calculated by `AutoSpeedUptoRoadSpeedLimit` is below 1 km/h. Therefore `AutoSpeedUptoRoadSpeedLimit=0` effectively disables `AutoRoadSpeedAdjust` too.
+> With `AutoSpeedUptoRoadSpeedLimit=0`, `-1` does nothing. `1–100` still lowers the set speed when the limit drops.
 
 | Value | Behavior when the road limit changes |
 |---:|---|
@@ -397,7 +386,7 @@ This is not curve-only. It applies the driving model's `desiredVelocity` to crui
 | Negative | Directly overwrite set speed with the calculated ceiling |
 
 > [!WARNING]
-> A negative value is a strong continuous overwrite, not a “deceleration only” switch. Without a valid road limit, the ceiling can become zero. Leave it at `0` unless you fully understand the input path and behavior.
+> A negative value is a strong continuous overwrite, not a “deceleration only” switch. Without a known road limit, the model speed applies as it is. Leave it at `0` unless you fully understand the input path and behavior.
 
 For isolated tuning, start with mode 1 and `ApplyModelSpeed=0`; adjust the curve factor, then the floor, and then check route-turn control. Test `ApplyModelSpeed` separately because it changes cruise set speed.
 

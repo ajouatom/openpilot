@@ -295,6 +295,7 @@ function applyRestoredSettingValuesToRenderedItems(values, options = {}) {
     const valueButton = row.querySelector(".val");
     if (!valueButton) return;
     syncSettingControlState(row, values[name]);
+    valueButton.dataset.committedValue = String(values[name]);
     if (animate) {
       row.classList.add("is-restored-live");
       window.setTimeout(() => row.classList.remove("is-restored-live"), 900);
@@ -2944,7 +2945,7 @@ async function renderItems(group, options = {}) {
         },
       );
       if (!ok) return;
-      await commitSettingValue(target);
+      if (!await commitSettingValue(target)) return;
       showAppToast(getUIText("setting_reset_default_done", "Restored to default"));
     };
     actions.appendChild(defaultBtn);
@@ -3056,8 +3057,10 @@ async function renderItems(group, options = {}) {
           if (originGroup !== group) cacheSettingValue(name, next, originGroup);
           refreshSettingHistory();
         }
+        return true;
       } catch (e) {
         showAppToast((UI_STRINGS[LANG].set_failed || "set failed: ") + e.message, { tone: "error" });
+        return false;
       }
     }
 

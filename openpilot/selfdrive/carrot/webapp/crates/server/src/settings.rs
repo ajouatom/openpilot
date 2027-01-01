@@ -459,6 +459,26 @@ mod tests {
         assert_eq!(allowed(&spec(-1, 5, 9, None), -1), -1);
     }
 
+    /// Resets of earlier versions wrote 0, which is below the range.
+    #[cfg(unix)]
+    #[test]
+    fn a_zero_of_an_earlier_reset_is_shown_as_it_is() {
+        let data = snapshot("hyundai".into(), false, 4).unwrap();
+        for name in [
+            "CruiseButtonTest1",
+            "CruiseButtonTest2",
+            "CruiseButtonTest3",
+            "CruiseSpeedUnitBasic",
+            "SoundVolumeAdjust",
+            "SoundVolumeAdjustEngage",
+        ] {
+            let spec = &data.items[name].spec;
+            let zero = SettingValue::Number(0);
+            assert_ne!(spec.default, zero, "{name}");
+            assert_eq!(observed(name, spec, 4, "0".into()), Some(zero), "{name}");
+        }
+    }
+
     #[test]
     fn a_missing_or_broken_catalog_falls_back_to_the_next() {
         let id = getrandom::u64().unwrap();

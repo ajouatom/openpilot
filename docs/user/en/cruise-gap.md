@@ -34,8 +34,6 @@ Change them in **Carrot Web → Settings → Driving control → Cruise and foll
 
 The same symptom can therefore have different causes. A slow launch might come from the low-speed acceleration table, start acceleration-change cost, PID gains, or a vehicle limit.
 
-Catalog defaults and initial Params values currently differ for `CruiseMaxVals1` through `6` and `StopDistanceCarrot`. Use the value shown on your device as the baseline.
-
 <a id="driving-mode"></a>
 ## 1. Driving mode
 
@@ -87,14 +85,14 @@ Manually changing the stored `MyDrivingMode` suspends automatic selection until 
 | Setting | Reference speed | Catalog default | Effective acceleration |
 |---|---:|---:|---:|
 | `CruiseMaxVals0` | 0 km/h | 160 | 1.60 m/s² |
-| `CruiseMaxVals1` | 10 km/h | 160 | 1.60 m/s² |
-| `CruiseMaxVals2` | 40 km/h | 120 | 1.20 m/s² |
-| `CruiseMaxVals3` | 60 km/h | 100 | 1.00 m/s² |
-| `CruiseMaxVals4` | 80 km/h | 80 | 0.80 m/s² |
-| `CruiseMaxVals5` | 110 km/h | 70 | 0.70 m/s² |
-| `CruiseMaxVals6` | 140 km/h | 60 | 0.60 m/s² |
+| `CruiseMaxVals1` | 10 km/h | 200 | 2.00 m/s² |
+| `CruiseMaxVals2` | 40 km/h | 160 | 1.60 m/s² |
+| `CruiseMaxVals3` | 60 km/h | 130 | 1.30 m/s² |
+| `CruiseMaxVals4` | 80 km/h | 110 | 1.10 m/s² |
+| `CruiseMaxVals5` | 110 km/h | 95 | 0.95 m/s² |
+| `CruiseMaxVals6` | 140 km/h | 80 | 0.80 m/s² |
 
-All range from 1 to 250 in steps of 5, so one step is 0.05 m/s². With the table above, 50 km/h interpolates to about 1.10 m/s². Driving-mode multipliers make that about 0.99 Eco, 0.88 Safe, 1.10 Normal, or 1.32 m/s² High.
+All range from 1 to 250 in steps of 5, so one step is 0.05 m/s². With the table above, 50 km/h interpolates to about 1.45 m/s². Driving-mode multipliers make that about 1.31 Eco, 1.16 Safe, 1.45 Normal, or 1.74 m/s² High.
 
 This is a ceiling, not the final command. Curve limits, the vehicle interface, safety limits, or a lower desired speed can take priority. The experimental blended planner uses a separate acceleration range; stock-SCC vehicles may see little or no direct effect.
 
@@ -115,7 +113,7 @@ Vehicle response can vary. This experimental feature cannot guarantee braking fo
 
 | Setting | Stored-value interpretation | Direction when increased or moved toward zero |
 |---|---|---|
-| `StopDistanceCarrot` | `600` → 6.00 m | Increases fixed clearance to a stopped lead |
+| `StopDistanceCarrot` | `550` → 5.50 m | Increases fixed clearance to a stopped lead |
 | `VEgoStopping` | `50` → 0.50 m/s | Higher values enter stopping state at a higher planned speed |
 | `AChangeCostStarting` | MPC acceleration-change cost | Higher values smooth initial acceleration changes |
 

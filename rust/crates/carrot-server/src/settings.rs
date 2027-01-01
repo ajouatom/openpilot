@@ -168,3 +168,36 @@ impl Catalog {
         ])
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// The "default" buttons write the catalogue's value, a new device gets the
+    /// one of params_keys.h. A number that closes a title is that default too.
+    #[test]
+    fn every_default_is_the_installed_one() {
+        let catalog: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../openpilot/selfdrive/carrot_settings.json"
+        ))
+        .unwrap();
+        let in_title =
+            regex::Regex::new(r"[(（](-?\d+)\s*(?:cm|%|초|s|秒)?[)）](?:cm|%)?$").unwrap();
+        for item in catalog["params"].as_array().unwrap() {
+            let name = item["name"].as_str().unwrap();
+            let installed = openpilot_params::metadata(name).unwrap().default.unwrap();
+            let default = &item["default"];
+            let shown = default
+                .as_str()
+                .map_or_else(|| default.to_string(), Into::into);
+            assert_eq!(shown, installed, "{name}");
+            if let Some(number) = default.as_i64() {
+                let range = item["min"].as_i64().unwrap()..=item["max"].as_i64().unwrap();
+                assert!(range.contains(&number), "{name}: {number} not in {range:?}");
+            }
+            for key in ["title", "etitle", "ctitle"] {
+                if let Some(found) = in_title.captures(item[key].as_str().unwrap()) {
+                    assert_eq!(&found[1], installed, "{name} {key}");
+                }
+            }
+        }
+    }
+}

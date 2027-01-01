@@ -23,9 +23,8 @@ bounded libc snprintf call. No new CXX or shared numeric framework is added.
 TIME conversion compiles the existing pure UI datetime parser directly and
 retains its source dependency. Safe backup/intro reads use complete typed
 conversion; ordinary registered numeric reads retain the original fatal C++
-fault boundary. Registered native writes discard filesystem status after
-validation, matching Cython; successful responses can therefore accompany
-partial write failures. Unregistered atomic-writer errors still propagate.
+fault boundary. Unlike Cython, registered native writes report a filesystem
+error, so that a failed save or reset is not called a success.
 
 Focused comparison recipe (also suitable for an isolated CI job):
 

@@ -89,7 +89,7 @@ def test_navigation_camera_completion_times_are_adjacent_and_source_specific(set
   external, stock = "AutoNaviSpeedCtrlEnd", "VehicleNaviSpeedCtrlEnd"
   assert items.index(stock) == items.index(external) + 1
   registry = PARAMS_KEYS_PATH.read_text(encoding="utf-8")
-  for name, default in ((external, 6), (stock, 7)):
+  for name, default in ((external, 7), (stock, 7)):
     param = by_name[name]
     assert (param["min"], param["max"], param["unit"], param["display_unit"], param["default"]) == (3, 20, 1, "timeSec", default)
     assert items.count(name) == 1

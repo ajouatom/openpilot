@@ -315,11 +315,8 @@ impl Backend {
             },
         };
         if kind.is_some() {
-            // Original Cython registered puts discard the C++ filesystem status.
-            match params.put(name, raw.as_bytes()) {
-                Ok(()) | Err(openpilot_params::Error::Io(_)) => {}
-                Err(error) => return Err(error.into()),
-            }
+            // The original discards a filesystem error here and calls it saved.
+            params.put(name, raw.as_bytes())?;
             if name == "DriverMonitoringEnabled"
                 && !bool_value(value)?
                 && params.get("IsOnroad").ok().flatten().as_deref() != Some(b"1")

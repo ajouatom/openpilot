@@ -27,18 +27,9 @@ Change these values in **Carrot Web → Settings → Driving control → Buttons
 - Resume logic can take priority over speed adjustment while cruise is off, ready, stopped, or returning from braking.
 - On an mph display, the short-press unit is interpreted as mph and converted internally. The fixed long-press unit remains 10 km/h, about 6.2 mph.
 
-### Why initial values may differ
+### Restoring defaults
 
-Carrot Web restores an individual item using the `default` in `carrot_settings.json`, while newly created Params use `params_keys.h` initial values. This branch currently has these differences:
-
-| Parameter | Catalog default | Initial Params value |
-|---|---:|---:|
-| `PaddleMode` | 1 | 0 |
-| `CruiseSpeedUnitBasic` | 10 | 1 |
-| `CruiseButtonTest1` / `2` / `3` | 0 / 0 / 0 | 8 / 30 / 1 |
-| `CruiseSpeed1` through `5` | 10 / 10 / 10 / 10 / 10 | 30 / 50 / 80 / 110 / 130 |
-
-The button-test catalog default of `0` is even below the displayed minimum. Do not force values to match a table; back up and use the current value on your own device as the baseline.
+`Default` and the full reset bring back the values of a fresh installation. A device that was reset by an earlier web may still store `0` for `CruiseButtonTest1`–`3`, which stops the buttons sent to stock cruise. Stored values never change by themselves, so press `Default` at each of the three.
 
 <a id="button-modes"></a>
 ## 1. Button modes
@@ -100,8 +91,6 @@ A **long LFA press** temporarily toggles the speed condition used by lane mode, 
 | `2` | − paddle: cruise off, then Ready plus automatic-deceleration state (a stop request). + paddle: cancels that stop request. Ignored on motorways |
 | `3` | Activate Carrot cruise |
 
-> [!IMPORTANT]
-> The catalog description says `0: cruise ON`, but the running code enters the paddle branch only when `PaddleMode > 0`. On this branch, interpret `0` as **paddle function disabled**.
 
 Vehicles that do not report paddle events will not respond. In modes `1` and `3` the left and right paddles act the same. In mode `2` only the left (−) paddle requests a stop; the right (+) paddle cancels that request and does nothing when no stop request is pending.
 
@@ -210,7 +199,7 @@ Remember that SET/- in custom mode 3 does not walk backward through the preset t
 | Custom mode 3 skips steps | Ascending order and duplicates in presets 1–5 |
 | SET/- enters Carrot cruise | This can be normal in custom modes 2 and 3 |
 | LFA or paddle does not respond | Whether the vehicle reports that button event |
-| Reset produces a surprising value | Difference between catalog default and initial Params value |
+| Reset produces a surprising value | Compare the current value with the default and press `Default` again |
 
 ## Code references
 
