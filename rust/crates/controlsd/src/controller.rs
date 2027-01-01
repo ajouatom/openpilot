@@ -113,6 +113,17 @@ fn observe_lead(input: &Inputs, pcm_cruise: bool, on: [bool; 3], recent_gas: f64
         && input.car_current
 }
 
+fn entry_preview(
+    entry: &mut LeadEntry,
+    input: &Inputs,
+    allowed: bool,
+    longitudinal: bool,
+) -> Option<f64> {
+    // Under a held paddle LoC runs as off, while CC.longActive stays true.
+    let active = crate::longitudinal::active(longitudinal, &input.car);
+    entry.update(&input.entry, allowed, active)
+}
+
 fn current_model(input: &Inputs) -> bool {
     let model = &input.model;
     input.model_checks && !model.jetlink_latched && model.desired_curvature.is_finite()
@@ -395,7 +406,7 @@ impl Controls {
                     on,
                     self.longitudinal.recent_gas,
                 );
-            entry.update(&input.entry, allowed, longitudinal)
+            entry_preview(entry, input, allowed, longitudinal)
         });
         let [accel, target, jerk] = self.longitudinal.update(
             &self.config,
@@ -717,6 +728,54 @@ mod tests {
         assert!(steering.update(&unsound, true));
         assert!(!steering.update(&unsound, false));
         assert!(!steering.update(&unsound, true));
+    }
+
+    #[test]
+    fn a_paddle_pause_observes_but_only_release_can_apply_the_preview() {
+        use openpilot_control_policy::lead_entry::{Lead, LeadEntry, Sample, Source};
+        let mut input = Inputs {
+            car_current: true,
+            ..Inputs::default()
+        };
+        input.car.speed = 11.;
+        input.car.paddle_pause = true;
+        input.entry = Sample {
+            current: true,
+            ready: true,
+            speed: 11.,
+            accel: 0.2,
+            source: Source::Cruise,
+            desired_distance: 16.5,
+            lead: Lead {
+                tracked: true,
+                track: 22,
+                distance: 16.5,
+                relative_speed: -3.,
+                speed: 8.,
+                accel: -0.8,
+                probability: 0.99,
+                ..Lead::default()
+            },
+            ..Sample::default()
+        };
+        let mut entry = LeadEntry::controller();
+        // Start after the button event. CC.longActive remains true throughout.
+        for ms in [0_u64, 50, 100, 110] {
+            input.car.paddle_pause = ms < 110;
+            input.entry.now = 1. + ms as f64 * 0.001;
+            let sample_ms = ms.min(100);
+            input.entry.radar_time = 1_000_000_000 + sample_ms * 1_000_000;
+            input.entry.lead.distance = 16.5 - 0.003 * sample_ms as f64;
+            let allowed = super::observe_lead(&input, false, [true; 3], 0.);
+            let preview = super::entry_preview(&mut entry, &input, allowed, true);
+            assert_eq!(preview, (ms == 110).then_some(-0.02));
+        }
+        input.car.cruise_cancel = true;
+        let allowed = super::observe_lead(&input, false, [true; 3], 0.);
+        assert_eq!(
+            super::entry_preview(&mut entry, &input, allowed, true),
+            None
+        );
     }
 
     #[test]

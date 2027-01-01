@@ -100,7 +100,11 @@ impl Renderer {
             let value = crate::number::integer(value * config.scale)?;
             Ok::<_, Error>(value + value % 2)
         };
-        let mut surface = ffi::create(
+        let calibrated = crate::display_calibration::by_system();
+        if calibrated {
+            std::env::set_var(crate::display_calibration::DISABLE, "1");
+        }
+        let surface = ffi::create(
             scaled(dimensions.0)?,
             scaled(dimensions.1)?,
             &title,
@@ -109,7 +113,11 @@ impl Renderer {
             } else {
                 0
             },
-        )?;
+        );
+        if calibrated {
+            std::env::remove_var(crate::display_calibration::DISABLE);
+        }
+        let mut surface = surface?;
         let mut pace = pace::Pace::default();
         pace.set_fps(if std::env::var("OFFSCREEN").as_deref() == Ok("1") {
             0

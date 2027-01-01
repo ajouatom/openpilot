@@ -75,8 +75,13 @@ impl Session {
                             "another navigation control connection is active".into(),
                         ));
                     }
-                    let manifest = shared
-                        .with(|receiver| receiver.negotiate(&payload, version, entropy))??;
+                    let manifest = shared.with(|receiver| {
+                        let result = receiver.negotiate(&payload, version, entropy);
+                        if result.is_ok() && !owns {
+                            receiver.control_connected();
+                        }
+                        result
+                    })??;
                     *owner = Some(Arc::downgrade(&self.identity));
                     Ok(Some(manifest))
                 } else {
@@ -194,7 +199,6 @@ impl Session {
     pub async fn run(self, mut socket: Socket, shared: Shared) {
         let result = match &self.route {
             Route::Control(version) => {
-                let _ = shared.with(|receiver| receiver.control_connected());
                 println!(
                     "[carrot_navi][WS] control connected peer={} app={version}",
                     self.peer
@@ -222,10 +226,10 @@ impl Session {
                     .and_then(std::sync::Weak::upgrade)
                     .is_some_and(|id| Arc::ptr_eq(&id, &self.identity))
                 {
+                    let _ = shared.with(|receiver| receiver.control_disconnected());
                     *owner = None;
                 }
             }
-            let _ = shared.with(|receiver| receiver.control_disconnected());
             println!(
                 "[carrot_navi][WS] control disconnected peer={} app={version}",
                 self.peer

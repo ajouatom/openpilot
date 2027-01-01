@@ -47,6 +47,8 @@ mod bridge;
 )]
 mod camera_bridge;
 #[cfg(feature = "native")]
+mod display_calibration;
+#[cfg(feature = "native")]
 pub mod gles;
 #[cfg(feature = "native")]
 pub mod gles_egl;

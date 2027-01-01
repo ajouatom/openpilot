@@ -14,6 +14,9 @@ use tokio_tungstenite::{
     WebSocketStream,
 };
 
+/// A phone that has its manifest sends all it has at once.
+const FIRST_ITEM: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 15 });
+
 pub type Socket = WebSocketStream<TokioIo<hyper::upgrade::Upgraded>>;
 
 pub async fn send(socket: &mut Socket, value: &crate::json::Value) -> Result<(), Error> {
@@ -45,6 +48,9 @@ pub async fn receive(socket: &mut Socket, session: &Session, shared: &Shared) ->
     closing.borrow_and_update();
     let heartbeat = Duration::from_secs(if session.control() { 5 } else { 10 });
     let mut deadline = Instant::now() + heartbeat;
+    // The heartbeat goes on without any navigation data. Only the start is checked:
+    // later a stream that sends its changes can stay quiet.
+    let mut first_item: Option<(Instant, String)> = None;
     let mut awaiting_pong = false;
     loop {
         tokio::select! {
@@ -57,6 +63,17 @@ pub async fn receive(socket: &mut Socket, session: &Session, shared: &Shared) ->
                     Close::Running => continue,
                 }
                 return Ok(());
+            }
+            _ = tokio::time::sleep_until(first_item.as_ref().map_or(deadline, |x| x.0)), if first_item.is_some() => {
+                if let Some((_, id)) = first_item.take() {
+                    if shared.with(|r| r.waiting_for_first_item(&id))? {
+                        let _ = tokio::time::timeout(
+                            Duration::from_millis(500),
+                            close(socket, 1012, "no navigation data after manifest"),
+                        ).await;
+                        return Ok(());
+                    }
+                }
             }
             _ = tokio::time::sleep_until(deadline) => {
                 if awaiting_pong { return Ok(()); }
@@ -72,7 +89,11 @@ pub async fn receive(socket: &mut Socket, session: &Session, shared: &Shared) ->
                     Some(Ok(Message::Close(_))) | None => { let _ = socket.flush().await; return Ok(()); }
                     Some(Ok(message)) => {
                         match session.message(message, shared) {
-                            Ok(Some(reply)) => send(socket, &reply).await?,
+                            Ok(Some(reply)) => {
+                                let id = reply.get("session_id").string()?;
+                                first_item = Some((Instant::now() + FIRST_ITEM, id));
+                                send(socket, &reply).await?;
+                            }
                             Ok(None) => (),
                             Err(error) => {
                                 if error.kind == "ReceiverBusy" {

@@ -165,8 +165,20 @@ impl NavigationRuntime {
             .record_transport_loss(Source::CarrotNaviV2, &self.v2_session, now)
     }
 
-    pub fn accept_v2(&mut self, payload: Payload, now: f64) -> bool {
+    pub fn accept_v2(&mut self, mut payload: Payload, now: f64) -> bool {
         self.v2_lane = None;
+        if !payload.connected
+            && !payload.session_id.is_empty()
+            && payload.session_id != self.v2_session
+        {
+            // The app began again and has sent nothing yet: its old guidance is over.
+            payload = Payload {
+                schema_version: payload.schema_version,
+                connected: true,
+                session_id: payload.session_id,
+                ..Payload::default()
+            };
+        }
         if payload.schema_version != 1 || !payload.connected || payload.session_id.is_empty() {
             self.v2_transport_lost(now);
             return false;
@@ -502,6 +514,29 @@ mod tests {
         p.connected = false;
         assert!(!nav.accept_v2(p, 15.1));
         assert!(nav.lane_for(&view, 15.1).is_none());
+    }
+
+    #[test]
+    fn a_new_session_ends_the_old_guidance_before_its_first_item() {
+        let mut nav = NavigationRuntime::default();
+        let mut p = guiding();
+        assert!(nav.accept_v2(p.clone(), 10.));
+        // A short loss of the same session keeps it.
+        p.connected = false;
+        nav.accept_v2(p.clone(), 11.);
+        let view = nav.select(11., None).unwrap();
+        assert!(view.selection.snapshot.is_some());
+        p.session_id = "second".into();
+        for now in [12., 12.5] {
+            nav.accept_v2(p.clone(), now);
+            let view = nav.select(now, None).unwrap();
+            assert!(view.selection.snapshot.is_none(), "{now}");
+            assert!(nav.lane_for(&view, now).is_none(), "{now}");
+        }
+        p.connected = true;
+        assert!(nav.accept_v2(p, 13.));
+        let view = nav.select(13., None).unwrap();
+        assert_eq!(view.selection.snapshot.unwrap().session_id, "second");
     }
 
     #[test]

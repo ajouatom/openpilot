@@ -144,6 +144,7 @@ pub struct CarrotPlanner {
     pub traffic_stop_model_lead_offset: f64,
     pub(crate) signal_gap: Option<f64>,
     last_event_time: f64,
+    last_arrow_time: f64,
     pub events: Vec<EventName>,
     pub cruise_speed: f64,
     pub stop_distance: f64,
@@ -229,6 +230,7 @@ impl CarrotPlanner {
             traffic_stop_model_lead_offset: 0.,
             signal_gap: None,
             last_event_time: 0.,
+            last_arrow_time: 0.,
             events: Vec::new(),
             cruise_speed: 0.,
             stop_distance: 0.,
@@ -313,7 +315,12 @@ impl CarrotPlanner {
 
     fn add_event(&mut self, event: EventName, clock: &mut impl FnMut() -> f64) {
         let now = clock();
-        if now - self.last_event_time > 5. {
+        let mut last = self.last_event_time;
+        if event == EventName::TrafficSignGreen {
+            // The arrow has the sound of the start, not that of a stop or a change.
+            last = last.max(self.last_arrow_time);
+        }
+        if now - last > 5. {
             self.insert_event(event);
             self.last_event_time = now;
         }
@@ -450,7 +457,7 @@ mod signal_refresh_tests {
                     serde_json::json!({"timestamp":t,"frame_id":i,"session":"camera","tracks":[{"box":[640,250,680,270],"raw":"red"}]}),
                 ),
             };
-            planner.signal_start(&input, Some(&read), false);
+            planner.signal_start(&input, Some(&read), false, &mut || t);
         }
         assert!(planner.start_decision.as_ref().unwrap().hold);
         for (t, following) in [(1., true), (1.2, true), (1.4, false)] {
@@ -466,7 +473,7 @@ mod signal_refresh_tests {
                     serde_json::json!({"timestamp":t,"frame_id":t*1000.,"session":"camera","tracks":[{"box":[640,250,680,270],"raw":"unknown"}]}),
                 ),
             };
-            planner.signal_start(&input, Some(&read), following);
+            planner.signal_start(&input, Some(&read), following, &mut || t);
             let decision = planner.start_decision.as_ref().unwrap();
             assert_eq!(decision.hold, !following);
             assert!(!decision.released && !decision.green_confirmed);
@@ -731,6 +738,56 @@ mod stop_release_tests {
     }
 
     #[test]
+    fn an_arrow_and_the_start_behind_it_sound_once() {
+        use crate::signal::transport::Context;
+        let (car, mut model, radar) = (CarState::default(), Model::default(), Radar::default());
+        // The model expects to turn left.
+        model.meta.desire_state = vec![0., 1.];
+        let input = observation(&car, &model, &radar);
+        let green = [EventName::TrafficSignGreen];
+        for lead in [false, true] {
+            let mut planner = CarrotPlanner::new(&mut Settings).unwrap();
+            planner.signal_lead_present = lead;
+            // The device has been on for 100 s: not the time of the day.
+            let wall = 1_800_000_000.;
+            let mut began = false;
+            for i in 0..=50 {
+                let now = 100. + f64::from(i) / 10.;
+                let read = StartRead {
+                    context: Context {
+                        now,
+                        selfdrive_enabled: true,
+                        enabled: true,
+                        valid: true,
+                        drive: true,
+                    },
+                    observation: Some(serde_json::json!({
+                        "timestamp": now, "frame_id": i, "session": "road",
+                        "tracks": [{"box": [773,217,813,237], "raw": "red", "id": 7,
+                            "seen_red": true, "arrow": true}]
+                    })),
+                };
+                planner.signal_start(&input, Some(&read), false, &mut || wall);
+                began |= planner.start_decision.as_ref().unwrap().arrow_began;
+            }
+            assert!(began);
+            // Behind a car it is silent, and then the start is not.
+            assert_eq!(planner.events == green, !lead);
+            planner.events.clear();
+            planner.signal_lead_present = false;
+            planner.add_signal_event(green[0], &mut || wall + 0.5);
+            assert_eq!(planner.events == green, lead);
+            planner.events.clear();
+            // Another notice right behind the arrow is not held back.
+            planner.add_signal_event(EventName::TrafficStopping, &mut || wall + 1.);
+            assert_eq!(planner.events == [EventName::TrafficStopping], !lead);
+            planner.events.clear();
+            planner.add_signal_event(green[0], &mut || wall + 7.);
+            assert_eq!(planner.events, green);
+        }
+    }
+
+    #[test]
     fn a_green_alone_ends_what_an_earlier_red_says() {
         use crate::signal::transport::Context;
         let (car, model, radar) = (CarState::default(), Model::default(), Radar::default());
@@ -766,7 +823,7 @@ mod stop_release_tests {
                     serde_json::json!({"timestamp":now,"frame_id":i,"session":"road","tracks":tracks}),
                 ),
             };
-            planner.signal_start(&input, Some(&read), false);
+            planner.signal_start(&input, Some(&read), false, &mut || now);
             assert_eq!(planner.frames_since_camera_red, red, "{i}");
             assert_eq!(planner.frames_since_camera_green, green, "{i}");
             assert_eq!(planner.camera_green_frames, lit, "{i}");
@@ -1409,7 +1466,7 @@ mod stop_release_tests {
                     }),
                 };
                 // The lead is ahead of the line: following, not held.
-                assert!(!planner.signal_start(&input, Some(&read), true));
+                assert!(!planner.signal_start(&input, Some(&read), true, &mut || now));
                 planner.traffic_state = TrafficState::Red;
                 let red = planner.departure_red();
                 planner.traffic_state = TrafficState::Off;

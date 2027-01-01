@@ -142,6 +142,12 @@ impl Receiver {
         self.mark_state_changed();
         true
     }
+    pub(crate) fn session_started(&self) -> bool {
+        self.control_connections > BigInt::zero() && !self.session_received_count.is_zero()
+    }
+    pub(crate) fn waiting_for_first_item(&self, id: &str) -> bool {
+        self.session_id.as_deref() == Some(id) && self.session_received_count.is_zero()
+    }
     pub fn control_connected(&mut self) {
         self.control_connections += 1;
         self.mark_state_changed();
@@ -306,5 +312,35 @@ fn insert(records: &mut Vec<(String, Arc<Record>)>, key: &str, record: Arc<Recor
         *existing = record;
     } else {
         records.push((key.to_owned(), record));
+    }
+}
+
+#[cfg(test)]
+mod first_item_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_current_session_can_start_or_expire() {
+        let mut receiver = Receiver::new(Value::integer(7714), MapConfig::default());
+        receiver.session_id = Some("current".into());
+        receiver.control_connected();
+        assert!(!receiver.cereal_snapshot().get("connected").truth());
+        assert!(!receiver
+            .dashboard_snapshot()
+            .metadata
+            .get("connected")
+            .truth());
+        assert!(receiver.waiting_for_first_item("current"));
+        assert!(!receiver.waiting_for_first_item("old"));
+        receiver.session_received_count += 1;
+        assert!(!receiver.waiting_for_first_item("current"));
+        assert!(receiver.cereal_snapshot().get("connected").truth());
+        assert!(receiver
+            .dashboard_snapshot()
+            .metadata
+            .get("connected")
+            .truth());
+        receiver.control_disconnected();
+        assert!(!receiver.session_started());
     }
 }

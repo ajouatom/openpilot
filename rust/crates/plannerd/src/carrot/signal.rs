@@ -127,6 +127,7 @@ impl CarrotPlanner {
         input: &Input<'_>,
         signals: Option<&StartRead>,
         lead_follow: bool,
+        clock: &mut impl FnMut() -> f64,
     ) -> bool {
         self.signal_observation_color = 0;
         self.signal_observed = false;
@@ -254,10 +255,10 @@ impl CarrotPlanner {
         if decision.warn {
             self.insert_signal_event(EventName::AudioRefuse);
         }
-        if decision.arrow_began {
+        if decision.arrow_began && !self.signal_lead_present {
             // Say it once: the start that may follow at once has the same sound.
-            self.insert_signal_event(EventName::TrafficSignGreen);
-            self.last_event_time = context.now;
+            self.insert_event(EventName::TrafficSignGreen);
+            self.last_arrow_time = clock();
         }
         // The inactive handover plan and its MPC input must agree about
         // ownership. The accelerator remains under the driver's control.
