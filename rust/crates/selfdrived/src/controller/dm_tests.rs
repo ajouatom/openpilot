@@ -620,13 +620,23 @@ fn a_lane_change_that_goes_nowhere_says_why_and_asks_for_no_push() {
     assert_eq!(push, "preLaneChangeLeft/warning");
 }
 
-/// The selected alert `frames` after the last modelV2.
-fn model_stopped(frames: u32, enabled: bool, lat_active: bool) -> crate::alerts::Alert {
+/// The selected alert `frames` after the last message of `silent`.
+fn stopped(silent: &str, frames: u32, enabled: bool, lat_active: bool) -> crate::alerts::Alert {
+    stopped_in(silent, frames, enabled, lat_active, |_, _| {})
+}
+
+fn stopped_in(
+    silent: &str,
+    frames: u32,
+    enabled: bool,
+    lat_active: bool,
+    scene: impl FnOnce(&mut Controller, car_state::Builder<'_>),
+) -> crate::alerts::Alert {
     let mut names = super::super::BASE_TOPICS.to_vec();
     names.push("roadCameraState");
     let others: Vec<_> = names
         .iter()
-        .filter(|name| **name != "modelV2")
+        .filter(|name| **name != silent)
         .map(ToString::to_string)
         .collect();
     let options = Options {
@@ -649,12 +659,18 @@ fn model_stopped(frames: u32, enabled: bool, lat_active: bool) -> crate::alerts:
     let control = packet(&|event| event.init_car_control().set_lat_active(lat_active));
     let panda = packet(&|event| drop(event.init_panda_states(0)));
     let radar = packet(&|event| drop(event.init_radar_state()));
-    state.update(1., &[model, control, panda, radar]).unwrap();
+    let output = packet(&|event| drop(event.init_car_output()));
+    state
+        .update(1., &[model, control, panda, radar, output])
+        .unwrap();
     for i in 1..=frames {
         state.update(1. + 0.01 * f64::from(i), &[]).unwrap();
     }
     let mut car = capnp::message::Builder::new_default();
-    car.init_root::<car_state::Builder>().set_can_valid(true);
+    let mut cs = car.init_root::<car_state::Builder>();
+    cs.set_can_valid(true);
+    cs.set_lat_enabled(true);
+    scene(&mut c, cs);
     let cs = car.get_root_as_reader().unwrap();
     c.health_events(cs, &state, false, &mut effects).unwrap();
     c.update_alerts(cs, &state, &mut effects).unwrap();
@@ -664,7 +680,7 @@ fn model_stopped(frames: u32, enabled: bool, lat_active: bool) -> crate::alerts:
 #[test]
 fn steering_without_cruise_calls_the_driver_when_the_model_stops() {
     use openpilot_cereal::log_capnp::selfdrive_state::AlertStatus;
-    let alert = model_stopped(101, false, true);
+    let alert = stopped("modelV2", 101, false, true);
     assert_eq!(alert.alert_type, "commIssue/softDisable");
     assert_eq!(alert.alert_text_1, "TAKE CONTROL IMMEDIATELY");
     assert_eq!(alert.alert_status, AlertStatus::Critical);
@@ -672,6 +688,63 @@ fn steering_without_cruise_calls_the_driver_when_the_model_stops() {
     for (frames, enabled, lat_active) in
         [(100, false, true), (101, true, true), (101, false, false)]
     {
-        assert_eq!(model_stopped(frames, enabled, lat_active).alert_type, "");
+        assert_eq!(
+            stopped("modelV2", frames, enabled, lat_active).alert_type,
+            ""
+        );
+    }
+}
+
+#[test]
+fn steering_without_cruise_calls_the_driver_when_nothing_holds_the_wheel() {
+    for silent in ["carOutput", "carControl"] {
+        let alert = stopped(silent, 11, false, true);
+        assert_eq!(alert.alert_type, "commIssue/softDisable", "{silent}");
+        for (frames, enabled, lat_active) in
+            [(5, false, true), (11, true, true), (11, false, false)]
+        {
+            let alert = stopped(silent, frames, enabled, lat_active);
+            assert_eq!(alert.alert_type, "", "{silent}");
+        }
+    }
+}
+
+#[test]
+fn the_call_to_a_driver_whose_wheel_is_let_go_is_neither_hidden_nor_left_over() {
+    use openpilot_cereal::log_capnp::selfdrive_state::AlertStatus;
+    type Scene = fn(&mut Controller, car_state::Builder<'_>);
+    use log_capnp::onroad_event::EventName;
+    let scenes: [(Scene, &str); 7] = [
+        // BRAKE! stays on the screen.
+        (|c, _| c.events.add(EventName::Fcw, false), "fcw/permanent"),
+        (
+            |c, mut cs| {
+                c.events.add(EventName::Fcw, false);
+                cs.set_can_valid(false);
+            },
+            "fcw/permanent",
+        ),
+        (
+            |_, mut cs| cs.set_can_valid(false),
+            "canError/immediateDisable",
+        ),
+        (
+            |_, mut cs| cs.set_can_timeout(true),
+            "canBusMissing/immediateDisable",
+        ),
+        // The driver has just ended a cruise that was in its soft disable.
+        (
+            |c, _| c.state_machine.soft_disable_timer = 250,
+            "commIssue/softDisable",
+        ),
+        (|_, mut cs| cs.set_standstill(true), ""),
+        (|_, mut cs| cs.set_lat_enabled(false), ""),
+    ];
+    for silent in ["carOutput", "carControl"] {
+        for (scene, kind) in scenes {
+            let alert = stopped_in(silent, 11, false, true, scene);
+            assert_eq!(alert.alert_type, kind, "{silent}");
+            assert!(kind.is_empty() || alert.alert_status == AlertStatus::Critical);
+        }
     }
 }

@@ -26,7 +26,9 @@ impl Radar {
         }
     }
     pub fn process(&mut self, state: &State, now: u64) -> Result<Option<Vec<u8>>, Error> {
-        if !state.topic("modelV2")?.updated {
+        // Before the first carState our own speed reads 0. A radard that restarts at speed
+        // would then report the car ahead as standing, and the planner brakes for it.
+        if !state.topic("modelV2")?.updated || !state.topic("carState")?.seen {
             return Ok(None);
         }
         let views = Views(state);
@@ -108,4 +110,30 @@ impl<'a> Views<'a> {
         car_capnp::radar_data::Reader<'a>
     );
     view!(pose, "livePose", LivePose, log_capnp::live_pose::Reader<'a>);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openpilot_cereal::log_capnp::event;
+
+    #[test]
+    fn nothing_is_reported_before_our_own_speed_is_known() {
+        let message = |fill: &dyn Fn(event::Builder<'_>)| {
+            let mut message = capnp::message::Builder::new_default();
+            let mut root = message.init_root::<event::Builder<'_>>();
+            root.set_valid(true);
+            root.set_log_mono_time(1_000_000_000);
+            fill(root);
+            capnp::serialize::write_message_to_words(&message)
+        };
+        let model = message(&|root| drop(root.init_model_v2()));
+        let car = message(&|root| root.init_car_state().set_v_ego(30.));
+        let mut state = State::new(&SERVICES, options()).unwrap();
+        let mut radar = Radar::new(Options::default());
+        state.update(1., std::slice::from_ref(&model)).unwrap();
+        assert!(radar.process(&state, 1).unwrap().is_none());
+        state.update(1.05, &[model, car]).unwrap();
+        assert!(radar.process(&state, 1).unwrap().is_some());
+    }
 }

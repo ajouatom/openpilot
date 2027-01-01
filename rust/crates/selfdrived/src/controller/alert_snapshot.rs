@@ -153,16 +153,25 @@ impl Controller {
         let personality = self.personality.wire()?;
         let mut types = self.state_machine.current_alert_types.clone();
         // Steering without cruise: no soft disable speaks when the model stops, and
-        // controlsd lets the wheel go 3 s from now (`RELEASE_S`).
-        if !self.enabled
+        // controlsd lets the wheel go 3 s from now (`RELEASE_S`). Without card or controlsd
+        // nothing holds the wheel already. On 12-14 at 83 km/h card was gone for 1.9 s.
+        // `latActive` stays set when controlsd has died: over once the car stands or the driver
+        // has switched steering off. A CAN error has an immediate disable only and hides the rest.
+        let model_silent = state
+            .topic("modelV2")
+            .is_ok_and(|t| state.frame() - t.receive_frame > MODEL_SILENT);
+        let let_go = !self.enabled
+            && cs.get_lat_enabled()
+            && !cs.get_standstill()
             && (Views { state })
                 .control()
                 .is_ok_and(|c| c.get_lat_active())
-            && state
-                .topic("modelV2")
-                .is_ok_and(|t| state.frame() - t.receive_frame > MODEL_SILENT)
-        {
-            types.push(EventType::SoftDisable);
+            && (model_silent
+                || state
+                    .all_alive(&["carOutput", "carControl"])
+                    .is_ok_and(|alive| !alive));
+        if let_go {
+            types.extend([EventType::SoftDisable, EventType::ImmediateDisable]);
         }
         // The same when the car refuses to steer for a while: controlsd lets go at once.
         // 0.12 s as with cruise (`Events::create_alerts`).
@@ -182,7 +191,12 @@ impl Controller {
                             language: &self.language,
                             params: effects,
                             metric: self.is_metric,
-                            soft_disable_time: self.state_machine.soft_disable_timer,
+                            // What is left of a cruise's soft disable is no time for the driver.
+                            soft_disable_time: if self.enabled {
+                                self.state_machine.soft_disable_timer
+                            } else {
+                                0
+                            },
                             personality,
                             branch: &self.mode.branch,
                             replay: self.mode.replay,
@@ -224,6 +238,14 @@ impl Controller {
         {
             alerts.retain(|alert| alert.alert_type != "wrongGear/noEntry");
             self.alerts.remove("wrongGear/noEntry");
+        }
+        // Between equals the later one wins, and BRAKE! of a model that runs must stay.
+        if let_go && !model_silent {
+            for alert in &mut alerts {
+                if alert.alert_type.ends_with("Disable") {
+                    alert.priority = alert.priority.min(crate::alerts::Priority::High);
+                }
+            }
         }
         self.alerts.add_many(state.frame(), alerts);
         self.alerts.process_alerts(state.frame(), &clear);

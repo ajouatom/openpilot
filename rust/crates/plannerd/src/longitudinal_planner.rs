@@ -59,6 +59,34 @@ pub struct Input<'a> {
     pub boot_ns: u64,
 }
 
+/// Whether the plan starts over from the car's own speed.
+#[derive(Default)]
+struct Start {
+    planned: bool,
+    /// This process started while the cruise drove, which it has done since.
+    resumed: bool,
+}
+impl Start {
+    /// With the controls off, and in the first cycle of this process: one that restarts
+    /// while the cruise drives knows no speed yet and would plan from a standstill, which
+    /// the controls follow with their hardest braking.
+    fn over(&mut self, off: bool) -> bool {
+        let first = !std::mem::replace(&mut self.planned, true);
+        self.resumed = !off && (first || self.resumed);
+        first || off
+    }
+    /// The most acceleration in the 2 s after a start from `from` m/s2. A process that restarts
+    /// while the car brakes has forgotten what for, a red light for one: no pull until it can
+    /// have seen it again.
+    fn most(&self, limit: f64, from: f64) -> f64 {
+        if self.resumed && from < 0. {
+            limit.min(0.)
+        } else {
+            limit
+        }
+    }
+}
+
 // Camera and live radar wakeups may share one radarState selection.
 #[derive(Default)]
 struct TrackHistory {
@@ -120,6 +148,7 @@ pub struct LongitudinalPlanner {
     pub accel_trajectory: [f64; 17],
     pub jerk_trajectory: [f64; 17],
     pub cluster_ratio: f64,
+    start: Start,
     reset_decel_timer: u64,
     reset_decel_start: f64,
     pub cruise_kph: f64,
@@ -186,6 +215,7 @@ impl LongitudinalPlanner {
             accel_trajectory: [0.; 17],
             jerk_trajectory: [0.; 17],
             cluster_ratio: 1.,
+            start: Start::default(),
             reset_decel_timer: 0,
             reset_decel_start: 0.,
             cruise_kph: 0.,
@@ -285,6 +315,33 @@ mod tests {
             lead_two: lead(second),
             ..Radar::default()
         }
+    }
+
+    #[test]
+    fn the_first_plan_of_a_process_starts_from_the_car_also_with_the_controls_on() {
+        let mut start = Start::default();
+        assert_eq!(
+            [false, false, true, false].map(|off| (start.over(off), start.resumed)),
+            [(true, true), (false, true), (true, false), (false, false)]
+        );
+        // Not in a drive without a restart.
+        let mut start = Start::default();
+        assert_eq!(
+            [true, false].map(|off| (start.over(off), start.resumed)),
+            [(true, false), (false, false)]
+        );
+    }
+
+    #[test]
+    fn a_planner_that_restarts_while_the_car_brakes_does_not_pull() {
+        let resumed = |resumed| Start {
+            planned: true,
+            resumed,
+        };
+        assert_eq!(resumed(true).most(1.5, -1.), 0.);
+        assert_eq!(resumed(true).most(-0.5, -1.), -0.5);
+        assert_eq!(resumed(true).most(1.5, 0.), 1.5, "a standing car may start");
+        assert_eq!(resumed(false).most(1.5, -1.), 1.5, "the cruise was set");
     }
 
     #[test]

@@ -64,6 +64,12 @@ fn current_sample(topic: &Topic, now: u64) -> bool {
         && current_stamp(topic.log_mono_time, now, topic.service.frequency)
 }
 
+/// The speed is known. Before the first carState it reads 0, and a process that restarts
+/// at speed would plan from there.
+fn speed_known(state: &State) -> Result<bool, Error> {
+    Ok(state.topic("carState")?.seen)
+}
+
 const LIVE_MAX_AGE: Duration = Duration::from_millis(100);
 
 fn live_stamp_recent(stamp: u64, now: u64) -> bool {
@@ -142,6 +148,7 @@ impl Planner {
         };
         let run = topic.updated
             && model_ready
+            && speed_known(state)?
             && interval_ready(self.last_longitudinal_ns, topic.log_mono_time);
         let mut tick = Tick {
             trigger,
@@ -225,6 +232,22 @@ mod tests {
             assert_eq!(current_sample(model, stamp + 20_000_000), valid);
             stamp += 50_000_000;
         }
+    }
+
+    #[test]
+    fn no_plan_before_the_speed_is_known() {
+        use openpilot_cereal::log_capnp::event;
+
+        let mut state = State::new(&["modelV2", "carState"], Default::default()).unwrap();
+        let mut message = capnp::message::Builder::new_default();
+        let _ = message.init_root::<event::Builder>().init_model_v2();
+        let model = capnp::serialize::write_message_to_words(&message);
+        state.update(1., &[model]).unwrap();
+        assert!(!speed_known(&state).unwrap());
+        let _ = message.init_root::<event::Builder>().init_car_state();
+        let car = capnp::serialize::write_message_to_words(&message);
+        state.update(1.05, &[car]).unwrap();
+        assert!(speed_known(&state).unwrap());
     }
 
     #[test]
