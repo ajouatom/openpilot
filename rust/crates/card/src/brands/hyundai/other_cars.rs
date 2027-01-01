@@ -387,6 +387,68 @@ fn a_casper_ev_reports_the_front_camera_and_the_cruise_fault_apart() {
     }
 }
 
+/// carrot test_casper_fault_reporting.py: an AEB failure at once, a front-camera fault after
+/// 100 ms, or 200 ms while SCC11 runs without an object and nothing warns.
+#[test]
+fn a_casper_ev_confirms_a_lasting_front_camera_fault() {
+    let fingerprints = vec![(0, vec![(0x38d, 8)]), (2, vec![(0x38d, 8)])];
+    let settings = [("HyundaiCameraSCC", "1"), ("ControlsReady", "1")];
+    let mut car = Car::new("HYUNDAI_CASPER_EV", &fingerprints, &settings);
+    let mut alive = 0.;
+    let mut step =
+        |fail: f64, aeb: f64, warn: f64, object: (f64, f64, f64), counter: Option<f64>| {
+            alive = (alive + 1.) % 15.;
+            let frames = vec![
+                car.frame(
+                    "FCA11",
+                    2,
+                    &[
+                        ("CR_FCA_Alive", alive),
+                        ("FCA_Failinfo", fail),
+                        ("CF_VSM_Warn", warn),
+                    ],
+                ),
+                car.frame(
+                    "SCC12",
+                    2,
+                    &[("CR_VSM_Alive", alive), ("AEB_Failinfo", aeb)],
+                ),
+                car.frame(
+                    "SCC11",
+                    2,
+                    &[
+                        ("AliveCounterACC", counter.unwrap_or(alive)),
+                        ("ACC_ObjStatus", object.0),
+                        ("ACC_ObjDist", object.1),
+                        ("ACC_ObjRelSpd", object.2),
+                    ],
+                ),
+            ];
+            car.step(20_000_000, frames, |cs| cs.get_stock_fca_fault_confirmed())
+        };
+    const LEAD: (f64, f64, f64) = (1., 24., -1.5);
+    const NO_OBJECT: (f64, f64, f64) = (2., 204.7, 239.5);
+    // SCC11 is registered once the monitor has seen it.
+    for _ in 0..110 {
+        assert!(!step(0., 0., 0., LEAD, None));
+    }
+    assert!(step(0., 1., 0., LEAD, None));
+    for (object, warn, counter, limit) in [
+        (LEAD, 0., None, 100),
+        (NO_OBJECT, 0., None, 200),
+        (NO_OBJECT, 1., None, 100),
+        (NO_OBJECT, 0., Some(3.), 100),
+    ] {
+        for _ in 0..4 {
+            assert!(!step(0., 0., 0., LEAD, counter));
+        }
+        for ms in (0..=limit).step_by(20) {
+            let confirmed = step(3., 0., warn, object, counter);
+            assert_eq!(confirmed, ms == limit, "{object:?} {warn} {counter:?} {ms}");
+        }
+    }
+}
+
 /// carrot `CarInterface.update`: canValid covers every parser, the Comma Pedal's too.
 #[test]
 fn a_ray_ev_without_its_pedal_sensor_has_no_valid_can() {

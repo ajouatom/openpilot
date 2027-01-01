@@ -99,6 +99,7 @@ pub struct State {
     /// Comma Pedal sensor state and OEM cruise blocking (Ray EV adapter).
     pub pedal: super::pedal::State,
     pub pedal_cruise_blocked: bool,
+    pub(super) casper_fca: super::state_legacy::CasperFca,
     pub gear_values: BTreeMap<i64, String>,
     pub capabilities: Capabilities,
     pub time_zone: Option<&'static str>,
@@ -215,6 +216,7 @@ impl State {
             scc_hold: false,
             pedal: super::pedal::State::default(),
             pedal_cruise_blocked: true,
+            casper_fca: Default::default(),
             gear_values,
             capabilities,
             time_zone: None,
