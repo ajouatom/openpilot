@@ -14,14 +14,24 @@ export type RangePlan = {
   untimedCount: number; fileCount: number; bytes: number;
 };
 
-/** Korean date and time, wherever the phone is. */
-export function kstFields(epoch: number) {
-  const local = new Date((epoch + 9 * 60 * 60) * 1000).toISOString();
-  return { date: local.slice(0, 10), time: local.slice(11, 19) };
+const pad = (value: number) => String(value).padStart(2, '0');
+
+/** Date and time in this browser's zone. */
+export function localFields(epoch: number) {
+  const local = new Date(epoch * 1000);
+  return {
+    date: `${local.getFullYear()}-${pad(local.getMonth() + 1)}-${pad(local.getDate())}`,
+    time: `${pad(local.getHours())}:${pad(local.getMinutes())}:${pad(local.getSeconds())}`,
+  };
 }
 
-export function kstToday(now = Date.now()): TimeSpan {
-  const start = Date.parse(kstFields(now / 1000).date + 'T00:00:00+09:00') / 1000;
+export function utcOffset(date = new Date()) {
+  const minutes = -date.getTimezoneOffset();
+  return `${minutes < 0 ? '-' : '+'}${pad(Math.floor(Math.abs(minutes) / 60))}:${pad(Math.abs(minutes) % 60)}`;
+}
+
+export function localToday(now = Date.now()): TimeSpan {
+  const start = new Date(now).setHours(0, 0, 0, 0) / 1000;
   return { start, end: start + 24 * 60 * 60 };
 }
 
@@ -31,13 +41,15 @@ export function spanOf(items: readonly TimeSpan[]): TimeSpan | undefined {
   return known.length ? { start: Math.min(...known.map(item => item.start)), end: Math.max(...known.map(item => item.end)) } : undefined;
 }
 
-const label = (epoch: number) => Object.values(kstFields(epoch)).join(' ');
+const label = (epoch: number) => Object.values(localFields(epoch)).join(' ');
 export const spanLabel = ({ startEpoch, endEpoch }: Epochs) => label(startEpoch) + ' – ' + label(endEpoch);
 
 /** Nothing when the end is not after the start. */
 export function rangeQuery(from: string, until: string, kinds: readonly RangeKind[]) {
-  if (!(Date.parse(from + '+09:00') < Date.parse(until + '+09:00'))) return;
-  const query = new URLSearchParams({ start: from, end: until });
+  // Each boundary carries its own offset, so a range across a DST change keeps both.
+  const start = new Date(from), end = new Date(until);
+  if (!(start.getTime() < end.getTime())) return;
+  const query = new URLSearchParams({ start: from + utcOffset(start), end: until + utcOffset(end) });
   for (const kind of kinds) query.append('kind', rangeKinds[kind]);
   return query.toString();
 }

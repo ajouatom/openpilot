@@ -11,7 +11,7 @@ struct Recordings {
 }
 
 fn epoch(local: &str) -> i64 {
-    local_time(local).unwrap().and_utc().timestamp() - KST_SECONDS
+    boundary(local).unwrap().timestamp()
 }
 
 fn set_time(path: &Path, end: i64) {
@@ -77,9 +77,9 @@ impl Recordings {
 
     fn plan(&self, start: i64, end: i64, kinds: &[&'static str]) -> (Plan, Vec<Member>) {
         let time = |epoch| {
-            chrono::DateTime::from_timestamp(epoch + KST_SECONDS, 0)
+            chrono::DateTime::from_timestamp(epoch, 0)
                 .unwrap()
-                .naive_utc()
+                .fixed_offset()
         };
         let query = Query {
             start: time(start),
@@ -761,4 +761,35 @@ fn a_long_segment_name_goes_to_the_header_s_prefix() {
         [(format!("{folder}/rlog.zst"), Vec::new())]
     );
     assert!(is_segment_name(&folder) && !is_segment_name(&format!("{}--1", "a".repeat(160))));
+}
+
+#[test]
+fn boundaries_carry_the_browser_offset_and_default_to_kst() {
+    let kst = range_query("start=2026-12-11T13:22&end=2026-12-11T13:24:30&kind=rlog")
+        .ok()
+        .unwrap();
+    assert_eq!(kst.start.timestamp(), epoch("2026-12-11T13:22:00+09:00"));
+    assert_eq!(zone_label(&kst.start), "KST");
+    // The same wall times in New York (UTC-5) are 14 hours later.
+    let ny = range_query("start=2026-12-11T13:22-05:00&end=2026-12-11T13:24:30%2D05:00&kind=road")
+        .ok()
+        .unwrap();
+    assert_eq!(ny.start.timestamp(), kst.start.timestamp() + 14 * 3600);
+    assert_eq!(zone_label(&ny.start), "UTC-0500");
+    // `%2B09:00` and an unescaped `+` (a space after decoding) both mean +09:00.
+    let plus = range_query("start=2026-12-11T13:22%2B09:00&end=2026-12-11T13:24+09:00&kind=rlog")
+        .ok()
+        .unwrap();
+    assert_eq!(plus.start, kst.start);
+    // A DST change: the order is judged with both offsets applied.
+    assert!(
+        range_query("start=2026-11-01T01:50-04:00&end=2026-11-01T01:10-05:00&kind=rlog").is_ok()
+    );
+    assert!(
+        range_query("start=2026-11-01T01:50-04:00&end=2026-11-01T00:40-05:00&kind=rlog").is_err()
+    );
+    for bad in ["%2B9:00", "%2B15:00", "%2B09:60", "*09:00", "%2B09-00"] {
+        let raw = format!("start=2026-12-11T13:22{bad}&end=2026-12-11T13:24&kind=rlog");
+        assert!(range_query(&raw).is_err(), "{bad}");
+    }
 }

@@ -1,4 +1,4 @@
-//! Source: features/dashcam/downloads.py: preview and stream original dashcam files for a KST time range.
+//! Source: features/dashcam/downloads.py: preview and stream original dashcam files for a time range.
 use super::{mime::DownloadMime, pages, selectors, Failure, Service};
 use crate::{
     http::{stream, Body},
@@ -7,7 +7,7 @@ use crate::{
     Error, Value,
 };
 use bytes::Bytes;
-use chrono::{NaiveDate, NaiveDateTime};
+use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime};
 use hyper::{
     header::{self, HeaderMap, HeaderValue},
     Method, Request, Response, StatusCode,
@@ -143,8 +143,8 @@ pub(super) fn artifact(
 }
 
 struct Query {
-    start: NaiveDateTime,
-    end: NaiveDateTime,
+    start: DateTime<FixedOffset>,
+    end: DateTime<FixedOffset>,
     kinds: Vec<&'static str>,
 }
 
@@ -172,6 +172,49 @@ fn local_time(text: &str) -> Option<NaiveDateTime> {
     )
 }
 
+/// The web page sends each boundary with its browser's UTC offset
+/// (`2026-12-11T13:24:00+09:00`). Without one (a cached or the new web page
+/// built before this) the time is KST, as that page labels it.
+fn boundary(value: &str) -> Option<DateTime<FixedOffset>> {
+    let (time, offset) = match value.len() {
+        16 | 19 => (value, KST_SECONDS),
+        22 | 25 => {
+            let (time, offset) = value.split_at_checked(value.len() - 6)?;
+            (time, utc_offset(offset)?)
+        }
+        _ => return None,
+    };
+    let zone = FixedOffset::east_opt(i32::try_from(offset).ok()?)?;
+    local_time(time)?.and_local_timezone(zone).single()
+}
+
+fn utc_offset(value: &str) -> Option<i64> {
+    let [sign, h1, h2, b':', m1, m2] = value.as_bytes() else {
+        return None;
+    };
+    // `+` arrives as a space when a client sends it unescaped in a query.
+    let sign = match sign {
+        b'+' | b' ' => 1,
+        b'-' => -1,
+        _ => return None,
+    };
+    let two = |a: &u8, b: &u8| {
+        (a.is_ascii_digit() && b.is_ascii_digit()).then(|| i64::from((a - b'0') * 10 + (b - b'0')))
+    };
+    let (hours, minutes) = (two(h1, h2)?, two(m1, m2)?);
+    (hours <= 14 && minutes < 60).then_some(sign * (hours * 3600 + minutes * 60))
+}
+
+fn zone_label(time: &DateTime<FixedOffset>) -> String {
+    let seconds = i64::from(time.offset().local_minus_utc());
+    if seconds == KST_SECONDS {
+        return "KST".into();
+    }
+    let sign = if seconds < 0 { '-' } else { '+' };
+    let minutes = seconds.unsigned_abs() / 60;
+    format!("UTC{sign}{:02}{:02}", minutes / 60, minutes % 60)
+}
+
 fn range_query(query: &str) -> Result<Query, Failure> {
     let values = |name: &str| {
         url::form_urlencoded::parse(query.as_bytes())
@@ -180,11 +223,11 @@ fn range_query(query: &str) -> Result<Query, Failure> {
             .collect::<Vec<_>>()
     };
     let time = |name: &str| match values(name).as_slice() {
-        [value] => local_time(value),
+        [value] => boundary(value),
         _ => None,
     };
     let (Some(start), Some(end)) = (time("start"), time("end")) else {
-        return Err(Failure::http(400, "invalid KST date or time"));
+        return Err(Failure::http(400, "invalid date or time"));
     };
     if start >= end {
         return Err(Failure::http(400, "end must be after start"));
@@ -288,10 +331,9 @@ fn coverage(segments: &[Segment], requested: Span) -> (Vec<Span>, Vec<Span>) {
 }
 
 fn range_plan(service: &Service, query: &Query) -> Result<(Plan, Vec<Member>), Failure> {
-    let epoch = |time: NaiveDateTime| time.and_utc().timestamp() - KST_SECONDS;
     let requested = Span {
-        start_epoch: epoch(query.start),
-        end_epoch: epoch(query.end),
+        start_epoch: query.start.timestamp(),
+        end_epoch: query.end.timestamp(),
     };
     let mut found = Vec::new();
     let mut untimed_count = 0;
@@ -497,9 +539,10 @@ fn range_response(
         omitted: Vec::new(),
     };
     let mut response = Response::new(stream(move || archive.next()));
-    let stamp = |time: NaiveDateTime| time.format("%Y%m%d-%H%M%S");
+    let stamp = |time: DateTime<FixedOffset>| time.format("%Y%m%d-%H%M%S");
     let name = format!("{}_{}", stamp(query.start), stamp(query.end));
-    let disposition = format!("attachment; filename=\"carrot-{name}-KST.tar\"");
+    let zone = zone_label(&query.start);
+    let disposition = format!("attachment; filename=\"carrot-{name}-{zone}.tar\"");
     response.headers_mut().extend([
         (
             header::CONTENT_TYPE,
@@ -514,7 +557,7 @@ fn range_response(
     Ok(response)
 }
 
-/// GET /api/dashcam/download-preview and /api/dashcam/download-range: `start` and `end` in Korean time, and `kind`.
+/// GET /api/dashcam/download-preview and /api/dashcam/download-range: `start` and `end` with a UTC offset (Korean time without), and `kind`.
 pub async fn handle<T>(request: Request<T>, service: Arc<Service>) -> Response<Body> {
     let head = request.method() == Method::HEAD;
     if request.method() != Method::GET {

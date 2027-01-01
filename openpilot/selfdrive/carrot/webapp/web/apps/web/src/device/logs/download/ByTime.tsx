@@ -3,7 +3,7 @@ import { Button, Checkbox, Dialog, Spinner } from '@carrot/ui';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { fileSize } from '../file-size';
 import { labels } from '../labels';
-import { kstFields, kstToday, previewRange, rangeKinds, rangeQuery, rangeUrl, spanLabel, type RangeKind, type RangePlan, type TimeSpan } from './by-time';
+import { localFields, localToday, previewRange, rangeKinds, rangeQuery, rangeUrl, spanLabel, utcOffset, type RangeKind, type RangePlan, type TimeSpan } from './by-time';
 import { downloadLabels } from './labels';
 import '../../diagnostics/depth.css';
 import './download.css';
@@ -16,9 +16,9 @@ export function ByTimeDialog(props: { locale: Locale; span?: TimeSpan; close: ()
   const logs = () => labels[props.locale];
   const { span } = props;
   const known = !!span && span.start > 0 && span.end > span.start;
-  const { start, end } = known ? span : kstToday();
-  const [from, setFrom] = createSignal(kstFields(start));
-  const [until, setUntil] = createSignal(kstFields(end));
+  const { start, end } = known ? span : localToday();
+  const [from, setFrom] = createSignal(localFields(start));
+  const [until, setUntil] = createSignal(localFields(end));
   const [kinds, setKinds] = createSignal<readonly RangeKind[]>(every);
   const [result, setResult] = createSignal<{ plan: RangePlan; query: string } | 'checking' | 'invalidTime' | 'choose' | 'error'>();
   let request: AbortController | undefined;
@@ -60,7 +60,7 @@ export function ByTimeDialog(props: { locale: Locale; span?: TimeSpan; close: ()
   const missing = ({ missing }: RangePlan) =>
     every.flatMap(kind => missing[rangeKinds[kind]] ? [t()[kind] + ': ' + t().missing(missing[rangeKinds[kind]]!)] : []);
 
-  const Moment = (field: { name: string; value: () => ReturnType<typeof kstFields>; set: typeof setFrom }) => (
+  const Moment = (field: { name: string; value: () => ReturnType<typeof localFields>; set: typeof setFrom }) => (
     <fieldset class="log-download__scope">
       <legend>{field.name}</legend>
       <div class="log-download__moment">
@@ -88,7 +88,7 @@ export function ByTimeDialog(props: { locale: Locale; span?: TimeSpan; close: ()
           {link => <a class="cw-btn cw-btn--primary" download="" href={link()}>{t().tar}</a>}
         </Show>
       </>}>
-      <p class="cw-supporting-text">{t().kst}</p>
+      <p class="cw-supporting-text">{t().timezone(utcOffset())}</p>
       <p class="cw-supporting-text">{t().whole}</p>
       <Moment name={t().start} value={from} set={setFrom} />
       <Moment name={t().end} value={until} set={setUntil} />

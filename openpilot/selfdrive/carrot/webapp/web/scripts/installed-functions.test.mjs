@@ -1,19 +1,22 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { kstFields, kstToday, rangeQuery, spanLabel, spanOf } from '../apps/web/src/device/logs/download/by-time.ts';
+import { localFields, localToday, rangeQuery, spanLabel, spanOf } from '../apps/web/src/device/logs/download/by-time.ts';
 import { drivePercent, driveJobId, forgetDriveJob, startDrive } from '../apps/web/src/device/logs/upload/drive-job.ts';
 import { settingValue, valueGuide } from '../apps/web/src/device/settings/queries.ts';
 import { describeGpsSpeed } from '../apps/web/src/device/stock/gps-speed.ts';
 import { storageParts, storageSize } from '../apps/web/src/device/system/storage-parts.ts';
 
-test('a time range is Korean time whatever the zone of the phone', () => {
-  assert.deepEqual(kstFields(1766847599.7), { date: '2025-12-27', time: '23:59:59' });
+test('a time range is in the zone of the browser', (context) => {
+  const original = process.env.TZ;
+  process.env.TZ = 'Asia/Seoul';
+  context.after(() => { if (original === undefined) delete process.env.TZ; else process.env.TZ = original; });
+  assert.deepEqual(localFields(1766847599.7), { date: '2025-12-27', time: '23:59:59' });
   const now = Date.parse('2026-12-27T20:30:00Z');
-  assert.deepEqual(kstToday(now), { start: Date.parse('2026-12-27T15:00:00Z') / 1000, end: Date.parse('2026-12-28T15:00:00Z') / 1000 });
+  assert.deepEqual(localToday(now), { start: Date.parse('2026-12-27T15:00:00Z') / 1000, end: Date.parse('2026-12-28T15:00:00Z') / 1000 });
   assert.equal(spanLabel({ startEpoch: 0, endEpoch: 60 }), '1970-01-01 09:00:00 – 1970-01-01 09:01:00');
   assert.equal(rangeQuery('2026-12-28T10:00:00', '2026-12-28T10:05', ['front', 'rlog']),
-    'start=2026-12-28T10%3A00%3A00&end=2026-12-28T10%3A05&kind=road&kind=rlog');
+    'start=2026-12-28T10%3A00%3A00%2B09%3A00&end=2026-12-28T10%3A05%2B09%3A00&kind=road&kind=rlog');
   for (const until of ['2026-12-28T10:00:00', '2026-12-28T09:59:59', 'T']) {
     assert.equal(rangeQuery('2026-12-28T10:00:00', until, ['wide']), undefined, until);
   }
