@@ -838,6 +838,13 @@ mod ev4_navigation {
             let quiet = drive.hda(90., 1., 1.);
             assert!(!drive.at(time, distance, vec![quiet]).1, "{distance}");
         }
+        // Lost within 150 m of the start, it does not move the start to here either.
+        let mut drive = Drive::new(false);
+        drive.at(5., 1000., vec![raw(0x94, 0, SECTION_90)]);
+        let warning = drive.hda(90., 2., 1.);
+        drive.at(6., 2860., vec![warning]);
+        assert!(!drive.at(8.5, 2900., vec![]).1);
+        assert!(drive.at(9., 2990., vec![]).1);
     }
 
     #[test]
