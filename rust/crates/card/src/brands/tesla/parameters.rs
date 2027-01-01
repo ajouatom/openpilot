@@ -61,6 +61,10 @@ pub fn parameters(input: ParamsInput<'_>) -> Result<Message, Error> {
     if input.alpha_long {
         cp.set_openpilot_longitudinal_control(true);
         safety |= 1;
+        let supported = matches!(input.candidate, "TESLA_MODEL_3" | "TESLA_MODEL_Y");
+        if supported && input.settings.get_bool("TeslaDashSpeed")? {
+            flags |= super::DASH_SPEED;
+        }
         if vehicle && input.settings.get_bool("TeslaAutoSpeedLimit")? {
             flags |= AUTO_SPEED_LIMIT;
             safety |= 4;
@@ -177,5 +181,4 @@ mod tests {
             let safety = cp.get_safety_configs().unwrap().get(0).get_safety_param();
             assert_eq!(safety, u16::from(alpha_long) | if wheel { 4 } else { 0 });
         }
-    }
-}
+    }}

@@ -12,6 +12,8 @@ pub const CAN_TRAFFIC_STOP: u32 = 64;
 /// `carState` fields the constraint reads, with `teslaTrafficControl`.
 #[derive(Clone, Debug, Default)]
 pub struct Car {
+    /// A valid carState came since the last plan.
+    pub updated: bool,
     pub v_ego: f64,
     pub gas_pressed: bool,
     pub brake_pressed: bool,

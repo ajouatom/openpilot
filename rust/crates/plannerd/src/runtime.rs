@@ -75,7 +75,12 @@ impl Planner {
         let mode = parameters.integer("EnableRadarTracks")?;
         let live_tracks = config.live_tracks(mode);
         let departure = LaneDeparture::default();
-        let longitudinal = LongitudinalPlanner::load(config.longitudinal, artifact, 0., 0., 0.05)?;
+        let mut longitudinal =
+            LongitudinalPlanner::load(config.longitudinal, artifact, 0., 0., 0.05)?;
+        longitudinal.dash_speed = config
+            .dash_speed
+            .as_deref()
+            .map(crate::dash_speed::DashSpeed::load);
         let lateral = LateralPlanner::load(config.lateral, artifact, parameters)?;
         let fast = FastRadarOverlay::new(config.front_delay);
         let stopping = StoppingLeadFilter::default();

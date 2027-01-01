@@ -7,6 +7,8 @@ pub struct Config {
     pub brand: String,
     pub longitudinal: longitudinal_planner::Vehicle,
     pub lateral: lateral_planner::Vehicle,
+    /// The car whose screen speed is learned (`TeslaDashSpeed`).
+    pub dash_speed: Option<String>,
     pub radar_unavailable: bool,
     pub front_delay: f64,
 }
@@ -21,8 +23,14 @@ impl Config {
             && cp.get_openpilot_longitudinal_control()
             && !cp.get_dashcam_only()
             && cp.get_flags() & crate::tesla_traffic_stop::CAN_TRAFFIC_STOP != 0;
+        let dash_speed = (brand == "tesla"
+            && cp.get_openpilot_longitudinal_control()
+            && cp.get_flags() & crate::dash_speed::FLAG != 0)
+            .then(|| -> Result<_, Error> { Ok(cp.get_car_fingerprint()?.to_str()?.to_owned()) })
+            .transpose()?;
         Ok(Self {
             brand,
+            dash_speed,
             longitudinal: longitudinal_planner::Vehicle {
                 longitudinal_control: cp.get_openpilot_longitudinal_control(),
                 volkswagen_meb: meb,

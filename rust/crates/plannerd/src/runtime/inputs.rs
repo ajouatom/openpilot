@@ -79,7 +79,11 @@ impl Decoded {
         let pose = views.pose()?;
         let angular = pose.get_angular_velocity_device()?;
         let car = views.car()?;
-        let tesla = tesla_car(car)?;
+        let topic = views.0.topic("carState")?;
+        let tesla = crate::tesla_traffic_stop::Car {
+            updated: topic.updated && topic.valid,
+            ..tesla_car(car)?
+        };
         let orientation = views.control()?.get_orientation_n_e_d()?;
         let radar_on_time = views
             .0
@@ -168,6 +172,7 @@ fn tesla_car(
     use openpilot_cereal::car_capnp::car_state::{tesla_traffic_control::Light, GearShifter};
     let traffic = cs.get_tesla_traffic_control()?;
     Ok(crate::tesla_traffic_stop::Car {
+        updated: false,
         v_ego: f64::from(cs.get_v_ego()),
         gas_pressed: cs.get_gas_pressed(),
         brake_pressed: cs.get_brake_pressed(),

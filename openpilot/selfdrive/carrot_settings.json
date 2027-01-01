@@ -160,7 +160,8 @@
                 "TeslaManualLaneSignals",
                 "TeslaModelDesireSignals",
                 "TeslaModelPathSignals",
-                "TeslaAutoSpeedLimit"
+                "TeslaAutoSpeedLimit",
+                "TeslaDashSpeed"
               ]
             }
           ]
@@ -2580,6 +2581,26 @@
       "unit": 1,
       "control": "toggle",
       "risk": "high",
+      "cars": ["tesla"]
+    },
+    {
+      "group": "시작",
+      "name": "TeslaDashSpeed",
+      "title": "Tesla 계기판 속도 보정",
+      "descr": "alpha 종제어 사용 시 정속 구간의 표시 오차를 학습해 순항 목표속도만 낮추는 보정. 재시작 필요.",
+      "egroup": "START",
+      "etitle": "Tesla Dash Speed Match",
+      "edescr": "Learn display overread at steady speeds with alpha longitudinal. Only lowers the unmodified cruise target. Restart required.",
+      "cgroup": "启动设置",
+      "ctitle": "特斯拉表显车速误差补偿",
+      "cdescr": "开启 alpha 纵向控制时分段学习匀速表显偏差，仅下调未受其他限速约束的巡航目标。需重启。",
+      "related": ["TeslaSpeedSync"],
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle",
+      "risk": "medium",
       "cars": ["tesla"]
     },
     {
