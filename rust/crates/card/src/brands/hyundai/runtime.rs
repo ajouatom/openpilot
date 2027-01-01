@@ -218,7 +218,7 @@ impl Hyundai {
             // blinker press lights through the pulse alone. It reads
             // CS.modelV2 (valid and alive) without carrot's kick_valid gate.
             if let Some(line) = &mut self.kick.line_score {
-                line.update(now, input.model, cs, input.control, input.radar);
+                line.update(now, input.model, cs, input.control, input.subscribers);
             }
             self.kick
                 .pulse_request(cs, input.model, self.controller.frame, press);

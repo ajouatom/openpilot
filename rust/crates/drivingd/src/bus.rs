@@ -46,8 +46,6 @@ pub struct Inputs<'a> {
     pub delay: live_delay_data::Reader<'a>,
     pub navigation: carrot_man::Reader<'a>,
     pub radar: radar_state::Reader<'a>,
-    /// `radar` is valid and still coming.
-    pub radar_live: bool,
 }
 
 macro_rules! topic {
@@ -61,7 +59,6 @@ macro_rules! topic {
 
 impl<'a> Inputs<'a> {
     pub fn read(state: &'a State) -> Result<Self, Error> {
-        let radar = state.topic("radarState")?;
         Ok(Self {
             device: topic!(state, "deviceState", DeviceState),
             car: topic!(state, "carState", CarState),
@@ -72,7 +69,6 @@ impl<'a> Inputs<'a> {
             delay: topic!(state, "liveDelay", LiveDelay),
             navigation: topic!(state, "carrotMan", CarrotMan),
             radar: topic!(state, "radarState", RadarState),
-            radar_live: radar.valid && radar.alive,
         })
     }
 

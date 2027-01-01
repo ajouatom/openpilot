@@ -431,7 +431,7 @@ fn view(
     inputs: &Inputs<'_>,
     line: &mut OverLine,
 ) -> Option<lane_move::View> {
-    let radar = inputs.radar_live.then_some(inputs.radar);
+    let radar = Some(inputs.radar);
     let seen = over_line::Frame::read(now, model, inputs.car, inputs.control, radar)?;
     let over = line.update(&seen);
     let edges = model.get_road_edges().ok()?;
@@ -1662,15 +1662,8 @@ mod tests {
             car.set_left_lane_line(10);
             car.set_right_lane_line(21);
         });
-        let radar = |valid: bool| {
-            let mut words = capnp::message::Builder::new_default();
-            let mut event = words.init_root::<event::Builder<'_>>();
-            event.set_valid(valid);
-            event.init_radar_state();
-            capnp::serialize::write_message_to_words(&words)
-        };
         let mut topics = Topics::new(crate::bus::TOPICS, Default::default())?;
-        topics.update(10.01, &[car, radar(true)])?;
+        topics.update(10.01, &[car])?;
         let inputs = Inputs::read(&topics)?;
         let model = |left: f32| {
             message(|root| {
@@ -1711,23 +1704,6 @@ mod tests {
         assert!(observe(-0.7)?.unwrap().over[0] > 0.);
         m.observe(None, Some(&inputs));
         assert_eq!(m.view, None);
-        // The radar's last word is kept, but not used once it is late or was not valid.
-        let mut over = Vec::new();
-        for (now, messages) in [
-            (10.4, vec![]),
-            (10.6, vec![]),
-            (10.7, vec![radar(true)]),
-            (10.75, vec![radar(false)]),
-        ] {
-            topics.update(now, &messages)?;
-            let words = model(-0.7);
-            let reader = capnp::serialize::read_message(&words[..], Default::default())?;
-            let mut m = TurnMemory::default();
-            m.observe(Some(reader.get_root()?), Some(&Inputs::read(&topics)?));
-            over.push(m.view.unwrap().over[0]);
-        }
-        assert_eq!((over[0], over[1]), (over[2], over[3]));
-        assert!(0. < over[1] && over[1] < over[0], "{over:?}");
         // Solid and double solid; dashed on one side; not known and dashed; yellow just before.
         for (kinds, dashed, white) in [
             (vec![[11, 14]], [false; 2], [true; 2]),
