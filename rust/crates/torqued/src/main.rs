@@ -62,6 +62,24 @@ fn arguments() -> Result<Option<Arguments>, Error> {
     }
     Ok(Some(result))
 }
+/// What an earlier drive learned. Without it the learning starts anew.
+fn restore(estimator: &mut Estimator, params: &Params) -> Result<(), Error> {
+    let read = |key| {
+        params.get(key).unwrap_or_else(|error| {
+            eprintln!("torqued: {key} not read: {error}");
+            None
+        })
+    };
+    let previous = read("CarParamsPrevRoute");
+    let saved = read("LiveTorqueParameters");
+    if let Some(error) = wire::restore(estimator, previous.as_deref(), saved.as_deref())? {
+        eprintln!("torqued: failed to restore cached torque parameters: {error}");
+        if let Err(error) = params.remove("LiveTorqueParameters") {
+            eprintln!("torqued: LiveTorqueParameters not removed: {error}");
+        }
+    }
+    Ok(())
+}
 fn run(args: Arguments) -> Result<(), Error> {
     let stop = Arc::new(AtomicBool::new(false));
     signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&stop))?;
@@ -93,19 +111,7 @@ fn run(args: Arguments) -> Result<(), Error> {
         thread::sleep(Duration::from_millis(100));
     };
     let mut estimator = Estimator::new(car, (false, false), RandomState::entropy()?);
-    if let Some(error) = wire::restore(
-        &mut estimator,
-        params.get("CarParamsPrevRoute")?.as_deref(),
-        params.get("LiveTorqueParameters")?.as_deref(),
-    )? {
-        eprintln!("torqued: failed to restore cached torque parameters: {error}");
-        match params.remove("LiveTorqueParameters") {
-            Ok(()) => (),
-            Err(openpilot_params::Error::Io(error))
-                if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-        }
-    }
+    restore(&mut estimator, &params)?;
     let writer = PendingWrites::new(Params::for_runtime()?)?;
     let mut remaining = args.frames.map(NonZeroU64::get);
     while !stop.load(Ordering::Relaxed) {
@@ -146,5 +152,35 @@ fn main() -> ExitCode {
             eprintln!("torqued: {error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openpilot_torqued::{estimator::Car, estimator::Identity};
+
+    #[test]
+    fn learning_starts_anew_when_the_saved_values_cannot_be_read_or_removed() {
+        let root = tempfile::tempdir().unwrap();
+        let params = Params::open(root.path(), "d").unwrap();
+        let car = Car {
+            identity: Identity {
+                fingerprint: "TEST".into(),
+                tuning: 3,
+                torque: Some([0.1, 2.]),
+            },
+            allowed_brand: true,
+        };
+        let mut estimator = Estimator::new(car, (false, false), RandomState::entropy().unwrap());
+        // A directory can be neither read nor removed as a file, also by root.
+        let saved = params.directory().join("LiveTorqueParameters");
+        std::fs::create_dir(&saved).unwrap();
+        restore(&mut estimator, &params).unwrap();
+        std::fs::remove_dir(&saved).unwrap();
+        params.put("CarParamsPrevRoute", b"broken").unwrap();
+        params.put("LiveTorqueParameters", b"broken").unwrap();
+        restore(&mut estimator, &params).unwrap();
+        assert!(!saved.exists());
     }
 }

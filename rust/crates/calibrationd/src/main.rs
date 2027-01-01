@@ -43,6 +43,23 @@ fn options() -> Result<Option<Option<NonZeroU64>>, Error> {
     }
 }
 
+/// What an earlier drive learned. Without it the calibration starts anew.
+fn learned(params: &openpilot_params::Params) -> Seed {
+    let bytes = match params.get("CalibrationParams") {
+        Ok(Some(bytes)) if !bytes.is_empty() => bytes,
+        Ok(_) => return Seed::default(),
+        Err(error) => {
+            eprintln!("Error reading cached CalibrationParams: {error}");
+            return Seed::default();
+        }
+    };
+    let (seed, error) = wire::saved(&bytes);
+    if let Some(error) = error {
+        eprintln!("Error reading cached CalibrationParams: {error}");
+    }
+    seed
+}
+
 fn run(frames: Option<NonZeroU64>) -> Result<(), Error> {
     let stop = Arc::new(AtomicBool::new(false));
     signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&stop))?;
@@ -66,20 +83,7 @@ fn run(frames: Option<NonZeroU64>) -> Result<(), Error> {
         }
         thread::sleep(Duration::from_millis(100));
     };
-    let seed = match params
-        .get("CalibrationParams")?
-        .filter(|bytes| !bytes.is_empty())
-    {
-        Some(bytes) => {
-            let (seed, error) = wire::saved(&bytes);
-            if let Some(error) = error {
-                eprintln!("Error reading cached CalibrationParams: {error}");
-            }
-            seed
-        }
-        None => Seed::default(),
-    };
-    let mut calibrator = Calibrator::new(limits, seed)?;
+    let mut calibrator = Calibrator::new(limits, learned(&params))?;
     calibrator.not_car = not_car;
     let writer = PendingWrites::new(parameters::open()?)?;
     let debug = env::var_os("DEBUG").is_some();
@@ -139,5 +143,20 @@ fn main() -> ExitCode {
             eprintln!("calibrationd: {error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unreadable_calibration_starts_anew() {
+        let root = tempfile::tempdir().unwrap();
+        let params = openpilot_params::Params::open(root.path(), "d").unwrap();
+        // A directory cannot be read, also by root.
+        std::fs::create_dir(params.directory().join("CalibrationParams")).unwrap();
+        assert!(params.get("CalibrationParams").is_err());
+        assert_eq!(learned(&params).valid_blocks, Seed::default().valid_blocks);
     }
 }
