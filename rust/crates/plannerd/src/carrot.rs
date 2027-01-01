@@ -1306,6 +1306,28 @@ mod stop_release_tests {
         assert_eq!(a.planner.passed_line, Some(average - 0.6));
     }
 
+    /// The pictures come back after a gap, the red is not read on the first one, and the
+    /// radar's second step on it reads it while the pedal goes down.
+    #[test]
+    fn a_pedal_right_after_a_gap_of_the_model_does_not_end_the_planner() {
+        let mut a = Approach::at(1, 12., [60., 0.], false);
+        assert!(a.frame(false, false));
+        a.planner.interrupt_model();
+        // To the side it is a turn, unless the camera sees a red at the end of it.
+        a.model.position.y = vec![6.; 33];
+        assert!(a.frame(false, false));
+        assert_ne!(a.planner.traffic_state, TrafficState::Red);
+        assert!(a.planner.stop_filter.median().is_err());
+        a.planner.frames_since_camera_red = 0;
+        a.car.gas_pressed = true;
+        let radar = Radar::default();
+        let mut input = observation(&a.car, &a.model, &radar);
+        (input.model_ns, input.radar_ns) = (a.stamp, a.stamp);
+        input.mode_checks = true;
+        step(&mut a.planner, &input).unwrap();
+        assert_eq!(a.planner.passed_line, Some(a.planner.x_stop));
+    }
+
     #[test]
     fn a_stop_that_goes_on_after_the_pedal_is_taken_up_again() {
         // The camera's red and the model; however long the pedal was held.
