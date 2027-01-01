@@ -195,6 +195,11 @@ class CarController(CarControllerBase):
           if not CC.enabled or stopping or accel <= 0.0 or CS.out.vEgo > self.CCP.HOLD_RELEASE_DONE_SPEED:
             self.hold_release_frames = 0
           starting = (starting_planner or self.hold_release_frames > 0) and not CS.long_control_inhibit
+          # GEN2: only begin ANFAHREN while the hold manager is really holding; asking a car that is still
+          # rolling to drive off faults TSK ("크루즈 오류"). HMS_Status leaves holding as soon as the
+          # release is accepted, so a release that already began is allowed to continue.
+          if self.CP.flags & VolkswagenFlags.MEB_GEN2:
+            starting = starting and (CS.hms_holding or self.acc_hold_type_last == self.CCS.ACC_HMS_RELEASE)
 
           # override / disable ramp handling to avoid EPB error at low speed (infiniteCable2)
           long_override = CC.cruiseControl.override or CS.out.gasPressed
