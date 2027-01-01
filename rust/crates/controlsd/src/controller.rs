@@ -368,7 +368,7 @@ impl Controls {
         self.lateral_started |= lateral;
         // joongyu01 controlsd.py: LoC runs as off under a held paddle
         // (carState.paddlePause); CC.longActive itself is unchanged.
-        let loc_active = crate::longitudinal::active(longitudinal, input);
+        let loc_active = self.longitudinal.active(longitudinal, input);
         if !loc_active {
             self.longitudinal.reset();
         }

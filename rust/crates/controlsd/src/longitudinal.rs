@@ -20,6 +20,7 @@ pub enum State {
 }
 pub struct Longitudinal {
     pub state: State,
+    speeds_known: bool,
     pub pid: Pid,
     pub last: f64,
     pub correction: f64,
@@ -78,6 +79,7 @@ impl Longitudinal {
         };
         let mut out = Self {
             state: State::Off,
+            speeds_known: false,
             pid: Pid::new(gains, [-1e308, 1e308]),
             last: 0.,
             correction: 0.,
@@ -102,6 +104,19 @@ impl Longitudinal {
         self.pid.reset();
         self.correction = 0.;
         self.parallax_trim = 0.;
+    }
+    /// joongyu01/carrot-wip-dev controlsd.py: the Hyundai camera SCC drops our
+    /// accel under a held paddle (ACCMode 0) while the car brakes on regen
+    /// (carState.paddlePause). The controller runs as off then, like a gas
+    /// override: longControlState off also resets the planner, so on release
+    /// the plan restarts from the real speed instead of a stale target (IONIQ 9
+    /// 11-16: vTarget 2 m/s above vEgo, a +1.53 m/s2 surge).
+    /// Off also until the first plan and the first valid carState: a controlsd that restarts
+    /// while the cruise drives would read one of the two speeds as 0 and brake or pull with
+    /// all it has.
+    pub fn active(&mut self, long_active: bool, input: &Inputs) -> bool {
+        self.speeds_known |= input.long_time != 0 && input.car.can_valid;
+        long_active && !input.car.paddle_pause && self.speeds_known
     }
     fn transition(&mut self, config: &Config, active: bool, input: &Inputs, stop: bool) {
         let cs = &input.car;
@@ -244,17 +259,6 @@ impl Longitudinal {
         Ok([accel, acceleration, plan.jerk])
     }
 }
-/// joongyu01/carrot-wip-dev controlsd.py: the Hyundai camera SCC drops our
-/// accel under a held paddle (ACCMode 0) while the car brakes on regen
-/// (carState.paddlePause). The controller runs as off then, like a gas
-/// override: longControlState off also resets the planner, so on release
-/// the plan restarts from the real speed instead of a stale target (IONIQ 9
-/// 11-16: vTarget 2 m/s above vEgo, a +1.53 m/s2 surge).
-/// Off also until the first plan: a controlsd that restarts while the cruise drives would
-/// read a target speed of 0 and brake with all it has.
-pub fn active(long_active: bool, input: &Inputs) -> bool {
-    long_active && !input.car.paddle_pause && input.long_time != 0
-}
 
 /// carrot-wip bb2e1232b. On re-entry the reset plan can still contain the
 /// driver's positive aEgo: never add propulsion toward a close, slowing lead
@@ -386,12 +390,18 @@ mod tests {
     }
 
     #[test]
-    fn a_restarted_controller_waits_for_the_first_plan() {
-        let mut input = Inputs::default();
-        input.car.speed = 30.;
-        assert!(!active(true, &input));
-        input.long_time = 1;
-        assert!(active(true, &input));
+    fn a_restarted_controller_waits_for_the_first_plan_and_the_first_speed() {
+        let car_first = [(true, 0, false), (true, 1, true)];
+        let plan_first = [(false, 1, false), (true, 1, true)];
+        for order in [car_first, plan_first] {
+            let mut loc = Longitudinal::new(&hyundai(), &mut NoParams).unwrap();
+            // Later gaps change nothing.
+            for (can_valid, long_time, on) in order.into_iter().chain([(false, 1, true)]) {
+                let mut input = Inputs::default();
+                (input.car.can_valid, input.long_time) = (can_valid, long_time);
+                assert_eq!(loc.active(true, &input), on);
+            }
+        }
     }
 
     #[test]
@@ -402,10 +412,10 @@ mod tests {
         input.car.speed = 20.;
         input.longitudinal.speed = 22.;
         input.longitudinal.acceleration = 0.5;
-        input.long_time = 1;
+        (input.car.can_valid, input.long_time) = (true, 1);
         // One controlsd frame with CC.longActive set.
         let mut frame = |loc: &mut Longitudinal, input: &Inputs| {
-            let on = active(true, input);
+            let on = loc.active(true, input);
             if !on {
                 loc.reset();
             }
@@ -420,7 +430,7 @@ mod tests {
         input.car.paddle_pause = false;
         assert!(frame(&mut loc, &input) > 0.);
         assert_eq!(loc.state, State::Pid);
-        assert!(!active(false, &input), "never on without longActive");
+        assert!(!loc.active(false, &input), "never on without longActive");
     }
 
     fn near_lead(speed: f64, target: f64, closing: f64) -> Inputs {
