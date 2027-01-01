@@ -321,6 +321,33 @@ fn route_times_use_mixed_sources_and_keep_equal_mtimes_downloadable() {
     );
     let ends = [segments[0].clone(), segments[4].clone()];
     assert_eq!(catalog.route_time_bounds(&ends).unwrap(), (0, 0));
+
+    // loggerd's note, also one that arrives after the first look, goes before the file times.
+    let note = |value: String| {
+        rustix::fs::setxattr(
+            &first,
+            "user.carrot.clock",
+            value.as_bytes(),
+            rustix::fs::XattrFlags::empty(),
+        )
+        .unwrap();
+    };
+    let (start, end) = (epoch("2027-01-01T08:00:00"), epoch("2027-01-01T08:01:00"));
+    note(format!("{start} {end}"));
+    let noted = catalog
+        .segment_times(&segments[1..2], &Value::Null)
+        .unwrap();
+    assert_eq!((noted[0].1, noted[0].2), (start, end));
+    assert_eq!(
+        catalog.route_time_bounds(&segments[1..2]).unwrap(),
+        (start, end)
+    );
+    // A note that makes no sense is ignored.
+    note(format!("{end} {start}"));
+    assert_eq!(
+        catalog.route_time_bounds(&segments[1..2]).unwrap(),
+        (at(21), at(22))
+    );
 }
 
 #[tokio::test]

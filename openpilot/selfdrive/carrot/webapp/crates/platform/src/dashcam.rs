@@ -154,11 +154,13 @@ impl Catalog {
             items.push(Segment {
                 segment: name.segment.clone(),
                 index: name.index,
-                start: if contiguous {
-                    previous_end
-                } else {
-                    info.end.saturating_sub(SEGMENT_SECONDS)
-                },
+                start: info.start.unwrap_or_else(|| {
+                    if contiguous {
+                        previous_end
+                    } else {
+                        info.end.saturating_sub(SEGMENT_SECONDS)
+                    }
+                }),
                 end: info.end,
                 video: info.video,
             });
@@ -229,8 +231,35 @@ fn source_time(dir: &Directory, name: &str) -> Option<u64> {
 
 #[derive(Default)]
 struct Info {
+    start: Option<u64>,
     end: u64,
     video: bool,
+}
+
+// Directory metadata from loggerd is optional. Never follow a path outside
+// the pinned segment, and never turn an empty folder into a recording.
+fn corrected(dir: &Directory, mut info: Info) -> Info {
+    if info.end == 0 {
+        return info;
+    }
+    let mut buf = [0u8; 21];
+    if rustix::fs::fgetxattr(&dir.0, "user.carrot.clock", &mut buf[..]) != Ok(buf.len())
+        || buf[10] != b' '
+        || !buf[..10].iter().chain(&buf[11..]).all(u8::is_ascii_digit)
+    {
+        return info;
+    }
+    let epoch = |digits: &[u8]| {
+        digits
+            .iter()
+            .fold(0u64, |acc, b| acc * 10 + u64::from(b - b'0'))
+    };
+    let (start, end) = (epoch(&buf[..10]), epoch(&buf[11..]));
+    if start >= 1_704_067_200 && end < 2_051_222_400 && start < end && end - start <= 86400 {
+        info.start = Some(start);
+        info.end = end;
+    }
+    info
 }
 
 fn inspect(view: &View<'_>, name: &Name) -> Info {
@@ -244,7 +273,7 @@ fn inspect(view: &View<'_>, name: &Name) -> Info {
             info.video = !view.writers.active(&dir);
             if end > 0 {
                 info.end = end;
-                return info;
+                return corrected(&dir, info);
             }
         }
     }
@@ -254,7 +283,7 @@ fn inspect(view: &View<'_>, name: &Name) -> Info {
         .filter_map(|name| source_time(&dir, name))
         .find(|&end| end > 0)
         .unwrap_or(0);
-    info
+    corrected(&dir, info)
 }
 
 fn route_info(view: &View<'_>, route: &str, names: &[Name]) -> Route {
@@ -263,13 +292,14 @@ fn route_info(view: &View<'_>, route: &str, names: &[Name]) -> Route {
     let first = sources.next().unwrap();
     let last = sources.next_back();
     let tail = last.as_ref().unwrap_or(&first);
-    let first_end = if first.end > 0 {
-        first.end
+    let first_timed = if first.end > 0 {
+        (first.start, first.end)
     } else {
         sources
             .find(|info| info.end > 0)
-            .map_or(tail.end, |info| info.end)
+            .map_or((tail.start, tail.end), |info| (info.start, info.end))
     };
+    let (first_start, first_end) = first_timed;
     let end = if tail.end > 0 {
         tail.end
     } else {
@@ -289,7 +319,7 @@ fn route_info(view: &View<'_>, route: &str, names: &[Name]) -> Route {
     Route {
         route: route.to_owned(),
         count: names.len(),
-        start: first_end.saturating_sub(SEGMENT_SECONDS),
+        start: first_start.unwrap_or_else(|| first_end.saturating_sub(SEGMENT_SECONDS)),
         // A copied or re-encoded first file can be newer than the tail.
         end: end.max(first_end),
         cover: cover.segment.clone(),

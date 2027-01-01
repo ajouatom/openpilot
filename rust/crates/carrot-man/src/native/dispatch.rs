@@ -23,9 +23,16 @@ pub fn status(
             index
         };
     }
-    if owner.serv.command.index % 60 == 0 && std::path::Path::new("/TICI").is_file() {
-        if let Some((epoch, timezone)) = status.epoch {
-            super::time_set::set_time(epoch.map_err(Error::Contract)?, &timezone, params)?;
+    if std::path::Path::new("/TICI").is_file() {
+        let periodic = owner.serv.command.index % 60 == 0;
+        if let Some(zone) = status.timezone {
+            if periodic || owner.serv.command.timezone.as_deref() != Some(zone.as_str()) {
+                super::time_set::set_timezone(&zone, params)?;
+                owner.serv.command.timezone = Some(zone);
+            }
+        }
+        if let (true, Some(epoch)) = (periodic, status.epoch) {
+            super::time_set::set_time(epoch.map_err(Error::Contract)?)?;
         }
     }
     if let Some((command, argument, command_text, argument_text, command_hashable)) = status.command

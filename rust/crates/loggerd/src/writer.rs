@@ -187,31 +187,75 @@ fn optional(key: &str, result: Result<(), openpilot_params::Error>) {
     }
 }
 
-pub fn route_name(params: &Params) -> Result<String, Error> {
-    identifier(params, "RouteCount")
+/// A settings restore or a lost Params store can put the saved counter behind the
+/// recordings. Numbers are names: a reused one sorts, and is deleted, as old.
+fn next_route_count(root: &Path, mut count: u32) -> u32 {
+    let entries = match fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(error) => {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                diagnostics::emit(
+                    log_site!(),
+                    Level::Warning,
+                    format!("Could not scan route numbers: {error}"),
+                );
+            }
+            return count;
+        }
+    };
+    for entry in entries.flatten() {
+        // file_type does not follow a link.
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        if let Some(route) = entry.file_name().to_str().and_then(route_number) {
+            if route >= count {
+                count = route.saturating_add(1);
+            }
+        }
+    }
+    count
 }
 
-pub fn identifier(params: &Params, key: &str) -> Result<String, Error> {
-    let count = match params.get(key) {
+/// The number of `xxxxxxxx--xxxxxxxxxx--segment`.
+fn route_number(name: &str) -> Option<u32> {
+    let mut parts = name.split("--");
+    let (route, suffix, segment) = (parts.next()?, parts.next()?, parts.next()?);
+    let hex =
+        |text: &str, length| text.len() == length && text.bytes().all(|b| b.is_ascii_hexdigit());
+    let valid = parts.next().is_none()
+        && hex(route, 8)
+        && hex(suffix, 10)
+        && segment.bytes().all(|b| b.is_ascii_digit())
+        && segment.parse::<u32>().is_ok();
+    valid.then(|| u32::from_str_radix(route, 16).ok()).flatten()
+}
+
+pub fn route_name(params: &Params, root: &Path) -> Result<String, Error> {
+    let key = "RouteCount";
+    let value = match params.get(key) {
         Ok(value) => value.unwrap_or_default(),
         Err(openpilot_params::Error::Io(_)) => Vec::new(),
         Err(error) => return Err(error.into()),
     };
-    let value = String::from_utf8_lossy(&count);
-    let value = value.trim_start_matches(|character: char| character.is_ascii_whitespace());
-    let negative = value.starts_with('-');
-    let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
-    let digits: String = digits.chars().take_while(char::is_ascii_digit).collect();
-    let magnitude = digits.parse::<u64>().unwrap_or(0);
-    let counter = if negative {
-        magnitude.wrapping_neg()
-    } else {
-        magnitude
+    let saved = std::str::from_utf8(&value)
+        .ok()
+        .filter(|text| text.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|text| text.parse::<u32>().ok())
+        .unwrap_or(0);
+    let counter = next_route_count(root, saved);
+    if counter != saved {
+        diagnostics::emit(
+            log_site!(),
+            Level::Warning,
+            format!("Recovering RouteCount from {saved} to {counter}"),
+        );
     }
-    .to_le_bytes();
-    let counter = u32::from_le_bytes([counter[0], counter[1], counter[2], counter[3]]);
-    // logger_get_identifier ignores Params::put's I/O return code.
-    let _ = params.put(key, counter.wrapping_add(1).to_string().as_bytes());
+    // A counter that cannot be saved does not stop the recording; the next start scans again.
+    optional(
+        key,
+        params.put(key, counter.saturating_add(1).to_string().as_bytes()),
+    );
     let mut random = [0_u8; 5];
     getrandom::fill(&mut random)?;
     let suffix: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
@@ -221,6 +265,38 @@ pub fn identifier(params: &Params, key: &str) -> Result<String, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_route_comes_after_every_recorded_one() {
+        let root = tempfile::tempdir().unwrap();
+        let log = root.path().join("realdata");
+        let params = Params::open(&root.path().join("params"), "d").unwrap();
+        let number = |saved: &str| {
+            params.put("RouteCount", saved.as_bytes()).unwrap();
+            let name = route_name(&params, &log).unwrap();
+            let next = params.get("RouteCount").unwrap().unwrap();
+            (name[..8].to_owned(), String::from_utf8(next).unwrap())
+        };
+        // No recordings yet, and a value that is not a number.
+        assert_eq!(number("7"), ("00000007".into(), "8".into()));
+        assert_eq!(number("7x"), ("00000000".into(), "1".into()));
+        for name in [
+            // A route without its first segment counts too.
+            "000001a3--c20ba54385--4",
+            "00000002--c20ba54385--0",
+            // None of these are recordings.
+            "00000900--c20ba54385",
+            "00000900--c20ba5438--0",
+            "00000900--c20ba54385--x",
+            "boot",
+        ] {
+            fs::create_dir_all(log.join(name)).unwrap();
+        }
+        fs::write(log.join("00000900--c20ba54385--0"), b"a file").unwrap();
+        std::os::unix::fs::symlink(&log, log.join("00000901--c20ba54385--0")).unwrap();
+        assert_eq!(number("3"), ("000001a4".into(), "421".into()));
+        assert_eq!(number("500"), ("000001f4".into(), "501".into()));
+    }
 
     #[test]
     fn the_recording_goes_on_without_the_route_name_or_the_bookmark_list() {

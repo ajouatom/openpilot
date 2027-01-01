@@ -12,6 +12,7 @@ use openpilot_messaging::{runtime::SubMaster, state::Options};
 use std::{
     fs,
     io::Write,
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
@@ -166,6 +167,8 @@ pub struct Storage {
     directory: PathBuf,
     boot_uid: String,
     index: u64,
+    /// With comma Connect on, Athena owns the upload queue and nothing is deleted.
+    pub comma_connect: bool,
 }
 impl Storage {
     pub fn new(directory: PathBuf) -> Self {
@@ -173,17 +176,16 @@ impl Storage {
             directory,
             boot_uid: uuid::Uuid::new_v4().to_string()[..8].into(),
             index: 0,
+            // common/api.py comma_connect_enabled, as openpilot-registration reads it.
+            comma_connect: std::env::var("COMMA_CONNECT_ENABLED").is_ok_and(|value| value == "1"),
         }
     }
     pub fn publish(&mut self, output: &[u32]) -> Result<Publication, Error> {
-        let count = fs::read_dir(&self.directory)?
-            .collect::<Result<Vec<_>, _>>()?
-            .len();
-        if count >= FILE_LIMIT {
-            return Ok(Publication::Full);
-        }
         if output.is_empty() {
             return Ok(Publication::Empty);
+        }
+        if !self.make_space()? {
+            return Ok(Publication::Full);
         }
         let destination = self
             .directory
@@ -212,5 +214,87 @@ impl Storage {
         fs::rename(path, &destination)?;
         self.index += 1;
         Ok(Publication::Written(destination))
+    }
+
+    fn entries(&self) -> std::io::Result<Vec<fs::DirEntry>> {
+        fs::read_dir(&self.directory)?.collect()
+    }
+
+    /// carrot-wip statsd.py `_make_stats_space`: nobody uploads the files with comma Connect off,
+    /// so the oldest 1 % go, which also spares a scan of all of them on every flush.
+    fn make_space(&self) -> std::io::Result<bool> {
+        let entries = self.entries()?;
+        if entries.len() < FILE_LIMIT {
+            return Ok(true);
+        }
+        if self.comma_connect || self.directory.is_symlink() {
+            return Ok(false);
+        }
+        // Only completed <boot_uid>_<index> files; temporary and unrelated entries stay.
+        let mut candidates: Vec<_> = entries
+            .iter()
+            .filter(|entry| entry.file_name().to_str().is_some_and(completed))
+            .filter_map(|entry| {
+                // Neither call follows a link.
+                let metadata = entry.metadata().ok()?;
+                (metadata.is_file() && metadata.nlink() == 1)
+                    .then(|| ((metadata.mtime(), metadata.mtime_nsec()), entry.path()))
+            })
+            .collect();
+        candidates.sort();
+        let mut removed = 0;
+        for (_, path) in candidates {
+            if removed >= FILE_LIMIT / 100 {
+                break;
+            }
+            if fs::remove_file(path).is_ok() {
+                removed += 1;
+            }
+        }
+        Ok(self.entries()?.len() < FILE_LIMIT)
+    }
+}
+
+fn completed(name: &str) -> bool {
+    name.split_once('_').is_some_and(|(boot, index)| {
+        boot.len() == 8
+            && boot.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            && !index.is_empty()
+            && index.bytes().all(|b| b.is_ascii_digit())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_full_directory_loses_only_its_oldest_completed_files() {
+        let root = tempfile::tempdir().unwrap();
+        let file = |name: &str, age: u64| {
+            fs::File::create(root.path().join(name))
+                .unwrap()
+                .set_modified(std::time::SystemTime::now() - Duration::from_secs(age))
+                .unwrap();
+        };
+        // Older than everything, but not completed statistics.
+        file("tmpabc", 100_000);
+        std::os::unix::fs::symlink("tmpabc", root.path().join("0000000a_1")).unwrap();
+        for index in 0..FILE_LIMIT - 2 {
+            file(&format!("0123abcd_{index}"), 20_000 - index as u64);
+        }
+        let mut storage = Storage::new(root.path().into());
+        storage.comma_connect = true;
+        assert_eq!(storage.publish(&[97]).unwrap(), Publication::Full);
+        storage.comma_connect = false;
+        assert_eq!(storage.publish(&[]).unwrap(), Publication::Empty);
+        assert!(matches!(
+            storage.publish(&[97]).unwrap(),
+            Publication::Written(_)
+        ));
+        let left = |name: &str| root.path().join(name).symlink_metadata().is_ok();
+        assert!(!left("0123abcd_0") && !left("0123abcd_99") && left("0123abcd_100"));
+        assert!(left("tmpabc") && left("0000000a_1"));
+        assert_eq!(storage.entries().unwrap().len(), FILE_LIMIT - 99);
     }
 }

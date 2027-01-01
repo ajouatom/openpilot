@@ -3,6 +3,7 @@ pub mod fps;
 pub mod options;
 mod overlay;
 pub mod profile;
+mod raw_video;
 pub mod recording;
 use crate::{geometry::MouseEvent, number, renderer::Renderer, Error};
 pub use options::Options;
@@ -52,6 +53,7 @@ impl Diagnostics {
                     bitrate: options.record_bitrate.clone(),
                     preset: "veryfast",
                     capacity: 60,
+                    timed: false,
                 },
                 &options.record_output,
             )?)
@@ -136,6 +138,7 @@ impl Diagnostics {
                 bitrate: String::new(),
                 preset: "ultrafast",
                 capacity: 8,
+                timed: true,
             },
             &path,
         )?);

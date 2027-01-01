@@ -1,3 +1,4 @@
+use super::raw_video;
 use crate::Error;
 use std::{
     io::Write,
@@ -22,6 +23,9 @@ pub struct Encoding {
     pub bitrate: String,
     pub preset: &'static str,
     pub capacity: usize,
+    /// Every picture carries the time it was drawn. A slow screen or a busy
+    /// encoder skips pictures, and at a fixed rate the rest would play too fast.
+    pub timed: bool,
 }
 impl Encoding {
     pub fn arguments(&self, output: &Path) -> Result<Vec<String>, Error> {
@@ -34,31 +38,41 @@ impl Encoding {
             .map_err(|_| Error::Contract("invalid fps"))?
             .checked_mul(self.speed)
             .ok_or(Error::Contract("recording fps overflow"))?;
-        let mut args = vec![
-            "-v".into(),
-            "warning".into(),
-            "-nostats".into(),
-            "-f".into(),
-            "rawvideo".into(),
-            "-pix_fmt".into(),
-            "rgba".into(),
-            "-s".into(),
-            format!("{}x{}", self.width, self.height),
-            "-r".into(),
-            capture_rate(f64::from(self.fps) / self.capture_every.max(1) as f64),
+        let mut args = vec!["-v".into(), "warning".into(), "-nostats".into()];
+        if self.timed {
+            args.extend(["-f".into(), "matroska".into()]);
+        } else {
+            args.extend([
+                "-f".into(),
+                "rawvideo".into(),
+                "-pix_fmt".into(),
+                "rgba".into(),
+                "-s".into(),
+                format!("{}x{}", self.width, self.height),
+                "-r".into(),
+                capture_rate(f64::from(self.fps) / self.capture_every.max(1) as f64),
+            ]);
+        }
+        args.extend([
             "-i".into(),
             "pipe:0".into(),
             "-vf".into(),
             "vflip,format=yuv420p".into(),
-            "-r".into(),
-            output_fps.to_string(),
+        ]);
+        if self.timed {
+            // Never encode a picture again to fill a pause.
+            args.extend(["-vsync".into(), "vfr".into(), "-g".into(), "50".into()]);
+        } else {
+            args.extend(["-r".into(), output_fps.to_string()]);
+        }
+        args.extend([
             "-c:v".into(),
             "libx264".into(),
             "-preset".into(),
             self.preset.into(),
             "-crf".into(),
             self.quality.to_string(),
-        ];
+        ]);
         if !self.bitrate.is_empty() {
             for key in ["-b:v", "-maxrate", "-bufsize"] {
                 args.push(key.into());
@@ -110,11 +124,13 @@ fn capture_rate(value: f64) -> String {
 }
 pub struct Recorder {
     child: Child,
-    sender: Option<SyncSender<Vec<u8>>>,
+    sender: Option<SyncSender<(Vec<u8>, Vec<u8>)>>,
     done: mpsc::Receiver<Result<(), std::io::Error>>,
     worker: Option<JoinHandle<()>>,
     stop: Arc<AtomicBool>,
     expected_bytes: usize,
+    timed: bool,
+    first: Option<Instant>,
     pending: Arc<AtomicUsize>,
     capacity: usize,
     pub output: PathBuf,
@@ -135,7 +151,18 @@ impl Recorder {
             .stdin
             .take()
             .ok_or(Error::Contract("ffmpeg stdin missing"))?;
-        let (sender, receiver) = mpsc::sync_channel::<Vec<u8>>(encoding.capacity);
+        let start = if encoding.timed {
+            let dimension = |value: i32| {
+                u32::try_from(value).map_err(|_| Error::Contract("invalid recording dimension"))
+            };
+            raw_video::header(dimension(encoding.width)?, dimension(encoding.height)?, {
+                let fps = u64::from(dimension(encoding.fps)?);
+                (1_000_000_000 + fps / 2) / fps.max(1)
+            })
+        } else {
+            Vec::new()
+        };
+        let (sender, receiver) = mpsc::sync_channel::<(Vec<u8>, Vec<u8>)>(encoding.capacity);
         let (done_sender, done) = mpsc::sync_channel(1);
         let stop = Arc::new(AtomicBool::new(false));
         let worker_stop = stop.clone();
@@ -145,10 +172,12 @@ impl Recorder {
             .name("ui-ffmpeg".into())
             .spawn(move || {
                 let result = (|| {
+                    input.write_all(&start)?;
                     loop {
                         match receiver.recv_timeout(Duration::from_secs(1)) {
-                            Ok(bytes) => {
+                            Ok((prefix, bytes)) => {
                                 worker_pending.fetch_sub(1, Ordering::Relaxed);
+                                input.write_all(&prefix)?;
                                 input.write_all(&bytes)?;
                             }
                             Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -194,6 +223,8 @@ impl Recorder {
             worker: Some(worker),
             stop,
             expected_bytes,
+            timed: encoding.timed,
+            first: None,
             pending,
             capacity: encoding.capacity,
             output: output.into(),
@@ -208,12 +239,20 @@ impl Recorder {
         if bytes.len() != self.expected_bytes {
             return Err(Error::Contract("recording frame byte length mismatch"));
         }
+        let prefix = if self.timed {
+            let first = *self.first.get_or_insert_with(Instant::now);
+            let elapsed = u64::try_from(first.elapsed().as_millis())
+                .map_err(|_| Error::Contract("recording time overflow"))?;
+            raw_video::picture(elapsed, bytes.len())
+        } else {
+            Vec::new()
+        };
         let sender = self
             .sender
             .as_ref()
             .ok_or(Error::Contract("recording already closed"))?;
         self.pending.fetch_add(1, Ordering::Relaxed);
-        match sender.try_send(bytes) {
+        match sender.try_send((prefix, bytes)) {
             Ok(()) => self.accepted = self.accepted.saturating_add(1),
             Err(TrySendError::Full(_)) => {
                 self.pending.fetch_sub(1, Ordering::Relaxed);
@@ -272,5 +311,51 @@ impl Drop for Recorder {
         if let Err(error) = self.close() {
             eprintln!("UI recording close: {error}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_paused_screen_keeps_its_real_duration() {
+        let encoding = Encoding {
+            width: 64,
+            height: 48,
+            fps: 20,
+            capture_every: 3,
+            speed: 1,
+            quality: 23,
+            bitrate: String::new(),
+            preset: "ultrafast",
+            capacity: 8,
+            timed: true,
+        };
+        if Command::new("ffprobe").arg("-version").output().is_err() {
+            return;
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let output = directory.path().join("screen.mp4");
+        let mut recorder = Recorder::start(&encoding, &output).unwrap();
+        for pause in [0, 100, 700] {
+            std::thread::sleep(Duration::from_millis(pause));
+            recorder.submit(vec![128; 64 * 48 * 4]).unwrap();
+        }
+        recorder.close().unwrap();
+        let probe = Command::new("ffprobe")
+            .args(["-v", "error", "-select_streams", "v", "-show_entries"])
+            .args(["packet=pts_time", "-of", "csv=p=0"])
+            .arg(&output)
+            .output()
+            .unwrap();
+        let text = String::from_utf8(probe.stdout).unwrap();
+        let times: Vec<f64> = text
+            .split_whitespace()
+            .map(|line| line.trim_end_matches(',').parse().unwrap())
+            .collect();
+        assert_eq!(times.len(), 3, "{text}");
+        assert!((0.75..1.2).contains(&(times[2] - times[0])), "{text}");
+        assert!((0.08..0.3).contains(&(times[1] - times[0])), "{text}");
     }
 }

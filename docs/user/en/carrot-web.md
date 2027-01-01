@@ -210,6 +210,8 @@ Below Settings on the Tools page, check free space and usage by drive logs, vide
 
 ### Settings backup and restore
 
+Both versions of Carrot Web omit the next route number, total onroad and offroad time, and the route count and onroad time recorded at the last update. Restoring an older file or QR code skips these five values. Existing route numbers and dates stay unchanged.
+
 The page provides file backup/restore, QR backup/restore, setting-value copy, and a full value view. Compare current and backup values before restoring. A backup from another vehicle or an older branch can have different meaning or recommended ranges even when parameter names match.
 
 ### System command field

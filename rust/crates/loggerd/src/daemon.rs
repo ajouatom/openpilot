@@ -3,6 +3,7 @@ use crate::{
     encoder::{Encoder, Stream},
     metadata::Environment,
     rotation::Rotation,
+    route_clock::RouteClock,
     writer::{route_name, Logger},
     Error,
 };
@@ -81,12 +82,17 @@ pub fn run(environment: Environment) -> Result<(), Error> {
         })
         .collect();
     let mut subscribers = MultiSubscriber::queued_for_runtime(&specifications)?;
-    let route = route_name(&params)?;
+    let route = route_name(&params, &environment.log_root)?;
     let mut logger = Logger::new(&environment.log_root, route, environment.init_data()?);
     let mut rotation = Rotation {
         test_mode: std::env::var_os("LOGGERD_TEST").is_some(),
         ..Rotation::default()
     };
+    let mut route_clock = RouteClock::default();
+    let wall = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |time| u64::try_from(time.as_nanos()).unwrap_or(0));
+    route_clock.start(clock::now()?, wall);
     rotate(&mut logger, &mut rotation)?;
     logger.announce(&params);
     let mut message_count = 0_u64;
@@ -98,12 +104,21 @@ pub fn run(environment: Environment) -> Result<(), Error> {
     // second, 21 % of a core on a comma 3X; see msgq's poll_not_before).
     const BATCH: Duration = Duration::from_millis(10);
     let mut last_poll = std::time::Instant::now();
-    while signal.load(Ordering::Relaxed) == 0 {
+    let power = usize::try_from(rustix::process::Signal::POWER.as_raw())?;
+    loop {
+        // On a normal stop, drain the last partial batch once, without waiting for new
+        // messages. A power failure closes at once.
+        let finishing = signal.load(Ordering::Relaxed) != 0;
+        let stops = || stops(signal.load(Ordering::Relaxed), power, finishing);
+        if stops() {
+            break;
+        }
+        let timeout = if finishing { 0 } else { 1000 };
         let ready =
-            subscribers.poll_ready_not_before(Duration::from_millis(1000), last_poll + BATCH)?;
+            subscribers.poll_ready_not_before(Duration::from_millis(timeout), last_poll + BATCH)?;
         last_poll = std::time::Instant::now();
         for index in ready {
-            if signal.load(Ordering::Relaxed) != 0 {
+            if stops() {
                 break;
             }
             let name = states
@@ -115,7 +130,7 @@ pub fn run(environment: Environment) -> Result<(), Error> {
                 logger.preserve(&params)?;
             }
             for count in 0..200 {
-                if signal.load(Ordering::Relaxed) != 0 {
+                if stops() {
                     break;
                 }
                 // Encoder packets can be retained across rotation; give those
@@ -133,6 +148,9 @@ pub fn run(environment: Environment) -> Result<(), Error> {
                     if let Some(encoder) = &mut states[driver].encoder {
                         encoder.observe_car_state(bytes)?;
                     }
+                }
+                if name == "clocks" {
+                    sample_clock(&mut route_clock, bytes);
                 }
                 if name == "rawAudioData" && record_audio {
                     let message = capnp::serialize::read_message_from_flat_slice(
@@ -188,6 +206,7 @@ pub fn run(environment: Environment) -> Result<(), Error> {
                     diagnostics::emit(log_site!(), Level::Error, reason.into());
                 }
                 if rotation.due(now, logger.part) {
+                    route_clock.close_segment(logger.path()?, clock::now()?);
                     rotate(&mut logger, &mut rotation)?;
                     for state in &mut states {
                         if let Some(encoder) = &mut state.encoder {
@@ -219,6 +238,9 @@ pub fn run(environment: Environment) -> Result<(), Error> {
                 }
             }
         }
+        if finishing {
+            break;
+        }
     }
     let signal = i32::try_from(signal.load(Ordering::Relaxed))?;
     diagnostics::emit(log_site!(), Level::Warning, "closing logger".into());
@@ -227,6 +249,7 @@ pub fn run(environment: Environment) -> Result<(), Error> {
         rustix::fs::sync();
         diagnostics::emit(log_site!(), Level::Error, "sync done".into());
     }
+    route_clock.close_segment(logger.path()?, clock::now()?);
     logger.close(signal, clock::now()?)?;
     for state in &mut states {
         if let Some(encoder) = &mut state.encoder {
@@ -234,6 +257,30 @@ pub fn run(environment: Environment) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+/// Whether to leave the read loop now: a signal, unless this pass is the last drain after a normal one.
+fn stops(signal: usize, power: usize, finishing: bool) -> bool {
+    signal == power || (signal != 0 && !finishing)
+}
+
+/// An unreadable message only costs the corrected time.
+fn sample_clock(route_clock: &mut RouteClock, mut bytes: &[u8]) {
+    let Ok(message) =
+        capnp::serialize::read_message_from_flat_slice(&mut bytes, Default::default())
+    else {
+        return;
+    };
+    let Ok(event) = message.get_root::<event::Reader>() else {
+        return;
+    };
+    if let Ok(event::Clocks(Ok(clocks))) = event.which() {
+        route_clock.sample(
+            event.get_log_mono_time(),
+            clocks.get_wall_time_nanos(),
+            event.get_valid(),
+        );
+    }
 }
 
 fn rotate(logger: &mut Logger, rotation: &mut Rotation) -> Result<(), Error> {
@@ -266,6 +313,15 @@ fn rotate_with_clock(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_normal_stop_allows_one_last_drain_and_a_power_failure_none() {
+        let (term, power) = (15, 30);
+        assert!(!stops(0, power, false));
+        assert!(stops(term, power, false));
+        assert!(!stops(term, power, true));
+        assert!(stops(power, power, false) && stops(power, power, true));
+    }
 
     #[test]
     fn starts_rotation_timeout_after_opening_and_writing_the_new_segment() {
