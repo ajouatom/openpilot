@@ -22,7 +22,12 @@ pub(crate) fn checksum(
         // Preserve the current source TypeError; fixing the vehicle CRC is a separate issue.
         return Err(Error::InheritedMlbChecksum);
     }
-    let counter = usize::from(*data.get(1).ok_or(Error::Checksum)? & 15);
+    // Without a counter byte no 8-bit checksum matches: drop the frame, where
+    // Python raises and card ends.
+    let Some(second) = data.get(1) else {
+        return Ok(u16::MAX);
+    };
+    let counter = usize::from(second & 15);
     if kind == Kind::VolkswagenGen2 {
         if let Some((length, constants)) =
             constants::GEN2

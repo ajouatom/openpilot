@@ -34,8 +34,9 @@ const DRIVING: [(u32, u8, &str); 8] = [
     (0x520, 0, "0000000000030000"),
     (0x397, 2, "0000000000e10000"),
 ];
-const RELEASED: [(u32, u8, &str); 2] = [
+const RELEASED: [(u32, u8, &str); 3] = [
     (0x12b, 0, "c912000000000000"), // SET released
+    (0x12b, 0, "c9"),               // cut short: Python's card would end here
     (0x3be, 0, "0000001000000000"), // brake pedal
 ];
 
