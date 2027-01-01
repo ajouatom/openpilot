@@ -557,3 +557,36 @@ def test_usb_temperature_color_requires_a_current_device_sample():
     flags["deviceState"] = False
     assert not source._with_live_hud_state(state).cpu_temp_current
     flags["deviceState"] = True
+
+
+def test_usb_guidance_follows_selected_carrot_maneuver_and_clears(monkeypatch):
+  source = object.__new__(OpenpilotLiveSource)
+  source._energy_gauge_label = "fuel"
+  source._carrot_navi_media = None
+  source._current_carrot_navi = lambda now: None
+  man = SimpleNamespace(xTurnInfo=2, xDistToTurn=320, remote="192.0.2.1", activeCarrot=2)
+  source._service_data = {"carrotMan": man}.get
+  sm = source.sm = SimpleNamespace(alive={"carrotMan": True}, valid={"carrotMan": True},
+                                  recv_time={"carrotMan": 10.0}, logMonoTime={"carrotMan": 10_000_000_000})
+  monkeypatch.setattr(cluster_live, "time", SimpleNamespace(monotonic=lambda: 10.5))
+
+  def guide():
+    return source._with_live_hud_state(standby_state()).turn_guide
+
+  assert guide() == (2, 320)
+  man.remote, man.vehicleNaviAtcActive, man.activeCarrot = "", True, 0
+  man.xDistToTurn = 1400
+  for turn in range(1, 9):
+    man.xTurnInfo = turn
+    assert guide() == (turn, 1400)
+  for turn, distance in ((-1, 320), (0, 320), (99, 320), (1, 0), (2, -1)):
+    man.xTurnInfo, man.xDistToTurn = turn, distance
+    assert guide() is None
+  man.xTurnInfo, man.xDistToTurn = 1, 90
+  for field, bad in ((sm.alive, False), (sm.valid, False), (sm.recv_time, 9.5),
+                     (sm.recv_time, 11.0), (sm.logMonoTime, 9_000_000_000)):
+    old = field["carrotMan"]
+    field["carrotMan"] = bad
+    assert guide() is None
+    field["carrotMan"] = old
+    assert guide() == (1, 90)
