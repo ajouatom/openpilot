@@ -621,6 +621,16 @@ fn a_lane_change_that_goes_nowhere_says_why_and_asks_for_no_push() {
 
 /// The selected alert `frames` after the last message of `silent`.
 fn stopped(silent: &str, frames: u32, enabled: bool, lat_active: bool) -> crate::alerts::Alert {
+    stopped_in(silent, frames, enabled, lat_active, |_, _| {})
+}
+
+fn stopped_in(
+    silent: &str,
+    frames: u32,
+    enabled: bool,
+    lat_active: bool,
+    scene: impl FnOnce(&mut Controller, car_state::Builder<'_>),
+) -> crate::alerts::Alert {
     let mut names = super::super::BASE_TOPICS.to_vec();
     names.push("roadCameraState");
     let others: Vec<_> = names
@@ -656,7 +666,10 @@ fn stopped(silent: &str, frames: u32, enabled: bool, lat_active: bool) -> crate:
         state.update(1. + 0.01 * f64::from(i), &[]).unwrap();
     }
     let mut car = capnp::message::Builder::new_default();
-    car.init_root::<car_state::Builder>().set_can_valid(true);
+    let mut cs = car.init_root::<car_state::Builder>();
+    cs.set_can_valid(true);
+    cs.set_lat_enabled(true);
+    scene(&mut c, cs);
     let cs = car.get_root_as_reader().unwrap();
     c.health_events(cs, &state, false, &mut effects).unwrap();
     c.update_alerts(cs, &state, &mut effects).unwrap();
@@ -691,6 +704,36 @@ fn steering_without_cruise_calls_the_driver_when_nothing_holds_the_wheel() {
         {
             let alert = stopped(silent, frames, enabled, lat_active);
             assert_eq!(alert.alert_type, "", "{silent}");
+        }
+    }
+}
+
+#[test]
+fn the_call_to_a_driver_whose_wheel_is_let_go_is_neither_hidden_nor_left_over() {
+    use openpilot_cereal::log_capnp::selfdrive_state::AlertStatus;
+    type Scene = fn(&mut Controller, car_state::Builder<'_>);
+    let scenes: [(Scene, &str); 5] = [
+        (
+            |_, mut cs| cs.set_can_valid(false),
+            "canError/immediateDisable",
+        ),
+        (
+            |_, mut cs| cs.set_can_timeout(true),
+            "canBusMissing/immediateDisable",
+        ),
+        // The driver has just ended a cruise that was in its soft disable.
+        (
+            |c, _| c.state_machine.soft_disable_timer = 250,
+            "commIssue/softDisable",
+        ),
+        (|_, mut cs| cs.set_standstill(true), ""),
+        (|_, mut cs| cs.set_lat_enabled(false), ""),
+    ];
+    for silent in ["carOutput", "carControl"] {
+        for (scene, kind) in scenes {
+            let alert = stopped_in(silent, 11, false, true, scene);
+            assert_eq!(alert.alert_type, kind, "{silent}");
+            assert!(kind.is_empty() || alert.alert_status == AlertStatus::Critical);
         }
     }
 }

@@ -150,7 +150,11 @@ impl Controller {
         // Steering without cruise: no soft disable speaks when the model stops, and
         // controlsd lets the wheel go 3 s from now (`RELEASE_S`). Without card or controlsd
         // nothing holds the wheel already. On 12-14 at 83 km/h card was gone for 1.9 s.
+        // `latActive` stays set when controlsd has died: over once the car stands or the driver
+        // has switched steering off. A CAN error has an immediate disable only and hides the rest.
         if !self.enabled
+            && cs.get_lat_enabled()
+            && !cs.get_standstill()
             && (Views { state })
                 .control()
                 .is_ok_and(|c| c.get_lat_active())
@@ -161,7 +165,7 @@ impl Controller {
                     .all_alive(&["carOutput", "carControl"])
                     .is_ok_and(|alive| !alive))
         {
-            types.push(EventType::SoftDisable);
+            types.extend([EventType::SoftDisable, EventType::ImmediateDisable]);
         }
         let mut alerts = self
             .events
@@ -175,7 +179,12 @@ impl Controller {
                             language: &self.language,
                             params: effects,
                             metric: self.is_metric,
-                            soft_disable_time: self.state_machine.soft_disable_timer,
+                            // What is left of a cruise's soft disable is no time for the driver.
+                            soft_disable_time: if self.enabled {
+                                self.state_machine.soft_disable_timer
+                            } else {
+                                0
+                            },
                             personality,
                             branch: &self.mode.branch,
                             replay: self.mode.replay,
