@@ -137,7 +137,6 @@ impl Monitor {
                             },
                             "hda_info_4a3",
                         ),
-                        ("NEW_MSG_4B4", "navi_position_4b4"),
                         (
                             if ev4 {
                                 "CANFD_NAVI_SEGMENT_099"
@@ -188,7 +187,13 @@ impl Monitor {
                             now,
                         )?;
                     }
+                    // carrot reads the position of an EV4 on 0x363.
                     if !ev4 {
+                        inputs.capture(
+                            (Channel::Pt, "NEW_MSG_4B4", "navi_position_4b4"),
+                            false,
+                            now,
+                        )?;
                         inputs.capture(
                             (Channel::Pt, "NEW_MSG_4B7", "navi_proshort_4b7"),
                             false,

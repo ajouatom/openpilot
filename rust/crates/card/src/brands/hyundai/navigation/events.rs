@@ -392,7 +392,8 @@ impl Navigation {
         }
         // joongyu01 (D4): VehicleNaviSectionAvgControl 0 holds the section cap through the
         // zone; at 1 a merge-ignored section is not controlled. Either way an ignored section
-        // decelerates only for a real upcoming camera at the warning speed.
+        // decelerates only for a real upcoming camera at the warning speed. An EV4 follows
+        // carrot: 0 is no section control at all.
         self.ev4_section.route_exit =
             self.ev4_route_exits_early(output.tbt.turn_info, output.tbt.distance);
         let section_ignored =
@@ -403,7 +404,7 @@ impl Navigation {
             .filter(|_| in_ev4_section)
             .map(|section| section.speed);
         let any_section = self.speed_zone_active || ev4_speed.is_some();
-        let section_held = any_section && !self.section_avg_control;
+        let section_held = any_section && !self.section_avg_control && !self.ev4;
         let section_suppressed = self.mode != 0 && any_section && section_ignored;
         if self.mode != 0 && ((any_section && !section_ignored) || section_held) {
             output.active = true;

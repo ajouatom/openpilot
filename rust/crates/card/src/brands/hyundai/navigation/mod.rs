@@ -109,7 +109,7 @@ pub struct Navigation {
     /// KIA_PV5: wrapped 0x364/0x093 with the 0x380 section status.
     pub wrapped: bool,
     /// KIA_EV4 (carrot 693efb885/e48fff204): wrapped 0x364/0x099/0x093;
-    /// position stays on 0x4B4.
+    /// its 0x363 position is not read.
     pub ev4: bool,
     pub total_distance: f64,
     pub speed_limit_distance: f64,

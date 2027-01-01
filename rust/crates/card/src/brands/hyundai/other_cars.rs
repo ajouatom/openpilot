@@ -771,6 +771,56 @@ mod ev4_navigation {
         );
     }
 
+    /// The user's rule that a section holds its limit with the setting off is not for an EV4.
+    #[test]
+    fn without_the_average_setting_there_is_no_section() {
+        let mut drive = Drive::new(false);
+        drive.0.hyundai.state.navigation.section_avg_control = false;
+        drive.at(5., 1000., vec![status(0, 90), raw(0x94, 0, SECTION_90)]);
+        assert_eq!(
+            drive.at(5.5, 3000., vec![status(0, 90)]),
+            (false, false, 0.)
+        );
+        assert!(drive.section().unwrap().entered);
+        let mut drive = Drive::new(false);
+        drive.0.hyundai.state.navigation.section_avg_control = false;
+        drive.at(5., 0., vec![status(0x10, 100)]);
+        let frames = vec![status(0x10, 100), raw(0x93, 0, PROFILE_100)];
+        assert_eq!(drive.at(5.4, 0., frames), (false, false, 0.));
+        assert!(drive.0.hyundai.state.navigation.speed_zone_active);
+    }
+
+    /// carrot reads 0x363 there; neither a spot warning nor 0x4B4 makes a section.
+    #[test]
+    fn a_spot_warning_with_0x4b4_or_0x4b8_is_no_section() {
+        let mut drive = Drive::new(false);
+        drive.0.hyundai.state.monitor.count = 122;
+        // POS_RANGE_AVG_SPEED 70
+        let position = || raw(0x4b4, 0, "0000c00800000000");
+        drive.at(5., 0., vec![position()]);
+        let zone = raw(0x4b8, 0, "b700000000000804");
+        for (time, mut frames) in [(5.1, vec![zone]), (5.2, vec![])] {
+            frames.extend([drive.hda(80., 2., 1.), position()]);
+            assert!(!drive.at(time, 10., frames).1);
+        }
+        assert!(!drive.0.hyundai.state.navigation.speed_zone_active);
+    }
+
+    #[test]
+    fn on_route_only_mode_another_path_drops_the_announced_section() {
+        let route = |path: u8| {
+            let mut frame = raw(0x99, 0, "0000000000000000000041050000000000000000ffffffff");
+            frame.data[9] = (path & 7) << 5;
+            frame
+        };
+        let mut drive = Drive::new(false);
+        drive.0.hyundai.state.navigation.mode = 3;
+        drive.at(5., 1000., vec![route(8), raw(0x94, 0, SECTION_90)]);
+        assert!(drive.section().is_some());
+        drive.at(5.5, 1100., vec![route(9)]);
+        assert_eq!(drive.section(), None);
+    }
+
     #[test]
     fn a_route_that_leaves_the_section_has_no_average() {
         for (display, distance, expected) in [

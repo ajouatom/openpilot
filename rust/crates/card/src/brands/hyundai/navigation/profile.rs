@@ -226,6 +226,10 @@ impl Navigation {
                     && (segment.route != 1 || (previous.0 == 1 && previous.1 != Some(segment.path)))
                 {
                     self.clear_route_filtered();
+                    if self.mode == 3 && segment.route == 1 {
+                        // Another path: the section announced on the old one is not ours.
+                        self.ev4_section.route_reset();
+                    }
                 }
             }
         }
