@@ -104,12 +104,21 @@ pub fn run(environment: Environment) -> Result<(), Error> {
     // second, 21 % of a core on a comma 3X; see msgq's poll_not_before).
     const BATCH: Duration = Duration::from_millis(10);
     let mut last_poll = std::time::Instant::now();
-    while signal.load(Ordering::Relaxed) == 0 {
+    let power = usize::try_from(rustix::process::Signal::POWER.as_raw())?;
+    loop {
+        // On a normal stop, drain the last partial batch once, without waiting for new
+        // messages. A power failure closes at once.
+        let finishing = signal.load(Ordering::Relaxed) != 0;
+        let stops = || stops(signal.load(Ordering::Relaxed), power, finishing);
+        if stops() {
+            break;
+        }
+        let timeout = if finishing { 0 } else { 1000 };
         let ready =
-            subscribers.poll_ready_not_before(Duration::from_millis(1000), last_poll + BATCH)?;
+            subscribers.poll_ready_not_before(Duration::from_millis(timeout), last_poll + BATCH)?;
         last_poll = std::time::Instant::now();
         for index in ready {
-            if signal.load(Ordering::Relaxed) != 0 {
+            if stops() {
                 break;
             }
             let name = states
@@ -121,7 +130,7 @@ pub fn run(environment: Environment) -> Result<(), Error> {
                 logger.preserve(&params)?;
             }
             for count in 0..200 {
-                if signal.load(Ordering::Relaxed) != 0 {
+                if stops() {
                     break;
                 }
                 // Encoder packets can be retained across rotation; give those
@@ -229,6 +238,9 @@ pub fn run(environment: Environment) -> Result<(), Error> {
                 }
             }
         }
+        if finishing {
+            break;
+        }
     }
     let signal = i32::try_from(signal.load(Ordering::Relaxed))?;
     diagnostics::emit(log_site!(), Level::Warning, "closing logger".into());
@@ -245,6 +257,11 @@ pub fn run(environment: Environment) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+/// Whether to leave the read loop now: a signal, unless this pass is the last drain after a normal one.
+fn stops(signal: usize, power: usize, finishing: bool) -> bool {
+    signal == power || (signal != 0 && !finishing)
 }
 
 /// An unreadable message only costs the corrected time.
@@ -296,6 +313,15 @@ fn rotate_with_clock(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_normal_stop_allows_one_last_drain_and_a_power_failure_none() {
+        let (term, power) = (15, 30);
+        assert!(!stops(0, power, false));
+        assert!(stops(term, power, false));
+        assert!(!stops(term, power, true));
+        assert!(stops(power, power, false) && stops(power, power, true));
+    }
 
     #[test]
     fn starts_rotation_timeout_after_opening_and_writing_the_new_segment() {
