@@ -4,6 +4,23 @@ use openpilot_logging::record::Level;
 use openpilot_params::Params;
 use std::{sync::atomic::Ordering, time::Duration};
 
+/// Asks for a capture of the consoles; `None` while another request waits.
+/// It is for the log only: an error gives it up for this drive.
+fn request_capture(params: &Params) -> Option<String> {
+    let request = || {
+        let reason = params.get("CarrotException")?.unwrap_or_default();
+        Ok::<_, openpilot_params::Error>(if reason.is_empty() {
+            params.put("CarrotException", b"spi_error")?;
+            Some("queued CarrotException=spi_error".into())
+        } else if reason == b"spi_error" {
+            Some("coalesced with CarrotException=spi_error".into())
+        } else {
+            None
+        })
+    };
+    request().unwrap_or_else(|error| Some(format!("CarrotException not saved: {error}")))
+}
+
 pub fn run(shared: &Shared) -> Result<(), Error> {
     platform::thread_name(c"pandad_spi_diag")?;
     let params = Params::for_runtime()?;
@@ -37,20 +54,10 @@ pub fn run(shared: &Shared) -> Result<(), Error> {
                 }
             }
             if pending && tracker.ready(now_ms) {
-                let reason = params.get("CarrotException")?.unwrap_or_default();
-                if reason.is_empty() {
-                    params.put("CarrotException", b"spi_error")?;
-                    shared.logs.write(
-                        Level::Warning,
-                        "spi_tmux_trigger: queued CarrotException=spi_error",
-                    );
-                    tracker.mark_capture_requested();
-                    pending = false;
-                } else if reason == b"spi_error" {
-                    shared.logs.write(
-                        Level::Warning,
-                        "spi_tmux_trigger: coalesced with CarrotException=spi_error",
-                    );
+                if let Some(result) = request_capture(&params) {
+                    shared
+                        .logs
+                        .write(Level::Warning, format!("spi_tmux_trigger: {result}"));
                     tracker.mark_capture_requested();
                     pending = false;
                 }
@@ -59,4 +66,24 @@ pub fn run(shared: &Shared) -> Result<(), Error> {
         std::thread::sleep(Duration::from_millis(100));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_capture_that_cannot_be_requested_is_given_up() {
+        let root = std::env::temp_dir().join(format!("spi-diagnostics-{}", std::process::id()));
+        let params = Params::open(&root.join("works"), "d").unwrap();
+        assert!(request_capture(&params).unwrap().starts_with("queued"));
+        assert!(request_capture(&params).unwrap().starts_with("coalesced"));
+        params.put("CarrotException", b"another").unwrap();
+        assert_eq!(request_capture(&params), None);
+        // A directory can be neither read nor replaced, also by root.
+        let params = Params::open(&root.join("fails"), "d").unwrap();
+        std::fs::create_dir(params.directory().join("CarrotException")).unwrap();
+        assert!(request_capture(&params).unwrap().contains("not saved"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }
