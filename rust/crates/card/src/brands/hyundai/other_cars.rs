@@ -1495,7 +1495,13 @@ mod corner_cluster {
             cs.set_gear_shifter(car_state::GearShifter::Drive);
             self.shown_with(cs.into_reader())
         }
+        /// After the three frames that a car needs to appear.
         fn shown_with(&mut self, cs: car_state::Reader<'_>) -> [[Slot; 2]; 2] {
+            self.frame(cs);
+            self.frame(cs);
+            self.frame(cs)
+        }
+        fn frame(&mut self, cs: car_state::Reader<'_>) -> [[Slot; 2]; 2] {
             self.car.hyundai.state.commit(cs).unwrap();
             // Settings are read at 50, CcncFrontRadarSide at 100.
             self.car.hyundai.controller.frame = 50;
@@ -1631,13 +1637,50 @@ mod corner_cluster {
         }
     }
 
-    /// CcncFrontRadarSide keeps its own way: 0x162 only, dPath, after three frames.
+    /// A lead that flicks at the edge of the lane neither flashes up nor blinks.
+    #[test]
+    fn a_short_lead_is_not_drawn_and_a_short_gap_is_not_seen() {
+        let mut message = capnp::message::Builder::new_default();
+        let mut cs = message.init_root::<car_state::Builder<'_>>();
+        cs.set_can_valid(true);
+        cs.set_gear_shifter(car_state::GearShifter::Drive);
+        let cs = cs.into_reader();
+        let mut drive = Drive::new(&[]);
+        let lead = |drive: &mut Drive, on| {
+            drive.radar().get_lead_left().unwrap().set_status(on);
+            drive.frame(cs)
+        };
+        for on in [true, true, false, true, true] {
+            assert_eq!(lead(&mut drive, on)[0][0], EMPTY[0][0]);
+        }
+        assert_eq!(lead(&mut drive, true), BOTH);
+        for _ in 0..10 {
+            assert_eq!(lead(&mut drive, false), BOTH);
+        }
+        assert_eq!(lead(&mut drive, false), RIGHT);
+        // The held car goes at once when it becomes the lead car, or when an input is not sure.
+        for _ in 0..3 {
+            lead(&mut drive, true);
+        }
+        let mut center = drive.radar().get_lead_one().unwrap();
+        center.set_status(true);
+        center.set_radar_track_id(1101);
+        assert_eq!(lead(&mut drive, false), RIGHT);
+        drive.radar().get_lead_one().unwrap().set_status(false);
+        for _ in 0..3 {
+            lead(&mut drive, true);
+        }
+        drive.radar().set_md_mono_time(0);
+        assert_eq!(lead(&mut drive, false), EMPTY);
+        drive.fresh();
+        assert_eq!(lead(&mut drive, false), EMPTY);
+    }
+
+    /// CcncFrontRadarSide keeps its own way: 0x162 only, dPath.
     #[test]
     fn ccnc_front_radar_side_draws_alone() {
         let mut drive = Drive::new(&[]);
         drive.car.hyundai.controller.front_radar_side = 1;
-        assert_eq!(drive.shown(), EMPTY);
-        assert_eq!(drive.shown(), EMPTY);
         let left = [3., 31., 3.];
         let right = [3., 29., 3.];
         assert_eq!(drive.shown(), [EMPTY[0], [left, right]]);

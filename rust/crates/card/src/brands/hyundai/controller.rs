@@ -37,6 +37,8 @@ pub struct Controller {
     pub ccnc_extras: bool,
     /// NaviLimitDisplay: a camera holds the car at the limit, so AUTO is green.
     pub navi_limit_holding: bool,
+    /// The corner radar cars drawn in empty front side slots.
+    pub corner_slots: super::side_radar::CornerSlots,
     /// CcncFrontRadarSide, read every second.
     pub front_radar_side: u8,
     pub stopping: Option<CanfdStopping>,
@@ -81,6 +83,7 @@ impl Controller {
             cluster: super::canfd_cluster::ClusterState::default(),
             navi_limit_holding: false,
             ccnc_extras: false,
+            corner_slots: Default::default(),
             front_radar_side: 0,
             stopping: if state.config.flags & f::CANFD != 0 && state.config.longitudinal {
                 Some(CanfdStopping::default())
@@ -231,7 +234,12 @@ impl Controller {
         let mut model = Model::read(input.model, input.radar)?;
         // CcncFrontRadarSide draws the same leads in its own way: one of the two.
         if self.frame.is_multiple_of(5) && self.settings.corner > 0 && self.front_radar_side == 0 {
-            model.corners = super::side_radar::corner_leads(state, input.radar, input.now_ns)?;
+            model.corners = super::side_radar::corner_leads(
+                state,
+                input.radar,
+                input.now_ns,
+                &mut self.corner_slots,
+            )?;
         }
         if state.config.kick
             && !state.config.kick_no_lever
