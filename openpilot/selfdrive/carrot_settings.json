@@ -5704,6 +5704,7 @@
       "max": 1,
       "default": 0,
       "unit": 1,
+      "detail_parent": "SignalAssistMode",
       "control": "toggle",
       "risk": "high"
     },

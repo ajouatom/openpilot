@@ -122,7 +122,7 @@ Ignoring `x0.01`, `x0.001`, `cm`, `km/h`, or `%` can make a value appear one hun
 
 ## Settings map
 
-The current `carrot_settings.json` contains **289 parameters**. The first screen lists only the main settings; 156 settings that are rarely changed are folded under a related one. Where a row shows **Details (count)**, tap it or the row to open them. The new Carrot Web lists the folded settings by name below the row.
+The current `carrot_settings.json` contains **289 parameters**. The first screen lists only the main settings; 157 settings that are rarely changed are folded under a related one. Where a row shows **Details (count)**, tap it or the row to open them. The new Carrot Web lists the folded settings by name below the row.
 
 A setting that does nothing on the current car and device is not listed. The car is known from the last drive (brand, CAN-FD or not, angle or torque steering, openpilot longitudinal or not, and so on), the device as C4 or C3. An IONIQ 5 PE with a C4, for example, lists about 90 rows and no torque-steering or Tesla settings. A car that has not been driven yet, or is only recorded as a dashcam, hides nothing because of the car.
 
