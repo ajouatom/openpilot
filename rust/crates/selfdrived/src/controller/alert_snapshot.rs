@@ -204,6 +204,8 @@ impl Controller {
                 let ours = alert.alert_type.starts_with("steerTempUnavailable");
                 if ours {
                     alert.event_type = None;
+                    // Between equals the later one wins, and BRAKE! must stay.
+                    alert.priority = alert.priority.min(crate::alerts::Priority::High);
                     self.steering_refused = None;
                 }
                 ours

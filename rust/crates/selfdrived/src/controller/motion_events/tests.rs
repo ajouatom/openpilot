@@ -374,12 +374,14 @@ fn brake_ends_when_its_sender_is_silent_and_never_before_its_two_seconds() {
 }
 
 /// Two seconds of a car that refuses to steer from `from` to `to` (ticks), without cruise
-/// (or with it): the alert types in the order they come, and the ticks of the first one.
+/// (or with it), while the model asks for the brake in `brake`: the alert types in the
+/// order they come, and the ticks of the first one.
 fn refused(
     lat_active: bool,
     enabled: bool,
     ticks: std::ops::Range<usize>,
     event: E,
+    brake: std::ops::Range<usize>,
 ) -> (Vec<String>, Option<usize>, usize) {
     let (mut c, mut p, _, mut car) = fixture();
     c.mode.simulation = true; // no GPS here
@@ -392,7 +394,14 @@ fn refused(
         fill(event);
         capnp::serialize::write_message_to_words(&message)
     };
-    let model = packet(&|event| drop(event.init_model_v2()));
+    let [model, braking] = [false, true].map(|on| {
+        packet(&|event| {
+            event
+                .init_model_v2()
+                .init_meta()
+                .set_hard_brake_predicted(on);
+        })
+    });
     let output = packet(&|event| drop(event.init_car_output()));
     let [idle, steering] =
         [false, lat_active].map(|on| packet(&|event| event.init_car_control().set_lat_active(on)));
@@ -404,6 +413,11 @@ fn refused(
             &idle
         } else {
             &steering
+        };
+        let model = if brake.contains(&tick) {
+            &braking
+        } else {
+            &model
         };
         state
             .update(
@@ -443,16 +457,34 @@ fn steering_without_cruise_says_once_that_the_car_refuses_it() {
         (small, "steerTempUnavailableSilent/warning", 112, 180),
     ] {
         // A short refusal is over before it matters; a long one is said once.
-        assert_eq!(refused(true, false, 100..tick, event), (vec![], None, 0));
+        assert_eq!(
+            refused(true, false, 100..tick, event, 0..0),
+            (vec![], None, 0)
+        );
         for long in [tick + 1, 700] {
-            let (kinds, first, shown) = refused(true, false, 100..long, event);
+            let (kinds, first, shown) = refused(true, false, 100..long, event, 0..0);
             assert_eq!((kinds, first), (vec![kind.to_owned()], Some(tick)));
             assert!(shown.abs_diff(time) <= 1, "{shown}");
         }
         // Nothing steered, or cruise speaks for itself.
         for (lat_active, enabled) in [(false, false), (true, true)] {
-            assert_eq!(refused(lat_active, enabled, 100..700, event).0.len(), 0);
+            let (kinds, ..) = refused(lat_active, enabled, 100..700, event, 0..0);
+            assert_eq!(kinds.len(), 0);
         }
+    }
+}
+
+#[test]
+fn the_call_of_a_car_that_refuses_to_steer_does_not_cover_brake() {
+    let (brake, call) = ("fcw/permanent", "steerTempUnavailable/softDisable");
+    for (braking, kinds) in [
+        (50..700, vec![brake]),
+        (200..700, vec![call, brake]),
+        // What is left of the call is heard when BRAKE! is over.
+        (50..150, vec![brake, call]),
+    ] {
+        let (shown, ..) = refused(true, false, 100..700, E::SteerTempUnavailable, braking);
+        assert_eq!(shown, kinds);
     }
 }
 
