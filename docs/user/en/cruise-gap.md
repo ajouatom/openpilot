@@ -401,7 +401,7 @@ For successive turns on an external route, NOO v8 checks steering return, the ne
 
 Select Springbock or Springbock NOO v8 and save mode 1, 2 or 3. Park, switch off the ignition and reboot both devices with internet access. A Jetson with boot updates prepares the signed runtime and model. Mode 0 disables Parallax. Standard Springbock returns to its regular runtime after both devices reboot. With v8 selected, navigation corrections remain available in mode 0. Parallax is unavailable on N16 Nav and eGPU.
 
-[V4.4.6](https://github.com/commaai/openpilot/commit/b03bf962101742ba4d19ad0115b2515abc9989cd) runs without map input. NOO v8 retains its separate route input. Steering and speed predictions may change. The model can start early at red lights or miss pedestrians. Keep supervising the vehicle. Carrot does not issue turn-signal or reverse requests from this model. Park before updating and restarting both devices.
+[V4.4.7](https://github.com/commaai/openpilot/commit/01ad2b26eec70b99085376cbe336d64f5cfec8c5) runs without map input. NOO v8 retains its separate route input. Steering and speed predictions may change. The model can start early at red lights or miss pedestrians. Keep supervising the vehicle. Carrot does not issue turn-signal or reverse requests from this model. Park before updating and restarting both devices.
 
 On comma four, when Parallax is steering, a single turn signal shows **Blinker seen** with a directional icon. This acknowledges the signal. It does not authorize a lane change or indicate that the lane is clear. Existing alerts and lane change prompts take priority. At 30 km/h or above, a blind spot warning replaces the acknowledgment when a vehicle is detected on that side.
 

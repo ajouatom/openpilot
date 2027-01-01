@@ -1,4 +1,4 @@
-//! carrot's Jetson Parallax payload (`jetlink/parallax_wire.py`, V4.4.6): the
+//! carrot's Jetson Parallax payload (`jetlink/parallax_wire.py`, V4.4.7): the
 //! pinned Springbock + Parallax graph on Jetlink v2 with motion, side camera,
 //! sound and NOO map values behind the 12 driving scalars, and a compact reply.
 //! The policy itself runs on the Jetson.
@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 /// The head in both signed packages, and `modelV2.parallaxHead` while it answers.
-pub const HEAD: &str = "V4.4.6";
+pub const HEAD: &str = "V4.4.7";
 pub const MODEL_SHA: &str = "74830595ed4276e9b897b3a38bb214f93fa58e684e1d1ccd3ee47241813e8be9";
 /// The whole graph contract, as canonical JSON.
 pub const SPEC_SHA: &str = "50f643820370cb61799f1c871b71ee3753ba517cc5e00a5813b1065a84cd2900";
@@ -53,8 +53,8 @@ pub enum Profile {
 impl Profile {
     pub fn capability(self) -> &'static str {
         match self {
-            Self::Standard => "carrot_parallax_v446_ready1",
-            Self::NooV8 => "carrot_springbock_noo_v8_px446_ready1",
+            Self::Standard => "carrot_parallax_v447_ready1",
+            Self::NooV8 => "carrot_springbock_noo_v8_px447_ready1",
         }
     }
     pub fn from_capability(name: &str) -> Option<Self> {
@@ -477,8 +477,8 @@ mod tests {
             assert_eq!(session.navigation(), profile == Profile::NooV8);
             assert!(open(spec(), Version::V3, Some(profile)).is_err());
         }
-        // V4.2.14 on the other end names another capability.
-        assert_eq!(Profile::from_capability("carrot_parallax_v4214_bsd"), None);
+        // V4.4.6 on the other end names another capability.
+        assert_eq!(Profile::from_capability("carrot_parallax_v446_ready1"), None);
         assert!(open(spec(), Version::V2, None).is_err());
         let mut changed = spec();
         changed["output_slices"]["pad"] = serde_json::json!([18450, 18453]);

@@ -311,7 +311,7 @@ On an eGPU, Springbock and Springbock NOO v8 are the same standard Springbock (n
 A Jetlink App also receives standard Springbock instead of NOO v8.
 
 When either Springbock option is selected or in use, the model dialog displays [Parallax](cruise-gap.md#carrot-cruise)
-cautions. Expand the version line to see what changed in V4.4.6. The model can drift on highways and may fail to stop
+cautions. Expand the version line to see what changed in V4.4.7. The model can drift on highways and may fail to stop
 for pedestrians. The version shown comes from the software installed on comma. With standard Springbock, save Carrot
 Cruise Mode 1, 2 or 3 and reboot to prepare Parallax.
 

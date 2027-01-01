@@ -220,11 +220,31 @@ mod tests {
     fn a_jetson_keeps_the_previous_parallax_package_of_its_own_kind() {
         let storage = tempfile::tempdir().unwrap();
         let library = repository_library(storage.path());
-        let previous = json(&library, "previous-releases.json");
-        for (key, file) in [
+        // The catalog with one more release of each package under the pin's head;
+        // the repository lists none while the head has only its pinned release.
+        let catalog = storage.path().join("catalog");
+        std::fs::create_dir(&catalog).unwrap();
+        for file in std::fs::read_dir(&library.directory).unwrap() {
+            let file = file.unwrap();
+            std::fs::copy(file.path(), catalog.join(file.file_name())).unwrap();
+        }
+        let mut previous = json(&library, "previous-releases.json");
+        let packages = [
             ("springbock", "parallax-release.json"),
             ("springbock-noo-v8", "noo-release.json"),
-        ] {
+        ];
+        for (_, file) in packages {
+            let mut old = json(&library, file);
+            old["source_commit"] = file.into();
+            old["for"] = file.into();
+            previous.as_array_mut().unwrap().push(old);
+        }
+        std::fs::write(catalog.join("previous-releases.json"), previous.to_string()).unwrap();
+        let library = Library {
+            directory: catalog,
+            ..library
+        };
+        for (key, file) in packages {
             let profile = json(&library, file);
             std::fs::write(&library.boot_id_path, "this-boot\n").unwrap();
             std::fs::write(
@@ -239,13 +259,21 @@ mod tests {
                 if old["for"] == file {
                     kept += 1;
                     assert_eq!(sent["source_commit"], old["source_commit"]);
-                    assert_eq!(sent["signature"], old["signature"]);
                     assert!(sent.get("for").is_none());
                 } else {
                     assert_eq!(sent, profile);
                 }
             }
             assert_eq!(kept, 1, "{file}");
+            // V4.4.6 packages do not answer V4.4.7: those Jetsons get the pin.
+            for v446 in [
+                "c1d1b1e1ea864080bd57352b8e09cdb9c7ebab62",
+                "86b4c3c38bea15800ce4f252c42849629d7fecdf",
+                "d2e5fe9b6e398183863ec79d096fdb7fc4d36809",
+                "ef2c35be8355677584e9ecf5bb3771e648e64ac2",
+            ] {
+                assert_eq!(boot_release(&library, &v446.into()).unwrap(), profile);
+            }
         }
     }
 

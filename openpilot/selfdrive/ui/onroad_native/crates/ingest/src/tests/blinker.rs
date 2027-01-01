@@ -35,7 +35,7 @@ const SHOWN: Case = Case {
     visual: VisualAlert::None,
     sound: AudibleAlert::None,
     steering: true,
-    head: "V4.4.6",
+    head: "V4.4.7",
     mode: 2,
     section: 0,
     lane_change: LaneChangeState::Off,
