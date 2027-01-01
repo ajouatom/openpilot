@@ -2041,7 +2041,7 @@ mod tests {
         // The last two: the runtime already answers instead of the gate.
         // A Jetson on the previous release keeps it; any other gets the pin.
         let (pin, previous) = (
-            "9441f98c25b93fae9dfda08e7fccebb236b1d0e6",
+            "99cb1af44321e772f7f27ce32c61541dd0ac1adf",
             "0cb67d46cc4ac448326cc9b272ebfebdc6fde797",
         );
         for (state, running, asked) in [

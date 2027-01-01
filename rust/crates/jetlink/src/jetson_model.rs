@@ -94,10 +94,23 @@ pub fn boot_release(library: &Library, running: &Value) -> Result<Value, Error> 
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Vec<Value>>(&bytes).ok())
         .unwrap_or_default();
-    Ok(previous
-        .into_iter()
-        .find(|old| old["source_commit"] == *running && old["model"] == release["model"])
-        .unwrap_or(release))
+    // Both Parallax packages carry one model, so their old releases name their file.
+    let kind = match library.parallax_profile().map_err(catalog)? {
+        Some(_) if library.noo_v8().map_err(catalog)? => "noo-release.json".into(),
+        Some(_) => "parallax-release.json".into(),
+        None => Value::Null,
+    };
+    let old = previous.into_iter().find(|old| {
+        old["source_commit"] == *running && old["model"] == release["model"] && old["for"] == kind
+    });
+    Ok(match old {
+        Some(mut old) => {
+            // Not part of the signed manifest.
+            old.as_object_mut().map(|old| old.remove("for"));
+            old
+        }
+        None => release,
+    })
 }
 
 /// This repository's catalog with its own model storage (no boot selection).
@@ -127,7 +140,7 @@ mod tests {
     }
 
     #[test]
-    fn the_jetson_runs_n16_with_its_9441f98c2_release_by_default() {
+    fn the_jetson_runs_n16_with_its_99cb1af44_release_by_default() {
         let storage = tempfile::tempdir().unwrap();
         let library = repository_library(storage.path());
         let model = pick(&library).unwrap();
@@ -138,7 +151,7 @@ mod tests {
         let release = required_release(&library).unwrap();
         assert_eq!(
             release["source_commit"],
-            "9441f98c25b93fae9dfda08e7fccebb236b1d0e6"
+            "99cb1af44321e772f7f27ce32c61541dd0ac1adf"
         );
         assert_eq!(release["model"]["size"], 814_591_107);
     }
@@ -152,7 +165,7 @@ mod tests {
         assert!(model.spec.stateful() && !model.spec.navigation());
         assert_eq!(
             selected_release(&library).unwrap()["source_commit"],
-            "8ef814c925b09f2e68714d8582e2df2c901cf4c6"
+            "5fa5f573bade5ca5bf68b97ca9c0559bb555af96"
         );
         // Flip Flop runs MD v3's graph and release on a host.
         boot(&library, "flip-flop");
@@ -200,6 +213,39 @@ mod tests {
             for other in [Value::Null, "0".repeat(40).into()] {
                 assert_eq!(boot_release(&library, &other).unwrap(), pin, "{key}");
             }
+        }
+    }
+
+    #[test]
+    fn a_jetson_keeps_the_previous_parallax_package_of_its_own_kind() {
+        let storage = tempfile::tempdir().unwrap();
+        let library = repository_library(storage.path());
+        let previous = json(&library, "previous-releases.json");
+        for (key, file) in [
+            ("springbock", "parallax-release.json"),
+            ("springbock-noo-v8", "noo-release.json"),
+        ] {
+            let profile = json(&library, file);
+            std::fs::write(&library.boot_id_path, "this-boot\n").unwrap();
+            std::fs::write(
+                library.storage.join("boot-selection.json"),
+                serde_json::json!({"boot":"this-boot","selected":key,"parallax":profile})
+                    .to_string(),
+            )
+            .unwrap();
+            let mut kept = 0;
+            for old in previous.as_array().unwrap() {
+                let sent = boot_release(&library, &old["source_commit"]).unwrap();
+                if old["for"] == file {
+                    kept += 1;
+                    assert_eq!(sent["source_commit"], old["source_commit"]);
+                    assert_eq!(sent["signature"], old["signature"]);
+                    assert!(sent.get("for").is_none());
+                } else {
+                    assert_eq!(sent, profile);
+                }
+            }
+            assert_eq!(kept, 1, "{file}");
         }
     }
 
