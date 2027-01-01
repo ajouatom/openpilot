@@ -1,6 +1,5 @@
 import json
 import os
-import re
 import time
 from typing import Any, Dict, Optional
 
@@ -98,17 +97,3 @@ def write_auto_update_event(status: str, **fields: Any) -> Dict[str, Any]:
   history.append(event)
   data["auto_update_history"] = history[-AUTO_UPDATE_HISTORY_LIMIT:]
   return state if write_git_state(data) else {}
-
-
-def did_git_pull_update(output: str) -> bool:
-  body = str(output or "").strip().lower()
-  if not body:
-    return False
-  if "already up to date" in body or "already up-to-date" in body:
-    return False
-  return (
-    "fast-forward" in body or
-    "merge made by" in body or
-    "updating " in body or
-    bool(re.search(r"[0-9]+\s+files?\s+changed", body))
-  )

@@ -576,18 +576,40 @@ def _run_exec(args: list[str], timeout: float = TIMEOUT_SEC) -> tuple[int, str]:
   return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
 
 
+def _is_shallow() -> bool:
+  return _run_exec(["git", "rev-parse", "--is-shallow-repository"], 15)[1].strip() == "true"
+
+
+def _fetch_command(full: str, branch: str = "") -> str:
+  """`full` on a full clone. A shallow one takes only `branch`, one version of it: every branch with its history is GBs
+  and ran into the time limit (12-08)."""
+  if not _is_shallow():
+    return full
+  if not branch:
+    return "git remote prune origin"
+  return (
+    # The installer's clone follows its own branch only: `--track` refuses any other and prune skips it.
+    "git config --replace-all remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*' '^[+]refs/heads/'; "
+    # What is left of a deleted branch x blocks a new x/y.
+    "git remote prune origin; "
+    f"git fetch --no-tags --depth=1 origin {shlex.quote(f'+refs/heads/{branch}:refs/remotes/origin/{branch}')}"
+  )
+
+
 def _git_branches() -> dict:
+  shallow = _is_shallow()
   rc, out = _run_exec([
     "python3", str(REPO_ROOT / "common/repo_update.py"), "--repo", str(REPO_ROOT.parent),
-    "git", "fetch", "--all", "--prune",
+    *(["git", "ls-remote", "--heads", "origin"] if shallow else ["git", "fetch", "--all", "--prune"]),
   ], 180)
   if rc:
     return {"ok": False, "error": out}
+  server = re.findall(r"\trefs/heads/(\S+)", out) if shallow else []
   current = (_run_exec(["git", "branch", "--show-current"], 15)[1] or "").strip()
   rc, out = _run_exec(
     ["git", "for-each-ref",
      "--format=%(refname:short)\t%(refname)\t%(upstream:short)",
-     "refs/heads/", "refs/remotes/"],
+     "refs/heads/", *([] if shallow else ["refs/remotes/"])],
     30,
   )
   if rc != 0:
@@ -609,6 +631,7 @@ def _git_branches() -> dict:
     else:
       continue
     branches.append({"name": name, "kind": kind, "tracking": tracking})
+  branches += [{"name": f"origin/{name}", "kind": "remote", "tracking": ""} for name in server]
   return {"ok": True, "current": current, "branches": branches}
 
 
@@ -637,7 +660,7 @@ def _git_command(action: str, payload: dict) -> str | None:
         b = line.strip()
         if b and b != current:
           parts.append(f"git branch -D {shlex.quote(b)}")
-    parts.append("git fetch --all --prune")
+    parts.append(_fetch_command("git fetch --all --prune"))
     return " && ".join(parts)
   if action == "git_reset":
     return "git reset --hard HEAD"
@@ -650,10 +673,10 @@ def _git_command(action: str, payload: dict) -> str | None:
     if branch.startswith("origin/"):
       local = branch.split("/", 1)[1]
       return (
-        "git fetch --all --prune && "
+        f"{_fetch_command('git fetch --all --prune', local)} && "
         f"git switch -C {shlex.quote(local)} --track {shlex.quote(branch)}"
       )
-    return f"git fetch --all --prune && git switch {shlex.quote(branch)}"
+    return f"{_fetch_command('git fetch --all --prune')} && git switch {shlex.quote(branch)}"
   if action == "git_checkout_commit":
     commit = str(payload.get("commit") or "").strip()
     if not commit:
@@ -674,7 +697,7 @@ def _git_command(action: str, payload: dict) -> str | None:
       "git cherry-pick --abort 2>/dev/null; git revert --abort 2>/dev/null; "
       "git am --abort 2>/dev/null; git bisect reset 2>/dev/null; "
       "git pack-refs --all 2>/dev/null; rm -rf .git/refs/remotes/origin 2>/dev/null; "
-      "git fetch origin --prune --force && "
+      f"{_fetch_command('git fetch origin --prune --force', branch)} && "
       f"git checkout -f -B {b} origin/{b} && "
       f"git reset --hard origin/{b} && "
       "git clean -xfd"
@@ -687,7 +710,13 @@ def _git_command(action: str, payload: dict) -> str | None:
 
 
 def _git_log_output() -> dict:
-  rc, out = _run_exec(["git", "log", "--oneline", "-30"], 30)
+  command = ["git", "log", "--oneline", "-30"]
+  rc, ref = _run_exec(["git", "symbolic-ref", "HEAD"], 15)
+  if rc == 0 and _is_shallow():
+    # As log_command in git_config.py: the versions this branch has had here. An update on a shallow clone cuts them off.
+    former = _run_exec(["git", "log", "-g", "--format=%H", ref.strip()], 30)[1]
+    command += ["HEAD", *re.findall(r"^[0-9a-f]{40}$", former, re.MULTILINE)]
+  rc, out = _run_exec(command, 30)
   if rc != 0:
     return {"ok": False, "error": out}
   rc_head, out_head = _run_exec(["git", "rev-parse", "--short", "HEAD"], 10)

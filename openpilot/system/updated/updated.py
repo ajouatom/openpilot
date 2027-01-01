@@ -139,12 +139,19 @@ def init_overlay() -> None:
   params.put_bool("UpdateAvailable", False)
   set_consistent_flag(False)
   dismount_overlay()
+  # A shallow clone's last finalized copy stays until the next one: fetch_update takes the version it holds from there.
+  last_finalized = STAGING_ROOT + ".finalized"
+  if os.path.isdir(FINALIZED) and os.path.isfile(os.path.join(BASEDIR, ".git", "shallow")):
+    run(["sudo", "rm", "-rf", last_finalized])
+    os.rename(FINALIZED, last_finalized)
   run(["sudo", "rm", "-rf", STAGING_ROOT])
   if os.path.isdir(STAGING_ROOT):
     shutil.rmtree(STAGING_ROOT)
 
   for dirname in [STAGING_ROOT, OVERLAY_UPPER, OVERLAY_METADATA, OVERLAY_MERGED]:
     os.mkdir(dirname, 0o755)
+  if os.path.isdir(last_finalized):
+    os.rename(last_finalized, FINALIZED)
 
   if os.lstat(BASEDIR).st_dev != os.lstat(OVERLAY_MERGED).st_dev:
     raise RuntimeError("base and overlay merge directories are on different filesystems; not valid for overlay FS!")
@@ -403,7 +410,17 @@ class Updater:
     run(["git", "config", "--replace-all", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"], OVERLAY_MERGED)
 
     branch = self.target_branch
-    git_fetch_output = run(["git", "fetch", "origin", branch], OVERLAY_MERGED)
+    # A shallow clone gets the new version alone: without depth a line it merged brings its whole history.
+    shallow = run(["git", "rev-parse", "--is-shallow-repository"], OVERLAY_MERGED).strip() == "true"
+    if shallow:
+      # Carrot Web's check writes BASEDIR/.git every minute, so every round starts from a new overlay. Without this each
+      # one downloaded the same version again. Not into BASEDIR: a `git pull` typed there could no longer fast-forward.
+      ref = f"refs/remotes/origin/{branch}"
+      try:
+        run(["git", "fetch", "--no-tags", "--update-shallow", FINALIZED, f"+{ref}:{ref}"], OVERLAY_MERGED)
+      except subprocess.CalledProcessError:
+        cloudlog.info("no finalized copy of %s to start from", branch)
+    git_fetch_output = run(["git", "fetch", *(["--no-tags", "--depth=1"] if shallow else []), "origin", branch], OVERLAY_MERGED)
     cloudlog.info("git fetch success: %s", git_fetch_output)
 
     cloudlog.info("git reset in progress")

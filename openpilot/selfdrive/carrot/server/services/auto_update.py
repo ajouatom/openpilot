@@ -8,7 +8,7 @@ import time
 
 from openpilot.common.async_process import prepare_repo, run_locked_thread, run_process
 from openpilot.common.repo_update import RepoBusyError, repo_lock
-from .git_config import prepare_git_pull
+from .git_config import prepare_git_pull, pull_args
 from .git_state import read_auto_update_state, write_auto_update_event, write_git_pull_time
 from .git_status import REPO_DIR, clear_git_status_cache, get_git_status
 from .web_settings import read_web_settings
@@ -461,7 +461,7 @@ async def _run_git_pull(target_head: str) -> tuple[bool, bool, str]:
 
   # Apply only the selected branch's pinned commit. FETCH_HEAD can be rewritten
   # by another fetch and must never determine which branches get merged.
-  pull_rc, pull_out = await _git(["merge", "--ff-only", target_head], PULL_TIMEOUT)
+  pull_rc, pull_out = await _git(await run_locked_thread(pull_args, REPO_DIR, target_head), PULL_TIMEOUT)
   if pull_rc != 0:
     if "index.lock" in pull_out and "File exists" in pull_out:
       raise RepoBusyError(pull_out)

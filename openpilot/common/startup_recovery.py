@@ -10,7 +10,7 @@ import time
 from openpilot.common.repo_update import child_lock_kwargs, recover_stale_index_lock, repo_lock
 from openpilot.common.reboot import reboot_device
 from openpilot.common.rebuild_request import request_full_rebuild
-from openpilot.selfdrive.carrot.server.services.git_config import prepare_git_pull
+from openpilot.selfdrive.carrot.server.services.git_config import prepare_git_pull, pull_args
 
 
 BUSY_STATES = ('updating', 'cleaning', 'rebooting', 'rebuild_rebooting')
@@ -73,7 +73,7 @@ def pull_current_branch(repo: Path) -> tuple[str, bool]:
   rc, detail, target = prepare_git_pull(str(repo))
   if rc or not target:
     raise RuntimeError(detail or 'Unable to fetch the current branch.')
-  git('merge', '--ff-only', target)
+  git(*pull_args(str(repo), target))
   if git('rev-parse', 'HEAD') != target:
     raise RuntimeError('Local commits differ from the update. Resolve them in the recovery terminal.')
   return target, target != before

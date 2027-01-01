@@ -175,6 +175,14 @@ class GitBranchStatusProvider:
         return None
 
     def _behind_count(self, remote_name: str, remote_branch: str) -> int | None:
+        if self._git("rev-parse", "--is-shallow-repository", timeout_s=1.0).stdout.strip() == "true":
+            # Only asks, like Carrot Web's check (git_status.py): a download cut at the limit here started over every
+            # minute, and the kill would leave .git/shallow.lock behind. 1 then means "a new version".
+            tip = self._git("ls-remote", "--heads", remote_name, f"refs/heads/{remote_branch}", timeout_s=self.command_timeout_s).stdout
+            if not tip:
+                return None
+            return int(self._git("merge-base", "--is-ancestor", tip.partition("\t")[0], "HEAD", timeout_s=1.0).returncode in (1, 128))
+
         tracking_ref = f"refs/remotes/{remote_name}/{remote_branch}"
         fetch_result = self._git(
             "fetch",

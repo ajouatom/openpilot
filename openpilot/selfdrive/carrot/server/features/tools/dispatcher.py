@@ -34,9 +34,10 @@ from openpilot.system.hardware import HARDWARE
 from ...config import PARAMS_BACKUP_PATH
 from ...services.auto_update import clear_recovered_git_ref_error
 from ...services.git_config import (
-  GitConfigError, fetch_all_commands, fetch_branch_commands, official_reset_branches, prepare_git_pull, repair_git_config, shallow_remote_refs, sync_commands,
+  GitConfigError, fetch_all_commands, fetch_branch_commands, log_command, official_reset_branches, prepare_git_pull, pull_args, repair_git_config,
+  shallow_remote_refs, sync_commands,
 )
-from ...services.git_state import did_git_pull_update, write_git_pull_time
+from ...services.git_state import write_git_pull_time
 from ...services.git_status import clear_git_status_cache
 from ...services.params import HAS_PARAMS, Params, ParamKeyType, get_all_param_values_for_backup
 from . import jobs
@@ -338,7 +339,9 @@ async def _run_tool_job(job: Dict[str, Any]) -> None:
         jobs.append(job, before_out + "\n")
         jobs.finish(job, ok=False, result=jobs.result_from_log(job, rc_before))
         return
-      if before_head != target_head:
+      args = await run_locked_thread(pull_args, repo_dir, target_head)
+      # "switch": a version fetched alone, which the server's history already showed to follow HEAD.
+      if before_head != target_head and args[0] != "switch":
         # An upstream behind the device is already up to date. Stop before reset on divergence or a failed check.
         rc, detail = await jobs.capture_exec(["git", "merge-base", "--is-ancestor", before_head, target_head], cwd=repo_dir, timeout=30)
         if rc == 1:
@@ -356,14 +359,16 @@ async def _run_tool_job(job: Dict[str, Any]) -> None:
 
       jobs.append(job, "\n$ git pull\n")
       jobs.progress(job, message="git pull", current=2, total=2)
-      rc = await jobs.stream_exec(job, ["git", "merge", "--ff-only", target_head], cwd=repo_dir, timeout=180)
+      rc = await jobs.stream_exec(job, ["git", *args], cwd=repo_dir, timeout=180)
       rc_after, after_out = await jobs.capture_exec(["git", "rev-parse", "HEAD"], cwd=repo_dir, timeout=10)
       after_head = after_out.strip() if rc_after == 0 else ""
       clear_git_status_cache()
       if rc == 0:
         clear_recovered_git_ref_error()
-      if rc == 0 and did_git_pull_update(job.get("log") or ""):
+      if rc == 0 and before_head != after_head:
         write_git_pull_time()
+        if args[0] == "switch":  # a merge ends with this line, and the web asks for a reboot when it reads "files changed"
+          await jobs.stream_exec(job, ["git", "diff", "--shortstat", before_head, after_head], cwd=repo_dir, timeout=120)
       update_summary = await _build_git_update_summary_async(repo_dir, before_head, after_head, job.get("log") or "") if rc == 0 else None
       result = jobs.result_from_log(job, rc, update_summary=update_summary, summary_key="git_result_pull_done") if update_summary else jobs.result_from_log(job, rc)
       jobs.finish(job, ok=rc == 0, result=result)
@@ -594,7 +599,7 @@ async def _run_tool_job(job: Dict[str, Any]) -> None:
       count = min(int(body.get("count") or 20), 50)
       jobs.progress(job, message="git log", current=1, total=1)
       rc, out = await jobs.capture_exec(
-        ["git", "log", f"--oneline", f"-{count}"],
+        await run_locked_thread(log_command, repo_dir, count),
         cwd=repo_dir,
         timeout=30,
       )
@@ -980,15 +985,18 @@ async def _dispatch_sync(request: web.Request, body: Dict[str, Any]) -> web.Resp
         return web.json_response({"ok": False, "rc": rc_config, "out": out_config})
       rc_before, before_out = run(["git", "rev-parse", "HEAD"], cwd=REPO_DIR)
       before_head = before_out.strip() if rc_before == 0 else ""
-      rc, out = run(["git", "merge", "--ff-only", target_head], cwd=REPO_DIR)
+      args = await run_locked_thread(pull_args, REPO_DIR, target_head)
+      rc, out = run(["git", *args], cwd=REPO_DIR)
       out = (out_config + "\n" + out).strip()
       rc_after, after_out = run(["git", "rev-parse", "HEAD"], cwd=REPO_DIR)
       after_head = after_out.strip() if rc_after == 0 else ""
       clear_git_status_cache()
       if rc == 0:
         clear_recovered_git_ref_error()
-      if rc == 0 and did_git_pull_update(out):
+      if rc == 0 and before_head != after_head:
         write_git_pull_time()
+        if args[0] == "switch":
+          out += "\n" + run(["git", "diff", "--shortstat", before_head, after_head], cwd=REPO_DIR)[1]
       update_summary = _build_git_update_summary_sync(REPO_DIR, before_head, after_head, out) if rc == 0 else None
       payload = {"ok": rc == 0, "rc": rc, "out": out, "summary_key": "git_result_pull_done"}
       if update_summary:
@@ -1172,7 +1180,7 @@ async def _dispatch_sync(request: web.Request, body: Dict[str, Any]) -> web.Resp
 
     if action == "git_log":
       count = min(int(body.get("count") or 20), 50)
-      rc, out = run(["git", "log", "--oneline", f"-{count}"], cwd=REPO_DIR)
+      rc, out = run(await run_locked_thread(log_command, REPO_DIR, count), cwd=REPO_DIR)
       rc_head, out_head = run(["git", "rev-parse", "--short", "HEAD"], cwd=REPO_DIR)
       current_commit = out_head.strip() if rc_head == 0 else ""
       commits = []
