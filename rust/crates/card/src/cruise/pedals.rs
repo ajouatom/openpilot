@@ -552,6 +552,9 @@ pub(super) mod tests {
             lead_preview: false,
             writes: Vec::new(),
             prints: Vec::new(),
+            speed_sync: false,
+            speed_press: None,
+            vehicle_remote: None,
         }
     }
 

@@ -61,6 +61,19 @@ impl LongitudinalPlanner {
             self.cluster_ratio = car.v_clu_ratio;
             cruise *= car.v_clu_ratio;
         }
+        if let Some(dash) = &mut self.dash_speed {
+            if input.tesla.updated && input.tesla.can_valid && !input.tesla.sensors_invalid {
+                dash.observe(speed, car.v_ego_cluster, car.a_ego, car.standstill);
+                dash.save(mono_clock());
+            }
+            // Any other limit of the speed is a true one and stays as it is.
+            if car.v_cruise != 255.
+                && self.cruise_kph == cruise_kph
+                && [0., 1.].contains(&car.v_clu_ratio)
+            {
+                cruise = dash.target(cruise);
+            }
+        }
         let off = if self.vehicle.longitudinal_control {
             input.control_state == LongControlState::Off
         } else {

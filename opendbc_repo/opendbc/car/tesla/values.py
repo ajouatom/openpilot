@@ -142,6 +142,8 @@ class TeslaSafetyFlags(IntFlag):
   FSD_14 = 2
   AUTO_SPEED_LIMIT = 4
   AUTO_TURN_SIGNALS = 8
+  HW4_GEN2 = 16
+  SPEED_SYNC = 32
 
 
 class TeslaFlags(IntFlag):
@@ -152,6 +154,10 @@ class TeslaFlags(IntFlag):
   AUTO_SPEED_LIMIT = 16
   AUTO_TURN_SIGNALS = 32
   CAN_TRAFFIC_STOP = 64
+  HW4_GEN2 = 128
+  HW4_GEN2_VEHICLE_BUS = 256
+  SPEED_SYNC = 512
+  DASH_SPEED = 1024
 
 
 DBC = CAR.create_dbc_map()

@@ -277,6 +277,7 @@ pub struct Tesla {
     lamps: u8,
     over_other: bool,
     journey: crate::indicator::tesla_turn::TeslaTurnJourney,
+    last_wheel_event: u64,
 }
 
 impl Default for DesireHelper {
@@ -1233,7 +1234,23 @@ impl DesireHelper {
             }
         }
         let mut lever_decided_turn = false;
-        let mut remote = command(input.lateral_active && car.can_valid && !below_speed && !trailer);
+        let remote_allowed = input.lateral_active && car.can_valid && !below_speed && !trailer;
+        let mut remote = command(remote_allowed);
+        // carrot 9ded8689a: a Tesla's right wheel asks as the Bluetooth remote does, once.
+        let event = car.wheel_lane_event;
+        if event.unsigned_abs() > self.tesla.last_wheel_event {
+            self.tesla.last_wheel_event = event.unsigned_abs();
+            let age = input.indicator.boot - event.unsigned_abs() as f64 * 1e-9;
+            if remote.is_none()
+                && remote_allowed
+                && !driver_enabled
+                && stalk_press == 0
+                && lever == 0
+                && (0. ..0.15).contains(&age)
+            {
+                remote = Some(if event > 0 { "laneRight" } else { "laneLeft" }.to_owned());
+            }
+        }
         // Separate authenticated voice intent: never synthesize remote events,
         // steering torque or a lamp acknowledgement; all FSM gates remain.
         let now = input.indicator.now;
@@ -4627,6 +4644,37 @@ mod remote_lane_tests {
         let (started, _, lamp) = press(&input(60.));
         assert!(started);
         assert_eq!(lamp, Some((0, false)));
+    }
+
+    /// carrot 9ded8689a: carState repeats the event for 0.1 s.
+    #[test]
+    fn a_teslas_wheel_asks_for_one_lane_change_while_it_is_fresh() {
+        let change = |event: i64, age: f64| {
+            let mut road = input(60.);
+            let mut helper = DesireHelper::new(false, None).with_tesla(false, 1);
+            for _ in 0..40 {
+                helper.update(&road, Config::default, |_| None).unwrap();
+            }
+            road.indicator.boot = event.unsigned_abs() as f64 * 1e-9 + age;
+            road.car.wheel_lane_event = event;
+            let mut sides = Vec::new();
+            for frame in 0..60 {
+                if frame == 2 {
+                    road.car.wheel_lane_event = 0;
+                }
+                helper.update(&road, Config::default, |_| None).unwrap();
+                if helper.lane_change_state == State::Starting {
+                    sides.push(helper.lane_change_direction);
+                }
+                road.indicator.boot += 0.05;
+            }
+            sides.dedup();
+            sides
+        };
+        assert_eq!(change(-10_000_000_000, 0.05), [1]);
+        assert_eq!(change(10_000_000_000, 0.05), [2]);
+        assert!(change(-10_000_000_000, 0.2).is_empty());
+        assert!(change(0, 0.).is_empty());
     }
 
     #[test]

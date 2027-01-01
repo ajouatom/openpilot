@@ -12,7 +12,10 @@ mod road_limit;
 mod state;
 pub mod toyota_pcm;
 use crate::{
-    brands::hyundai::{parameters::setting_int, settings_float},
+    brands::{
+        hyundai::{parameters::setting_int, settings_float},
+        tesla::speed_sync::{self, Press},
+    },
     core::{Error, StateTail},
 };
 use num_traits::ToPrimitive;
@@ -43,6 +46,10 @@ pub struct CruiseCarrot {
     lead_preview: bool,
     writes: Vec<(String, Vec<u8>)>,
     prints: Vec<String>,
+    /// `TeslaSpeedSync`: speed presses go to the car's own cruise.
+    speed_sync: bool,
+    speed_press: Option<Press>,
+    vehicle_remote: Option<&'static str>,
 }
 impl CruiseCarrot {
     pub fn new(
@@ -73,6 +80,9 @@ impl CruiseCarrot {
             lead_preview: false,
             writes: Vec::new(),
             prints: Vec::new(),
+            speed_sync: speed_sync::selected(cp),
+            speed_press: None,
+            vehicle_remote: None,
         })
     }
     pub fn set_speedcam_gas_tok_consumed(&mut self, consumed: bool) {
@@ -93,10 +103,11 @@ impl CruiseCarrot {
     fn float(&self, key: &str) -> Result<f64, Error> {
         Ok(settings_float::read(&self.params, key)?)
     }
-    /// SpeedFromPCM: the set speed is that of the car's own cruise.
+    /// SpeedFromPCM or TeslaSpeedSync: the set speed is that of the car's own cruise.
     fn car_owns_set_speed(&self) -> bool {
         self.pcm_cruise
-            && (self.s.speed_from_pcm == 1
+            && (self.speed_sync
+                || self.s.speed_from_pcm == 1
                 || (self.s.speed_from_pcm == 3 && self.brand == "toyota"))
     }
     fn add_log(&mut self, log: &str) {
@@ -558,6 +569,12 @@ impl StateTail for CruiseCarrot {
     }
     fn set_stock_adopt_kph(&mut self, kph: f64) {
         self.s.stock_adopt_kph = kph;
+    }
+    fn set_vehicle_remote(&mut self, command: Option<&'static str>) {
+        self.vehicle_remote = command;
+    }
+    fn take_speed_press(&mut self) -> Option<Press> {
+        self.speed_press.take()
     }
     fn update(
         &mut self,

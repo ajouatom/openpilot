@@ -3,7 +3,10 @@ mod input;
 mod publication;
 mod readiness;
 mod step;
-use crate::{firmware_query::StartupIo, toggle::MainToggle, xiaoge::VisionResult};
+use crate::{
+    brands::tesla::speed_sync::Press, firmware_query::StartupIo, toggle::MainToggle,
+    xiaoge::VisionResult,
+};
 use capnp::message::{Builder, HeapAllocator};
 pub use diagnostics::Diagnostics;
 use openpilot_can::{Frame, Packet};
@@ -190,6 +193,30 @@ pub trait Vehicle {
     fn stock_adopt_kph(&self) -> f64 {
         0.
     }
+    /// Frames that do not wait for a live carControl (Tesla turn-signal cancel).
+    fn take_urgent(&mut self) -> Vec<Frame> {
+        Vec::new()
+    }
+    /// Tesla: the function a wheel or lever gesture of this cycle is for, a remote command
+    /// of the cruise or the name of a switch. A lane request goes into `state`.
+    fn gesture(
+        &mut self,
+        _state: car_state::Builder<'_>,
+        _packets: &[Packet],
+        _subscribers: &State,
+        _now_ns: u64,
+    ) -> Result<Option<&'static str>, Error> {
+        Ok(None)
+    }
+    /// Tesla `TeslaSpeedSync`: a press of the ring, and the status for `logCarrot`.
+    fn sync_speed(
+        &mut self,
+        _state: car_state::Builder<'_>,
+        _press: Option<Press>,
+        _now_ns: u64,
+    ) -> Result<(), Error> {
+        Ok(())
+    }
     fn update(&mut self, packets: &[Packet], now_ns: u64) -> Result<Message, Error>;
     fn init(&mut self, io: &mut impl StartupIo) -> Result<(), Error>;
     fn apply(&mut self, input: ApplyInput<'_>) -> Result<ApplyOutput, Error>;
@@ -202,6 +229,12 @@ pub trait StateTail {
     }
     fn set_speedcam_gas_tok_consumed(&mut self, _consumed: bool) {}
     fn set_stock_adopt_kph(&mut self, _kph: f64) {}
+    /// A remote command of this cycle that came from the car itself.
+    fn set_vehicle_remote(&mut self, _command: Option<&'static str>) {}
+    /// A speed press that the car's own cruise has to answer.
+    fn take_speed_press(&mut self) -> Option<Press> {
+        None
+    }
     fn take_prints(&mut self) -> Vec<String> {
         Vec::new()
     }

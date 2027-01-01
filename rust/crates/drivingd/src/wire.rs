@@ -98,6 +98,7 @@ pub fn desire_input(
             auto_turn_signal_ready_request_id: car.get_auto_turn_signal_ready_request_id(),
             vehicle_sensors_invalid: car.get_vehicle_sensors_invalid(),
             standstill: car.get_standstill(),
+            wheel_lane_event: car.get_tesla_wheel_lane_event(),
         },
         model: Model {
             lane_lines,

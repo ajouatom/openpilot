@@ -1,6 +1,7 @@
 use super::{
     parameters::{parameters, ParamsInput},
     speed_limit::SpeedLimit,
+    speed_sync::{self, SpeedSync},
     state::State,
     steering::{self, Coop, SteeringInput},
     Error, AUTO_SPEED_LIMIT, FSD_14,
@@ -32,6 +33,8 @@ pub struct Controller {
     pub l_jerk: f64,
     pub coop: Coop,
     pub speed_limit: SpeedLimit,
+    /// Instead of `speed_limit` with `TeslaSpeedSync`.
+    pub speed_sync: Option<SpeedSync>,
     packer: Packer,
     vm: VehicleModel,
     flags: u32,
@@ -71,6 +74,7 @@ impl Controller {
                 configured: cp.get_flags() & AUTO_SPEED_LIMIT != 0,
                 ..SpeedLimit::default()
             },
+            speed_sync: speed_sync::selected(cp).then(SpeedSync::default),
             packer: Packer::new(Arc::clone(&state.party.dbc)),
             vm,
             flags: cp.get_flags(),
@@ -150,7 +154,14 @@ impl Controller {
     ) -> Result<ApplyOutput, Error> {
         let cc = input.control;
         let actuators = cc.get_actuators()?;
-        let mut can = self.speed_limit.update(cc, state, input.now_ns)?;
+        let mut can = if let Some(sync) = &mut self.speed_sync {
+            let (allowed, pedal) = SpeedSync::allowed(cc, state)?;
+            sync.update(allowed, pedal, input.now_ns as i64)
+                .into_iter()
+                .collect()
+        } else {
+            self.speed_limit.update(cc, state, input.now_ns)?
+        };
         let cs = state.out.get_root_as_reader::<car_state::Reader>()?;
         let lat = cc.get_lat_active() && !state.extras.steering_disengage;
         if self.frame.is_multiple_of(2) {

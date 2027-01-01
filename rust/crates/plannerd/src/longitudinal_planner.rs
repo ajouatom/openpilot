@@ -183,6 +183,8 @@ pub struct LongitudinalPlanner {
         crate::tesla_traffic_stop::Decision,
     )>,
     tesla_blended: bool,
+    /// Tesla `TeslaDashSpeed`.
+    pub dash_speed: Option<crate::dash_speed::DashSpeed>,
 }
 
 impl LongitudinalPlanner {
@@ -202,6 +204,7 @@ impl LongitudinalPlanner {
             noo_stop: Default::default(),
             noo: None,
             tesla_blended: false,
+            dash_speed: None,
             vehicle,
             mpc: LongitudinalMpc::load(directory, crate::types::PlannerMode::Acc, dt)?,
             fcw: false,

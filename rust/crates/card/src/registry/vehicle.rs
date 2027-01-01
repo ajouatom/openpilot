@@ -48,6 +48,37 @@ impl Vehicle for Interface {
             Vec::new()
         }
     }
+    fn take_urgent(&mut self) -> Vec<openpilot_can::Frame> {
+        if let Self::Tesla(vehicle) = self {
+            vehicle.take_urgent()
+        } else {
+            Vec::new()
+        }
+    }
+    fn gesture(
+        &mut self,
+        state: car_state::Builder<'_>,
+        packets: &[Packet],
+        subscribers: &openpilot_messaging::state::State,
+        now_ns: u64,
+    ) -> Result<Option<&'static str>, Error> {
+        if let Self::Tesla(vehicle) = self {
+            Ok(vehicle.gesture(state, packets, subscribers, now_ns)?)
+        } else {
+            Ok(None)
+        }
+    }
+    fn sync_speed(
+        &mut self,
+        state: car_state::Builder<'_>,
+        press: Option<crate::brands::tesla::speed_sync::Press>,
+        now_ns: u64,
+    ) -> Result<(), Error> {
+        if let Self::Tesla(vehicle) = self {
+            vehicle.sync_speed(state, press, now_ns)?;
+        }
+        Ok(())
+    }
     fn stock_adopt_kph(&self) -> f64 {
         if let Self::Hyundai(vehicle) = self {
             vehicle.state.stock_adopt.kph

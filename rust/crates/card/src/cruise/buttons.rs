@@ -1,6 +1,6 @@
 use super::pedals::CancelTimer;
 use super::{CruiseCarrot, Number};
-use crate::core::Error;
+use crate::{brands::tesla::speed_sync::Press, core::Error};
 use openpilot_cereal::car_capnp::car_state::{self, button_event::Type as Button};
 
 const REMOTE_BUTTONS: [&str; 5] = [
@@ -363,6 +363,31 @@ impl CruiseCarrot {
         let mut remote = self.commands.read(idle, now);
         if self.commands.is_repeat && !enabled {
             remote = None;
+        }
+        if let Some(command) = self.vehicle_remote.take() {
+            remote.get_or_insert_with(|| command.to_owned());
+        }
+        if self.speed_sync {
+            let ticks = match remote.as_deref() {
+                Some("accelCruise") => 1,
+                Some("decelCruise") => -1,
+                Some("accelCruiseLong") => 5,
+                Some("decelCruiseLong") => -5,
+                _ => 0,
+            };
+            if ticks != 0 {
+                remote = None;
+                self.speed_press = Some(Press {
+                    ticks,
+                    active: enabled
+                        && self.long_active
+                        && self.assistant_speed_valid
+                        && cs.get_cruise_state()?.get_enabled(),
+                    metric: self.s.is_metric,
+                    minimum: self.s._cruise_speed_min.max(30.),
+                    maximum: self.s._cruise_speed_max,
+                });
+            }
         }
         // The lowest set speed, as at the end of update_at.
         let floor = if self.pcm_cruise { 30. } else { 0. };
@@ -778,6 +803,33 @@ mod tests {
             .unwrap();
         c.update_buttons(cs, true, Number::int(80.), 1.).unwrap();
         c.s.log.clone()
+    }
+
+    /// carrot test_tesla_ring.py: the car's own set speed answers, and cruise never starts.
+    #[test]
+    fn with_the_speed_sync_a_ring_press_goes_to_the_car() {
+        for (enabled, command, ticks) in [
+            (true, "accelCruise", Some(1)),
+            (true, "decelCruiseLong", Some(-5)),
+            (false, "accelCruise", Some(1)),
+            (true, "carrotCruise", None),
+        ] {
+            let mut c = super::super::pedals::tests::cruise();
+            (c.speed_sync, c.pcm_cruise) = (true, true);
+            (c.long_active, c.assistant_speed_valid) = (true, true);
+            c.vehicle_remote = Some(command);
+            let mut message = capnp::message::Builder::new_default();
+            let mut cs = message.init_root::<super::car_state::Builder<'_>>();
+            cs.reborrow().init_cruise_state().set_enabled(true);
+            let cs = cs.into_reader();
+            let speed = c.update_buttons(cs, enabled, Number::int(80.), 1.).unwrap();
+            assert_eq!((speed.value, c.s._activate_cruise), (80., 0), "{command}");
+            let press = c.speed_press.take();
+            assert_eq!(press.map(|p| p.ticks), ticks, "{command}");
+            assert!(press.is_none_or(|p| p.active == enabled && p.minimum == 30.));
+            assert!(c.vehicle_remote.is_none());
+            assert!(c.car_owns_set_speed());
+        }
     }
 
     #[test]

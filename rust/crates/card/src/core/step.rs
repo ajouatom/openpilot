@@ -20,6 +20,11 @@ impl Card {
             tail.cruise_speed_kph(),
         );
         let mut message = vehicle.update(packets, decoded)?;
+        let urgent = vehicle.take_urgent();
+        if !urgent.is_empty() {
+            let bytes = can_wire::sendcan(&urgent, true, publication::event_time(io)?)?;
+            io.publish("sendcan", &bytes)?;
+        }
         vehicle.emit_diagnostics(io)?;
         let updated = io.monotonic_ns();
         io.update_subscribers()?;
@@ -52,6 +57,13 @@ impl Card {
         if can_result != self.can_parser_result {
             io.put_nonblocking("CanParserResult", can_result.as_bytes())?;
             self.can_parser_result = can_result;
+        }
+        match vehicle.gesture(state.reborrow(), packets, io.subscribers(), subscribed)? {
+            Some(key @ ("AlwaysLateral" | "ExperimentalMode")) => {
+                let on = self.settings.get_bool(key)?;
+                io.put_nonblocking(key, if on { b"0" } else { b"1" })?;
+            }
+            command => tail.set_vehicle_remote(command),
         }
         self.vision_sources =
             xiaoge::record_sources(state.reborrow(), self.vision.as_ref(), subscribed);
@@ -108,6 +120,7 @@ impl Card {
             )?;
         }
         tail.project(state.reborrow())?;
+        vehicle.sync_speed(state.reborrow(), tail.take_speed_press(), subscribed)?;
         // DM counts the same edges using the published timestamp. Two clock
         // reads could disagree at the 500 ms boundary.
         let state_time = publication::event_time(io)?;
