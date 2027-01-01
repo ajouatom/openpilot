@@ -71,6 +71,7 @@ pub(super) struct Score {
     recent: VecDeque<[f64; VALUES]>,
     past: VecDeque<Past>,
     since_stop: f64,
+    last: Option<f64>,
 }
 
 impl Default for Score {
@@ -79,11 +80,36 @@ impl Default for Score {
             recent: VecDeque::new(),
             past: VecDeque::new(),
             since_stop: STOP_MAX_M,
+            last: None,
         }
     }
 }
 
 impl Score {
+    /// Steps a frame of another model, whose outputs the weights do not know: only the way
+    /// from the last stop goes on.
+    pub fn skip(&mut self, now: f64, v_ego: f64) {
+        self.drive(now, v_ego);
+        self.forget();
+    }
+
+    fn forget(&mut self) {
+        self.recent.clear();
+        self.past.clear();
+    }
+
+    fn drive(&mut self, now: f64, v_ego: f64) {
+        let dt = self.last.replace(now).map_or(0., |last| now - last);
+        if dt > GAP_S {
+            self.forget();
+        } else if v_ego.is_finite() {
+            self.since_stop = (self.since_stop + v_ego * dt).min(STOP_MAX_M);
+        }
+        if 3.6 * v_ego < 1. {
+            self.since_stop = 0.;
+        }
+    }
+
     /// Steps one published model frame, with or without a lever. `line` is
     /// carState.leftLaneLine; `lead_m` is infinite without a car ahead. NaN
     /// when anything is missing.
@@ -96,16 +122,7 @@ impl Score {
         values: [f64; VALUES],
     ) -> f64 {
         let speed = 3.6 * v_ego;
-        let dt = self.past.back().map_or(0., |last| now - last.t);
-        if dt > GAP_S {
-            self.recent.clear();
-            self.past.clear();
-        } else if v_ego.is_finite() {
-            self.since_stop = (self.since_stop + v_ego * dt).min(STOP_MAX_M);
-        }
-        if speed < 1. {
-            self.since_stop = 0.;
-        }
+        self.drive(now, v_ego);
         self.recent.push_back(values);
         if self.recent.len() > MEDIAN {
             self.recent.pop_front();
@@ -200,6 +217,23 @@ mod tests {
                 "{missing}"
             );
         }
+    }
+
+    #[test]
+    fn what_another_model_saw_is_no_part_of_the_score() {
+        let stop = |score: &mut Score| score.update(0., 0., 10, f64::INFINITY, road(0.));
+        let (mut one, mut two) = (Score::default(), Score::default());
+        stop(&mut one);
+        stop(&mut two);
+        run(&mut one, 40, 0.05, 0.);
+        run(&mut two, 40, 0.05, 0.9);
+        for i in 41..50 {
+            one.skip(i as f64 * 0.05, 8.);
+            two.skip(i as f64 * 0.05, 8.);
+        }
+        assert!((one.since_stop - 8. * 49. * 0.05).abs() < 1e-6);
+        let [one, two] = [one, two].map(|mut score| run(&mut score, 1, 2.5, 0.));
+        assert!(one.is_finite() && one.to_bits() == two.to_bits());
     }
 
     #[test]

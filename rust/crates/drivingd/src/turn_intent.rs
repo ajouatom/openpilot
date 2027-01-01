@@ -4,9 +4,10 @@
 //! log events show both, beside DesireHelper's own verdicts for that frame,
 //! when the latch, hold reason or candidate changes and on every take.
 //!
-//! On IONIQ 5 PE with native CD210 a learned score (`score`) decides on the
-//! left, and the separate turnIntentShadow event summarizes a latch after it
-//! ends. That one never feeds a candidate to the helper.
+//! On IONIQ 5 PE a learned score (`score`) decides on the left where native
+//! CD210 answers the frame, the rules where an eGPU does. The separate
+//! turnIntentShadow event summarizes a latch after it ends. That one never
+//! feeds a candidate to the helper.
 mod score;
 mod shadow;
 
@@ -81,7 +82,8 @@ impl TurnIntentLog {
     /// Steps the detector on the modelV2 just published and hands a candidate
     /// to `helper`. `read` is when this frame's carState and carControl were
     /// taken from the SubMaster. A failure is dropped: observability must not
-    /// interrupt the model loop.
+    /// interrupt the model loop. `embedding` is there only for a frame that the
+    /// native model answered.
     pub fn observe(
         &mut self,
         logger: &mut Logger,
@@ -97,10 +99,13 @@ impl TurnIntentLog {
             self.observe_shadow(logger, None, None);
             return;
         };
-        let seen = self
-            .score
-            .as_mut()
-            .map(|score| left(score, model, topics, read, &frame, car, helper).unwrap_or(UNKNOWN));
+        let seen = self.score.as_mut().and_then(|score| {
+            if embedding.is_none() {
+                score.skip(frame.t, frame.car.map_or(f64::NAN, |car| car.v_ego));
+                return None;
+            }
+            Some(left(score, model, topics, read, &frame, car, helper).unwrap_or(UNKNOWN))
+        });
         self.detector.left = seen;
         let step = self.detector.update(&frame);
         if let Some(step) = step.filter(|step| step.candidate) {
@@ -453,9 +458,13 @@ mod tests {
     use capnp::message::Builder;
 
     fn topics(lever_valid: bool) -> Result<Topics, Error> {
+        topics_at(10_000_000_000, lever_valid, 2)
+    }
+
+    fn topics_at(ns: u64, lever_valid: bool, direction: u8) -> Result<Topics, Error> {
         let mut car = Builder::new_default();
         let mut root = car.init_root::<event::Builder<'_>>();
-        root.set_log_mono_time(10_000_000_000);
+        root.set_log_mono_time(ns);
         root.set_valid(true);
         let mut cs = root.init_car_state();
         cs.set_can_valid(true);
@@ -463,15 +472,15 @@ mod tests {
         cs.set_v_ego(5.);
         cs.set_blinker_lever(2);
         cs.set_turn_signal_driver_valid(lever_valid);
-        cs.set_turn_signal_driver_direction(2);
+        cs.set_turn_signal_driver_direction(direction);
         let mut control = Builder::new_default();
         let mut root = control.init_root::<event::Builder<'_>>();
-        root.set_log_mono_time(10_005_000_000);
+        root.set_log_mono_time(ns + 5_000_000);
         root.set_valid(true);
         root.init_car_control().set_lat_active(true);
         let mut state = Topics::new(&["carState", "carControl"], Default::default())?;
         state.update(
-            10.01,
+            ns as f64 * 1e-9 + 0.01,
             &[
                 capnp::serialize::write_message_to_words(&car),
                 capnp::serialize::write_message_to_words(&control),
@@ -588,6 +597,52 @@ mod tests {
         }
         // Without radarState nothing is asked on the left.
         assert!(lead(&topics(true)?, 10.03).is_err());
+        Ok(())
+    }
+
+    /// An eGPU drives, CD210 waits: its weights say nothing about the other model's outputs.
+    #[test]
+    fn on_a_frame_of_another_model_the_rules_decide_on_the_left() -> Result<(), Error> {
+        let dir = tempfile::tempdir()?;
+        let endpoint = format!("ipc://{}", dir.path().join("log").display());
+        let mut logger = openpilot_logging::producer::Factory::new(endpoint)?.logger();
+        let native = [0.; 512];
+        for (embedding, asked) in [(Some(&native[..]), None), (None, Some((1, false)))] {
+            let mut log = TurnIntentLog::for_car("HYUNDAI_IONIQ_5_PE", "cd210");
+            let mut helper = DesireHelper::default();
+            for frame in 0..30 {
+                let ns = 10_000_000_000 + frame * 50_000_000;
+                let mut message = Builder::new_default();
+                let mut root = message.init_root::<event::Builder<'_>>();
+                root.set_log_mono_time(ns + 50_000_000);
+                root.set_valid(true);
+                let mut model = root.init_model_v2();
+                let mut lines = model.reborrow().init_lane_lines(4);
+                lines.reborrow().get(1).set_y(&[-1.7_f32][..])?;
+                lines.get(2).set_y(&[1.8_f32][..])?;
+                let mut edges = model.reborrow().init_road_edges(2);
+                edges.reborrow().get(0).set_y(&[-3_f32][..])?;
+                edges.get(1).set_y(&[6_f32][..])?;
+                model
+                    .reborrow()
+                    .set_lane_line_probs(&[0.1, 0.9, 0.9, 0.2][..])?;
+                model
+                    .reborrow()
+                    .init_orientation()
+                    .set_z(&[0_f32; 33][..])?;
+                model.init_meta().set_desire_state(&[0_f32; 8][..])?;
+                log.observe(
+                    &mut logger,
+                    message.get_root_as_reader()?,
+                    &topics_at(ns, true, 1)?,
+                    ns as f64 * 1e-9 + 0.02,
+                    &mut helper,
+                    embedding,
+                );
+            }
+            let got = helper.turn_intent.map(|(side, _)| (side, helper.rule_turn));
+            assert_eq!(got, asked);
+        }
         Ok(())
     }
 
