@@ -780,7 +780,7 @@ msgstr "도로를 주시하세요"
 
 #: openpilot/selfdrive/selfdrived/events.py
 msgid "Pedal Pressed"
-msgstr "페달에서 발을 떼세요"
+msgstr "페달을 밟고 있습니다"
 
 #: openpilot/selfdrive/ui/widgets/setup.py
 msgid "Please connect to Wi-Fi to complete initial pairing"

@@ -290,7 +290,7 @@ mod tests {
             ("manualRestart", "직접 출발하세요"),
             ("speedTooLow", "오픈파일럿이 해제되었습니다"),
             ("speedTooLow", "속도가 너무 낮습니다"),
-            ("pedalPressed", "페달에서 발을 떼세요"),
+            ("pedalPressed", "페달을 밟고 있습니다"),
             ("brakeHold", "오토홀드 작동 중"),
             ("trafficSignChanged", "신호가 바뀌었습니다"),
         ] {
