@@ -64,19 +64,19 @@ pub fn run(
     // non-CD210 model is a catalog next to CD210's. Any failure to load it
     // keeps driving on CD210, and the screen badge and Carrot Web show it
     // through InternalDrivingModelStatus.
-    let wanted = openpilot_driving_modeld::internal_model::selected(
+    let (wanted, mut selection_error) = openpilot_driving_modeld::internal_model::of_this_drive(
         parameters::integer(&params, "InternalDrivingModel").unwrap_or(0),
+        params.get("InternalDrivingModelStatus")?.as_deref(),
     );
-    let mut selection_error = None;
-    let alternative =
-        if wanted.directory == openpilot_driving_modeld::internal_model::CD210.directory {
-            None
-        } else {
-            let path = options.catalog.with_file_name(wanted.directory);
-            Catalog::load(&path)
-                .map_err(|error| selection_error = Some(format!("model files: {error}")))
-                .ok()
-        };
+    let cd210 = &openpilot_driving_modeld::internal_model::CD210;
+    let alternative = if wanted == cd210 || selection_error.is_some() {
+        None
+    } else {
+        let path = options.catalog.with_file_name(wanted.directory);
+        Catalog::load(&path)
+            .map_err(|error| selection_error = Some(format!("model files: {error}")))
+            .ok()
+    };
     let mut runtime = match alternative
         .as_ref()
         .map(|alternative| process::model(alternative, &layout, logger))

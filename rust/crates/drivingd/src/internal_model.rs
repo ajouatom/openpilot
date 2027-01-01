@@ -68,6 +68,21 @@ pub fn selected(value: i32) -> &'static Model {
         .unwrap_or(&MODELS[0])
 }
 
+/// The model of this drive, and why it does not run if it already failed. The manager clears
+/// InternalDrivingModelStatus when a drive starts, so one that is there comes from a modeld
+/// that ended in this drive: a choice made since then waits for the next drive, and what did
+/// not load is not tried again.
+#[must_use]
+pub fn of_this_drive(choice: i32, status: Option<&[u8]>) -> (&'static Model, Option<String>) {
+    let status: serde_json::Value = status
+        .and_then(|bytes| serde_json::from_slice(bytes).ok())
+        .unwrap_or_default();
+    match MODELS.iter().find(|model| status["selected"] == model.id) {
+        Some(model) => (model, status["error"].as_str().map(str::to_owned)),
+        None => (selected(choice), None),
+    }
+}
+
 /// The model a loaded bundle actually runs, from its contract and checkpoint.
 #[must_use]
 pub fn identify(bundle: &Bundle) -> &'static Model {
@@ -94,7 +109,49 @@ pub fn identify(bundle: &Bundle) -> &'static Model {
 
 #[cfg(test)]
 mod tests {
-    use super::{selected, MODELS};
+    use super::{of_this_drive, selected, MODELS};
+
+    #[test]
+    fn a_choice_made_while_driving_waits_for_the_next_drive() {
+        let root = tempfile::tempdir().unwrap();
+        let params = openpilot_params::Params::open(root.path(), "d").unwrap();
+        let model = |choice| {
+            let status = params.get("InternalDrivingModelStatus").unwrap();
+            let (model, error) = of_this_drive(choice, status.as_deref());
+            (model.id, error)
+        };
+        for (choice, status, again) in [
+            (
+                0,
+                r#"{"selected":"cd210","running":"cd210","error":null}"#,
+                None,
+            ),
+            (
+                4,
+                r#"{"selected":"dtr6","running":"dtr6","error":null}"#,
+                None,
+            ),
+            (
+                4,
+                r#"{"selected":"dtr6","running":"cd210","error":"load: x"}"#,
+                Some("load: x".to_owned()),
+            ),
+        ] {
+            let first = model(choice);
+            assert_eq!(first, (MODELS[choice as usize].id, None));
+            params
+                .put("InternalDrivingModelStatus", status.as_bytes())
+                .unwrap();
+            assert_eq!(model(1), (first.0, again));
+            // The manager, when the next drive starts.
+            params
+                .clear(openpilot_params::CLEAR_ON_ONROAD_TRANSITION)
+                .unwrap();
+            assert_eq!(model(1), ("cheddar", None));
+        }
+        params.put("InternalDrivingModelStatus", b"[").unwrap();
+        assert_eq!(model(2), ("popv2", None));
+    }
 
     #[test]
     fn param_values_map_to_models_and_unknown_values_to_cd210() {
