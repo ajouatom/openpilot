@@ -2,17 +2,12 @@ use super::{Params, ReadError};
 
 const MAX_BACKUP_VALUE: u64 = 4096;
 
-/// Driving research is opt-in. Only the person using this web may turn it on, so
-/// no backup, profile, assistant or bulk action may carry it.
-pub const RESEARCH_MODE: &str = "CarrotResearchMode";
-
 /// Applies to old backup files as well, even for keys that have no current default.
 pub const BACKUP_EXCLUDED: &[&str] = &[
     "DriverMonitoringSessionDisabled",
     "JetsonLegacyUpdatePending",
     "DriverMonitoringEnabled",
     "ModelVSignalDecel",
-    RESEARCH_MODE,
     // Keep the device's route sequence and updater progress across settings restores.
     "RouteCount",
     "LastUpdateRouteCount",

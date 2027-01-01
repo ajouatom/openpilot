@@ -25,7 +25,7 @@ mod vehicle;
 pub(super) use stock::*;
 pub(super) use vehicle::*;
 
-use super::{RequestId, access::LocalPeer, failure, static_files::encoding};
+use super::{RequestId, failure, static_files::encoding};
 use crate::settings;
 use axum::{
     Extension, Json,
@@ -189,8 +189,6 @@ pub(super) struct SettingsSource {
     #[cfg(target_os = "linux")]
     pub(super) obd: Option<super::Obd>,
     #[cfg(target_os = "linux")]
-    pub(super) research: Option<Arc<super::Research>>,
-    #[cfg(target_os = "linux")]
     pub(super) pairing: Option<Arc<super::Pairing>>,
     pub(super) uploads: Option<crate::upload::Uploads>,
     #[cfg(unix)]
@@ -247,8 +245,6 @@ impl SettingsSource {
             terminal: None,
             #[cfg(target_os = "linux")]
             obd: None,
-            #[cfg(target_os = "linux")]
-            research: None,
             #[cfg(target_os = "linux")]
             pairing: None,
             uploads: None,
@@ -324,15 +320,9 @@ impl SettingsSource {
                 self.obd.as_ref().is_some_and(super::Obd::writable)
             }
             #[cfg(target_os = "linux")]
-            super::STEERING_SUMMARY => self.research.is_some() && self.root.is_some(),
-            #[cfg(target_os = "linux")]
             super::PAIRING => self.pairing.is_some() && self.root.is_some(),
             #[cfg(not(target_os = "linux"))]
-            super::OBD
-            | super::OBD_WATCH
-            | super::OBD_REQUEST
-            | super::STEERING_SUMMARY
-            | super::PAIRING => false,
+            super::OBD | super::OBD_WATCH | super::OBD_REQUEST | super::PAIRING => false,
             #[cfg(unix)]
             POWER_PREVIEW | POWER_APPLY => {
                 self.recovery.is_some() || (self.power.is_some() && self.root.is_some())
@@ -707,7 +697,6 @@ fn catalog(data: &SettingsSnapshot, gzip: bool) -> Option<Response> {
 pub(super) async fn update_setting(
     Extension(id): Extension<RequestId>,
     Extension(source): Extension<SettingsSource>,
-    LocalPeer(local): LocalPeer,
     changes: Result<Json<SettingPatch>, JsonRejection>,
 ) -> Response {
     let patch = match changes {
@@ -716,13 +705,10 @@ pub(super) async fn update_setting(
     };
     #[cfg(unix)]
     {
-        if !local && settings::edit::enables_research(&patch) {
-            return failure(id, StatusCode::FORBIDDEN, ErrorCode::Forbidden);
-        }
         execute(id, move || source.save(patch)).await
     }
     #[cfg(not(unix))]
-    unsupported(id, (source, local, patch))
+    unsupported(id, (source, patch))
 }
 
 #[cfg_attr(feature = "openapi", utoipa::path(get, path = SETTINGS_AUDIT, responses(

@@ -51,7 +51,7 @@ export function profileTrial(brightness) {
       assert.equal(data.id, 'night');
       if (url === path) {
         assert.equal(data.action, 'edit');
-        assert.deepEqual(data.values, { [light]: 95 });
+        assert.deepEqual(data.values, { [light]: 99 });
         Object.assign(values, data.values);
         return route.fulfill({ json: index() });
       }
@@ -118,7 +118,7 @@ export async function checkProfiles(page, trial, labels, accessibility) {
   await view.locator('[data-setting="' + trial.volume + '"]').waitFor({ state: 'hidden' });
   const before = trial.current();
   await Promise.all([page.waitForResponse(/settings\/profiles$/), light.locator('.cw-number-field__btn').first().click()]);
-  await light.locator('.cw-number-field__value').filter({ hasText: '95' }).waitFor();
+  await light.locator('.cw-number-field__value').filter({ hasText: '99' }).waitFor();
   await accessibility();
   assert.ok(await view.evaluate(el => ['.profile-view__toolbar > :first-child', '.settings-list'].every(part =>
     el.querySelector(part).getBoundingClientRect().right <= el.getBoundingClientRect().right + 1)), 'nothing may reach past the page');
@@ -128,7 +128,7 @@ export async function checkProfiles(page, trial, labels, accessibility) {
   });
   // The setting's own window shows the profile value, not the device value.
   await light.locator('.setting-row__main').click();
-  await dialog.locator('dd').first().filter({ hasText: '95%' }).waitFor();
+  await dialog.locator('dd').first().filter({ hasText: '99%' }).waitFor();
   await page.goBack();
   await dialog.waitFor({ state: 'hidden' });
   await view.getByRole('button', { name: p.applyNow, exact: true }).waitFor();

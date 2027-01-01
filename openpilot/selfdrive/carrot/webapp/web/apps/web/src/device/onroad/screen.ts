@@ -11,6 +11,12 @@ export type OnroadShot = { wide: boolean; video: boolean };
 export const onroadSize = { width: 2160, height: 1080 };
 
 /**
+ * How large the camera and the drawing on its road are: as on the device, times the size at which the whole
+ * picture is seen, or filling the place. The texts keep their size and place.
+ */
+export type OnroadCamera = 'device' | 'fill' | number;
+
+/**
  * One drive screen on one canvas. The device's own Rust code draws it.
  * After an Error or a lost WebGL context, destroy it and open another one on a new canvas.
  */
@@ -19,7 +25,7 @@ export interface OnroadScreen {
    * The shown size in CSS pixels, of any shape, and the canvas pixels per CSS pixel. Sets the size of the canvas,
    * not its style. Small places get larger letters and fewer things. Shows the last values again right away.
    */
-  resize(width: number, height: number, ratio: number): void;
+  resize(width: number, height: number, ratio: number, camera: OnroadCamera): void;
   /**
    * The next values, in order, on a steady clock. False when they come from another version of the software
    * or are damaged. The screen stays as it is then.
@@ -36,7 +42,7 @@ export interface OnroadScreen {
 
 type ScreenExports = Exports & {
   screen_open(korean: number): number;
-  screen_resize(width: number, height: number, pixels: number): number;
+  screen_resize(width: number, height: number, pixels: number, camera: number): number;
   screen_reset(): void;
   screen_step(seconds: number, video: number, wide: number): number;
   screen_draw(texture: number): number;
@@ -92,9 +98,10 @@ export async function openOnroad(canvas: HTMLCanvasElement, { locale }: { locale
   });
 
   return {
-    resize(width, height, ratio) {
+    resize(width, height, ratio, camera) {
       const pixels = Math.max(1, Math.round(width * ratio));
-      const rows = call(() => must(wasm.screen_resize(width, height, pixels)));
+      const share = camera === 'device' ? 0 : camera === 'fill' ? -1 : camera;
+      const rows = call(() => must(wasm.screen_resize(width, height, pixels, share)));
       if (canvas.width !== pixels || canvas.height !== rows) {
         canvas.width = pixels;
         canvas.height = rows;

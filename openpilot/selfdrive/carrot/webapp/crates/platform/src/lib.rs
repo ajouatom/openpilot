@@ -13,9 +13,7 @@ pub mod navigation;
 mod params;
 pub use params::power;
 pub mod sound;
-pub use params::{
-    BACKUP_EXCLUDED, BACKUP_FIELDS, BackupField, BackupKind, RESEARCH_MODE, VehicleSelection,
-};
+pub use params::{BACKUP_EXCLUDED, BACKUP_FIELDS, BackupField, BackupKind, VehicleSelection};
 mod state;
 mod system;
 pub mod transfer;

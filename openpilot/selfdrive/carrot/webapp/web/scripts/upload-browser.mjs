@@ -129,6 +129,9 @@ export async function checkUploads(page, api, card, check, route) {
     assert.deepEqual(previews[1], { ...selected, include_all: true });
     assert.deepEqual(writes, []);
     await inspect('upload');
+    // A valid status reply used to leave an endless spinner on older WebViews.
+    const canParse = await page.evaluateHandle(() => Object.getOwnPropertyDescriptor(URL, 'canParse'));
+    await page.evaluate(() => Reflect.deleteProperty(URL, 'canParse'));
     await send.click();
     // The device owns an accepted transfer: the dialog and the checks are done, its own window follows it.
     await dialog.waitFor({ state: 'detached' });
@@ -138,8 +141,14 @@ export async function checkUploads(page, api, card, check, route) {
     finish = true;
     const report = single.locator('.log-job__share textarea');
     await report.waitFor();
+    await page.evaluate(descriptor => {
+      if (descriptor) Object.defineProperty(URL, 'canParse', descriptor);
+    }, canParse);
+    await canParse.dispose();
     assert.equal(await report.inputValue(), share_text);
     await single.locator('[data-notified=true]').waitFor();
+    const [copy, text] = await Promise.all([single.locator('.log-job__copy'), report].map(part => part.boundingBox()));
+    assert.ok(copy.y + copy.height <= text.y, 'the copy button comes before the long text');
     await single.locator('.log-job__copy').click();
     await single.getByRole('status').filter({ hasText: /^(복사했습니다\.|Copied\.|已复制。)$/ }).waitFor();
     await inspect('upload-result');

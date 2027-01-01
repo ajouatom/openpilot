@@ -25,10 +25,7 @@ pub(crate) fn inspect(
     use AssistantBlock::SettingUnavailable;
     if matches!(
         name,
-        "DriverMonitoringEnabled"
-            | "DriverMonitoringSessionDisabled"
-            | "JetsonLegacyUpdatePending"
-            | carrot_platform::RESEARCH_MODE
+        "DriverMonitoringEnabled" | "DriverMonitoringSessionDisabled" | "JetsonLegacyUpdatePending"
     ) {
         return Err(SettingUnavailable);
     }

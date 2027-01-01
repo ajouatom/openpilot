@@ -16,8 +16,6 @@ mod audit;
 mod popular;
 #[cfg(unix)]
 mod profiles;
-#[cfg(target_os = "linux")]
-mod research;
 #[cfg(unix)]
 mod stock;
 #[cfg(unix)]
