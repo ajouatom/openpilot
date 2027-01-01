@@ -71,6 +71,7 @@ struct CarrotMan @0x81c2f05a394cf4af {
 	externalRouteActive @53 : Bool; # connected Carrot TBT/route owner; excludes Waze speed-only input
 	vehicleNaviAtcActive @54 : Bool; # current ATC guidance comes from stock navigation (joongyu01 @43)
 	externalNavigationConnected @55 : Bool; # includes idle apps and Waze, independent of junction display (joongyu01 @44)
+	xSpdPostedKph @56 :UInt16; # posted SDI speed before the control margin, 0 if unavailable (carrot-wip @44)
 }
 
 struct CarrotNaviState @0xaedffd8f31e7b55d {
@@ -428,4 +429,54 @@ struct ObdData @0xa4f1eb3323f5f582 {
   fuelLevel @49 :Float32;             # %
   controlModuleVoltage @50 :Float32;  # V
   ambientAirTemp @51 :Float32;        # degC
+}
+
+# carrot-wip's CarrotMan layout: the Jetson HUD reads our carrotMan with it
+# (jetlink hud/snapshot.rs translates). Never published on our own bus.
+struct JetsonCarrotMan @0xd3a1c7f04b9e2a61 {
+	activeCarrot @0 : Int32;
+	nRoadLimitSpeed @1 : Int32;
+	remote @2 : Text;
+	xSpdType @3 : Int32;
+	xSpdLimit @4 : Int32;
+	xSpdDist @5 : Int32;
+	xSpdCountDown @6 : Int32;
+	xTurnInfo @7 : Int32;
+	xDistToTurn @8 : Int32;
+	xTurnCountDown @9 : Int32;
+	atcType @10 : Text;
+	vTurnSpeed @11 : Int32;
+	szPosRoadName @12 : Text;
+	szTBTMainText @13 : Text;
+	desiredSpeed @14 : Int32;
+	desiredSource @15 : Text;
+	carrotCmdIndex @16 : Int32;
+	carrotCmd @17 : Text;
+	carrotArg @18 : Text;
+	xPosLat @19 : Float32;
+	xPosLon @20 : Float32;
+	xPosAngle @21 : Float32;
+	xPosSpeed @22 : Float32;
+	trafficState @23 : Int32;
+	nGoPosDist @24 : Int32;
+	nGoPosTime @25 : Int32;
+	szSdiDescr @26 : Text;
+	naviPaths @27 : Text;
+	leftSec @28 : Int32;
+	vehicleNaviActive @29 : Bool;
+	vehicleNaviSpeed @30 : Int32;
+	vehicleNaviSectionActive @31 : Bool;
+	vehicleNaviAvailable @32 : Bool;
+	positionFixMonoTime @33 : UInt64; # original fix receipt, never renewed by dead reckoning
+	positionMonoTime @34 : UInt64; # time of the fused/predicted position
+	positionSource @35 :Text;
+	positionHeadingValid @36 :Bool;
+	vehicleNaviCurveCurrentSpeed @37 : Float32; # distance-adjusted 0x094/0x4BA/0x098 curve candidate at current position, kph; 0 when unavailable
+	vehicleNaviCurveIsRamp @38 : Bool; # true when the active curve candidate comes from a 0x098 branch ramp
+	vehicleNaviJunctionType @39 : UInt8; # 0 none, 1 diverge/fork, 2 merge
+	vehicleNaviJunctionSide @40 : UInt8; # 0 unknown, 1 left, 2 right
+	vehicleNaviJunctionDistance @41 : Int32; # meters to junction (0 while inside taper zone)
+	externalRouteActive @42 : Bool; # connected Carrot TBT/route owner; excludes Waze speed-only input
+	vehicleNaviAtcActive @43 : Bool; # current ATC guidance comes from stock navigation
+	xSpdPostedKph @44 :UInt16; # posted SDI speed before the control margin, 0 if unavailable
 }

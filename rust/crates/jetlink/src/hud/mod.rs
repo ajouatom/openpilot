@@ -9,6 +9,7 @@
 //! and navigation media run on low-priority threads; the USB owner only takes
 //! a finished packet, never waits for one, and never changes a model result.
 pub mod camera;
+mod eyes;
 pub mod nav_map;
 pub mod navi;
 mod scheduling;

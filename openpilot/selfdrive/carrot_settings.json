@@ -622,7 +622,8 @@
           "zh": "设备硬件",
           "params": [
             "CommaPedalEnabled",
-            "HardwareC3xLite"
+            "HardwareC3xLite",
+            "JetlinkTransport"
           ]
         }
       ]
@@ -4228,6 +4229,43 @@
       "risk": "high",
       "hidden_devices": ["mici"],
       "keep_changed": true
+    },
+    {
+      "group": "시작",
+      "name": "JetlinkTransport",
+      "title": "Jetlink 외부 연산 연결",
+      "descr": "외부 연산 장치 연결 방식 선택. 환경변수와 설정 파일 우선. USB 직접 연결은 NCM 탐색을 건너뜀. 재시작 필요.\n0: 자동 탐색\n1: USB 직접 연결 (Mac/Jetson)\n2: iOS 유선 전용\n3: 사용 안 함",
+      "egroup": "START",
+      "etitle": "Jetlink External Compute Mode",
+      "edescr": "Choose the external compute link. Environment and mode file take priority. Direct USB skips NCM discovery. Restart required.\n0: Auto\n1: Direct USB (Mac/Jetson)\n2: iOS Cable Only\n3: Off",
+      "cgroup": "启动设置",
+      "ctitle": "Jetlink 外接算力连接模式",
+      "cdescr": "选择外接算力连接方式。环境变量和配置文件优先。USB 直连跳过 NCM 探测。需重启。\n0: 自动探测\n1: USB 直连 (Mac/Jetson)\n2: 仅 iOS 有线\n3: 关闭",
+      "min": 0,
+      "max": 3,
+      "default": 0,
+      "unit": 1,
+      "control": "select",
+      "options": {
+        "ko": [
+          "자동 탐색",
+          "USB 직접 연결 (Mac/Jetson)",
+          "iOS 유선 전용",
+          "사용 안 함"
+        ],
+        "en": [
+          "Auto",
+          "Direct USB (Mac/Jetson)",
+          "iOS Cable Only",
+          "Off"
+        ],
+        "zh": [
+          "自动探测",
+          "USB 直连 (Mac/Jetson)",
+          "仅 iOS 有线",
+          "关闭"
+        ]
+      }
     },
     {
       "group": "시작",

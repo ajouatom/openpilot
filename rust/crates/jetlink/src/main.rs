@@ -383,6 +383,19 @@ fn run() -> Result<(), EntryError> {
     rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive)
         .map_err(std::io::Error::from)?;
     let params = Arc::new(Params::for_runtime()?);
+    let configured = TransportMode::device(params.get("JetlinkTransport")?.as_deref())?;
+    let Some(configured) = configured else {
+        // carrot does not start jetlinkd at all; ours stays up, doing nothing,
+        // so the manager does not restart it.
+        let stop = Arc::new(AtomicBool::new(false));
+        signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&stop))?;
+        signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&stop))?;
+        eprintln!("jetlinkd: JetlinkTransport is off");
+        while !stop.load(Ordering::Acquire) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        return Ok(());
+    };
     // In P, stopped and disengaged counts as parked for a model pick (`park`).
     openpilot_jetlink::park::spawn();
     // Carrot's auxiliary vision: xiaoge asks here for its camera models to run
@@ -424,7 +437,7 @@ fn run() -> Result<(), EntryError> {
     let transport_mode = if legacy_native {
         TransportMode::Usb
     } else {
-        TransportMode::device()?
+        configured
     };
     if matches!(transport_mode, TransportMode::Ios | TransportMode::Android) {
         if protocol_setting == "2" {

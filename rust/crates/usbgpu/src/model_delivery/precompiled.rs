@@ -176,11 +176,15 @@ fn ensure_original(
     let root = cache.join("precompiled").join(&model.sha256);
     let rejected = root.join("rejected");
     if rejected.is_file() && fs::read_to_string(&rejected)? == catalog.pickle.sha256 {
-        if !super::failure::retry_rejection(
+        let boot = super::failure::boot_identity();
+        // A person's request goes first, so it never stays behind for later.
+        if !super::failure::consume_retry_request(
             &root,
             &catalog.pickle.sha256,
-            &super::failure::boot_identity(),
-        ) {
+            &catalog.runtime.sha256,
+            &boot,
+        ) && !super::failure::retry_rejection(&root, &catalog.pickle.sha256, &boot)
+        {
             return Ok(None);
         }
         match fs::remove_file(root.join("boot_validation.json")) {

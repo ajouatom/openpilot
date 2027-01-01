@@ -233,6 +233,7 @@ fn capture_tmux(config: &Config) -> Result<Option<String>, Error> {
         fs::create_dir_all(parent)?;
     }
     fs::write(&config.tmux_log, output.stdout)?;
+    openpilot_web_upload::egpu_diagnostics::append_report(&config.tmux_log, &config.repository);
     Ok(None)
 }
 

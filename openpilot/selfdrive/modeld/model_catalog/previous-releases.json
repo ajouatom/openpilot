@@ -103,5 +103,154 @@
     },
     "storage_format": 1,
     "signature": "/+4k70J4nVNjQqs7ZD6I6NtnfSFAjbFe2L8YilLi9Ebc0qAKx5Z3U9ilLcm50dMI0LS+DBkgemzYo3SWvwSBAQ=="
+  },
+  {
+    "format": 1,
+    "source_commit": "9441f98c25b93fae9dfda08e7fccebb236b1d0e6",
+    "runtime": {
+      "arch": "aarch64",
+      "l4t": "36.4.7",
+      "tensorrt": "10.3.0"
+    },
+    "bundle": {
+      "url": "https://upload.shind0.synology.me/models/jetlink-host-9441f98c25b93fae9dfda08e7fccebb236b1d0e6/precompiled-runtime.tar.gz",
+      "sha256": "c907eb1c392ac288ff423f49e7a66df3339d116c95580ded068795bfe6778a2b",
+      "size": 68833937
+    },
+    "model": {
+      "url": "https://upload.shind0.synology.me/models/comma4-big-nav-n16-96244b1f/big_driving_supercombo.onnx",
+      "sha256": "01effc679eb46d6036ce0302673a87fe2dcfcc95a679daeeb929679e53c3647a",
+      "size": 814591107
+    },
+    "storage_format": 1,
+    "signature": "cOahrCe5wYXDLE7omoCYO/6bZPaSN6T8VZReeLk8OS6LHk1IvUmt8hfbKVmg7yeBPaQuULbO97SfDQ4leRSgBA=="
+  },
+  {
+    "format": 1,
+    "source_commit": "355aa56440e6427ae45bc1413ae6020900d0acc9",
+    "runtime": {
+      "arch": "aarch64",
+      "l4t": "36.4.7",
+      "tensorrt": "10.3.0"
+    },
+    "bundle": {
+      "url": "https://upload.shind0.synology.me/models/jetlink-host-355aa56440e6427ae45bc1413ae6020900d0acc9/precompiled-runtime.tar.gz",
+      "sha256": "d407536eff7084a983df482694d4b4249659b55b66114abcb99a370f4c562535",
+      "size": 68833831
+    },
+    "model": {
+      "url": "https://upload.shind0.synology.me/models/comma4-big-md-v3-1365126a/big_driving_supercombo.onnx",
+      "sha256": "35976b11be3904eb78e32f7dc55a6abf8e9433ac5aa391a1998f1e9ce001b199",
+      "size": 768750198
+    },
+    "storage_format": 1,
+    "signature": "0u/tHKurUfyhK/1S4KZc7HACZAC7Qsg3YTqTokdMQ+zXCGjC+lOvYzYDFDTNqj3sXJuyamRSWzHtMo5IElH/Aw=="
+  },
+  {
+    "format": 1,
+    "source_commit": "8ef814c925b09f2e68714d8582e2df2c901cf4c6",
+    "runtime": {
+      "arch": "aarch64",
+      "l4t": "36.4.7",
+      "tensorrt": "10.3.0"
+    },
+    "bundle": {
+      "url": "https://upload.shind0.synology.me/models/jetlink-host-8ef814c925b09f2e68714d8582e2df2c901cf4c6/precompiled-runtime.tar.gz",
+      "sha256": "0dfa91d6ed5c69376163a522075cd1c160d42da6f77a6daf349df37d1a3670bb",
+      "size": 68834157
+    },
+    "model": {
+      "url": "https://upload.shind0.synology.me/models/comma4-big-light-speed-f22b8b34/big_driving_supercombo.onnx",
+      "sha256": "6274eb4a3f3eb7ad1ab341d222bbba2ba709b06645dbbd15ac4971d6cb22ab21",
+      "size": 792305602
+    },
+    "storage_format": 1,
+    "signature": "JAE8j9zzRxIc3kVMEX4i9yWvBNq/drE0uqbqWaCKMw8Bp7LdpauelSTJvWdoYCYUQqplLBjjcf2ArzsjABBBAw=="
+  },
+  {
+    "format": 1,
+    "source_commit": "84dfb53cf2e38afcc54a3c7fd031566a7ebd37d8",
+    "runtime": {
+      "arch": "aarch64",
+      "l4t": "36.4.7",
+      "tensorrt": "10.3.0"
+    },
+    "bundle": {
+      "url": "https://upload.shind0.synology.me/models/jetlink-host-84dfb53cf2e38afcc54a3c7fd031566a7ebd37d8/precompiled-runtime.tar.gz",
+      "sha256": "a2e4a48ff5c00d58f7fdec7dcb5c0b92074069a9eaee771c8c091954bf79d7ba",
+      "size": 68834187
+    },
+    "model": {
+      "url": "https://upload.shind0.synology.me/models/comma4-big-light-speed-2-b4dead3e/big_driving_supercombo.onnx",
+      "sha256": "909a140019050a9d7f00db22dd4f4085928d2af9474a82244672ddab964f95a8",
+      "size": 768749892
+    },
+    "storage_format": 1,
+    "signature": "WoogNR8lYvOD3L0OtrM19g/OFap5I2lL91ixTgX6WHZdW1T9f7asvC8w5DFDRgaQ+g6eqYzD0htcOBCZaARSAg=="
+  },
+  {
+    "format": 1,
+    "source_commit": "cd8bf545067f1b88dcd8194204b4c91e0b1153e2",
+    "runtime": {
+      "arch": "aarch64",
+      "l4t": "36.4.7",
+      "tensorrt": "10.3.0"
+    },
+    "bundle": {
+      "url": "https://upload.shind0.synology.me/models/jetlink-host-cd8bf545067f1b88dcd8194204b4c91e0b1153e2/precompiled-runtime.tar.gz",
+      "sha256": "419f43430271e8fd25c27072b10610bbbd7d9a87a4113def4b9ccffff81e4346",
+      "size": 68834303
+    },
+    "model": {
+      "url": "https://upload.shind0.synology.me/models/comma4-big-springbock-165e00a3/big_driving_supercombo.onnx",
+      "sha256": "833d8f965c5db6dcfdf4ef6a5ac29e1470283b3e10bb6c0fd9094c3cca5b6432",
+      "size": 766137036
+    },
+    "storage_format": 1,
+    "signature": "+J4KA/rKgkzVKJXOmzP7ElADI2rEGq+z8bPXi3XrodkyAL8HPs8bYHd+Q4JEwoxfec8ZY1iH27MZJHM0pyKHDQ=="
+  },
+  {
+    "format": 1,
+    "source_commit": "d2e5fe9b6e398183863ec79d096fdb7fc4d36809",
+    "for": "parallax-release.json",
+    "runtime": {
+      "arch": "aarch64",
+      "l4t": "36.4.7",
+      "tensorrt": "10.3.0"
+    },
+    "bundle": {
+      "url": "https://upload.shind0.synology.me/models/jetlink-host-d2e5fe9b6e398183863ec79d096fdb7fc4d36809/precompiled-runtime.tar.gz",
+      "sha256": "9b7b2bf0cc60453e06fe8ba76ac0e8288e80e6032e37fb43b0ecbea27e798411",
+      "size": 81195270
+    },
+    "model": {
+      "url": "https://upload.shind0.synology.me/models/carrot-parallax-v35-74830595ed4276e9/big_driving_supercombo.onnx",
+      "sha256": "74830595ed4276e9b897b3a38bb214f93fa58e684e1d1ccd3ee47241813e8be9",
+      "size": 766236295
+    },
+    "storage_format": 1,
+    "signature": "LlQeD81ivvx+10itPRONeZiPxFb/l2NIsYrQQvHJl0cGje16LzYKW67r0IPCxtBy9+MOJ+Y8d4Y3jLp81iWfAg=="
+  },
+  {
+    "format": 1,
+    "source_commit": "ef2c35be8355677584e9ecf5bb3771e648e64ac2",
+    "for": "noo-release.json",
+    "runtime": {
+      "arch": "aarch64",
+      "l4t": "36.4.7",
+      "tensorrt": "10.3.0"
+    },
+    "bundle": {
+      "url": "https://upload.shind0.synology.me/models/jetlink-host-ef2c35be8355677584e9ecf5bb3771e648e64ac2/precompiled-runtime.tar.gz",
+      "sha256": "6d41e62b0a082e3a301027f693e0191513aefe960067e7d1fda6e816ea2571e0",
+      "size": 149073810
+    },
+    "model": {
+      "url": "https://upload.shind0.synology.me/models/carrot-parallax-v35-74830595ed4276e9/big_driving_supercombo.onnx",
+      "sha256": "74830595ed4276e9b897b3a38bb214f93fa58e684e1d1ccd3ee47241813e8be9",
+      "size": 766236295
+    },
+    "storage_format": 1,
+    "signature": "arzCrHEJ5h7kjSZACLXIFw+U3pSbYrXRpFW1qz9zX++qhO5Adq2AUw7NJdsVwRqvRLSfxMZa2seaGtvKsR+DBQ=="
   }
 ]

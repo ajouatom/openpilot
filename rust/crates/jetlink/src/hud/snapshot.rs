@@ -3,9 +3,16 @@
 //!
 //! Each cereal event travels as its own serialized bytes (base64), exactly what
 //! the Jetson renderer's `RemoteSubMaster` decodes; params travel raw.
-use super::{camera::Camera, nav_map::NavPreviewPublisher, scheduling::DisplayScheduler, Shared};
+use super::{
+    camera::Camera, eyes::EyeSource, nav_map::NavPreviewPublisher, scheduling::DisplayScheduler,
+    Shared,
+};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use openpilot_cereal::log_capnp::event;
+use openpilot_cereal::{
+    car_capnp::car_state,
+    custom_capnp::{carrot_man, jetson_carrot_man},
+    log_capnp::event,
+};
 use openpilot_messaging::state::{Options, State};
 use openpilot_msgq::{MultiSubscriber, Subscription};
 use serde_json::{json, Map, Value};
@@ -16,7 +23,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub const SERVICES: [&str; 26] = [
+pub const SERVICES: [&str; 27] = [
     "carState",
     "carParams",
     "modelV2",
@@ -29,6 +36,7 @@ pub const SERVICES: [&str; 26] = [
     "carControl",
     "carOutput",
     "deviceState",
+    "gpsLocationExternal",
     "roadCameraState",
     "cameraOdometry",
     "liveCalibration",
@@ -85,6 +93,19 @@ pub fn encode(mut record: Map<String, Value>) -> Result<Vec<u8>, &'static str> {
     let size =
         |record: &Map<String, Value>| serde_json::to_vec(record).map_err(|_| "HUD snapshot JSON");
     let mut data = size(&record)?;
+    if data.len() > MAX_SNAPSHOT {
+        // The optional GPS mark goes before the eyes, the camera or NAV.
+        for part in ["events", "alive", "valid", "mono", "received"] {
+            if let Some(values) = record.get_mut(part).and_then(Value::as_object_mut) {
+                values.remove("gpsLocationExternal");
+            }
+        }
+        data = size(&record)?;
+    }
+    if data.len() > MAX_SNAPSHOT {
+        record.remove("dm_eyes");
+        data = size(&record)?;
+    }
     if data.len() > MAX_SNAPSHOT {
         // Optional signal metadata must not evict a camera or NAV image.
         record.remove("indicator_display");
@@ -151,30 +172,50 @@ fn integer(bytes: Option<Vec<u8>>) -> i64 {
 }
 
 /// Our `carrotMan` numbers its fields from @33 on differently from the Jetson's
-/// schema, whose panel would show our age or sequence as a camera limit, curve
-/// speed or junction. Those numbers go out empty; the panel then leaves them out.
+/// schema (`JetsonCarrotMan`, carrot-wip's layout). Those values move to the
+/// Jetson's places; @0 to @32 are the same in both.
 fn carrot_man(bytes: &[u8]) -> Result<Vec<u8>, capnp::Error> {
     let message = capnp::serialize::read_message(bytes, capnp::message::ReaderOptions::new())?;
     let mut copy = capnp::message::Builder::new_default();
     copy.set_root(message.get_root::<event::Reader>()?)?;
-    if let event::CarrotMan(man) = copy.get_root::<event::Builder>()?.which()? {
-        let mut man = man?;
-        man.set_navi_sequence(0);
-        man.set_navi_owner_age_ms(0);
-        man.set_navi_safety_age_ms(0);
-        man.set_navi_control_allowed(false);
-        man.set_position_fix_mono_time(0);
-        man.set_position_mono_time(0);
-        man.set_position_heading_valid(false);
-        man.set_vehicle_navi_curve_current_speed(0.);
-        man.set_vehicle_navi_curve_is_ramp(false);
-        man.set_vehicle_navi_junction_type(0);
-        man.set_vehicle_navi_junction_side(0);
-        man.set_vehicle_navi_junction_distance(0);
-        man.set_external_route_active(false);
-        man.set_vehicle_navi_atc_active(false);
-        man.set_external_navigation_connected(false);
-    }
+    let event::CarrotMan(ours) = message.get_root::<event::Reader>()?.which()? else {
+        return Ok(capnp::serialize::write_message_to_words(&copy));
+    };
+    let ours = ours?;
+    let mut theirs = capnp::message::Builder::new_default();
+    theirs.set_root(ours)?;
+    let mut man = theirs.get_root::<jetson_carrot_man::Builder>()?;
+    man.set_position_fix_mono_time(ours.get_position_fix_mono_time());
+    man.set_position_mono_time(ours.get_position_mono_time());
+    man.set_position_source(ours.get_position_source()?);
+    man.set_position_heading_valid(ours.get_position_heading_valid());
+    man.set_vehicle_navi_curve_current_speed(ours.get_vehicle_navi_curve_current_speed());
+    man.set_vehicle_navi_curve_is_ramp(ours.get_vehicle_navi_curve_is_ramp());
+    man.set_vehicle_navi_junction_type(ours.get_vehicle_navi_junction_type());
+    man.set_vehicle_navi_junction_side(ours.get_vehicle_navi_junction_side());
+    man.set_vehicle_navi_junction_distance(ours.get_vehicle_navi_junction_distance());
+    man.set_external_route_active(ours.get_external_route_active());
+    man.set_vehicle_navi_atc_active(ours.get_vehicle_navi_atc_active());
+    man.set_x_spd_posted_kph(ours.get_x_spd_posted_kph());
+    // The same bytes, named with our type so the event takes them.
+    let moved = theirs.get_root_as_reader::<carrot_man::Reader>()?;
+    copy.get_root::<event::Builder>()?.set_carrot_man(moved)?;
+    Ok(capnp::serialize::write_message_to_words(&copy))
+}
+
+/// Only the C3 fix mark: never the receiver's position or motion.
+fn gps_fix(bytes: &[u8]) -> Result<Vec<u8>, capnp::Error> {
+    let message = capnp::serialize::read_message(bytes, capnp::message::ReaderOptions::new())?;
+    let event = message.get_root::<event::Reader>()?;
+    let event::GpsLocationExternal(gps) = event.which()? else {
+        return Err(capnp::Error::failed("not gpsLocationExternal".into()));
+    };
+    let mut copy = capnp::message::Builder::new_default();
+    let mut out = copy.init_root::<event::Builder>();
+    out.set_log_mono_time(event.get_log_mono_time());
+    out.set_valid(event.get_valid());
+    out.init_gps_location_external()
+        .set_has_fix(gps?.get_has_fix());
     Ok(capnp::serialize::write_message_to_words(&copy))
 }
 
@@ -193,6 +234,7 @@ struct Builder {
     label: String,
     next_label: f64,
     camera: Option<Camera>,
+    eyes: Option<EyeSource>,
     nav_map: Option<NavPreviewPublisher>,
 }
 impl Builder {
@@ -232,6 +274,7 @@ impl Builder {
             label: String::new(),
             next_label: 0.,
             camera: None,
+            eyes: None,
             nav_map: nav_map.then(NavPreviewPublisher::default),
         })
     }
@@ -259,6 +302,17 @@ impl Builder {
             .map_or_else(|| json!({}), Camera::latest)
     }
 
+    fn in_drive(&self) -> bool {
+        self.state.topic("carState").is_ok_and(|topic| {
+            topic.alive
+                && topic.valid
+                && topic.event().is_ok_and(|event| {
+                    matches!(event.which(), Ok(event::Which::CarState(Ok(car)))
+                        if car.get_gear_shifter() == Ok(car_state::GearShifter::Drive))
+                })
+        })
+    }
+
     fn packet(&mut self, shared: &Arc<Shared>) -> Result<Vec<u8>, String> {
         let now = super::monotonic();
         let messages = self
@@ -268,11 +322,14 @@ impl Builder {
         let mut raw = Vec::with_capacity(messages.len());
         for message in messages {
             if let Some(name) = self.names.get(message.index) {
-                let sent = if *name == "carrotMan" {
-                    json!(STANDARD.encode(carrot_man(&message.bytes).map_err(|e| e.to_string())?))
-                } else {
-                    json!(STANDARD.encode(&message.bytes))
+                let sent = match *name {
+                    "carrotMan" => carrot_man(&message.bytes).map(|bytes| STANDARD.encode(bytes)),
+                    "gpsLocationExternal" => {
+                        gps_fix(&message.bytes).map(|bytes| STANDARD.encode(bytes))
+                    }
+                    _ => Ok(STANDARD.encode(&message.bytes)),
                 };
+                let sent = json!(sent.map_err(|e| e.to_string())?);
                 self.cached.insert((*name).into(), sent);
             }
             raw.push(message.bytes);
@@ -354,6 +411,15 @@ impl Builder {
             .and_then(|nav| nav.packet(screen_mode_seven, now))
         {
             record.insert("nav_map_preview".into(), preview);
+        }
+        if self.in_drive() {
+            // An eye picture that cannot be made leaves the rest of the panel alone.
+            if self.eyes.is_none() {
+                self.eyes = EyeSource::new().ok();
+            }
+            if let Some(Ok(Some(value))) = self.eyes.as_mut().map(|eyes| eyes.sample(now)) {
+                record.insert("dm_eyes".into(), value);
+            }
         }
         encode(record).map_err(str::to_owned)
     }
@@ -444,17 +510,21 @@ mod tests {
     }
 
     #[test]
-    fn carrot_man_sends_only_the_numbers_both_schemas_share() {
+    fn carrot_man_reaches_the_jetson_in_its_own_places() {
         let mut message = capnp::message::Builder::new_default();
         let mut man = message.init_root::<event::Builder>().init_carrot_man();
         man.set_n_road_limit_speed(80);
         man.set_vehicle_navi_speed(70);
+        // Ours alone: none of these may reach a Jetson number.
+        man.set_navi_owner("app");
         man.set_navi_sequence(123_456);
         man.set_navi_owner_age_ms(120);
         man.set_navi_safety_age_ms(80);
         man.set_navi_control_allowed(true);
+        man.set_external_navigation_connected(true);
         man.set_position_fix_mono_time(987_654_321);
         man.set_position_mono_time(987_654_322);
+        man.set_position_source("gps");
         man.set_position_heading_valid(true);
         man.set_vehicle_navi_curve_current_speed(61.5);
         man.set_vehicle_navi_curve_is_ramp(true);
@@ -462,13 +532,49 @@ mod tests {
         man.set_vehicle_navi_junction_side(2);
         man.set_vehicle_navi_junction_distance(300);
         man.set_external_route_active(true);
-        man.set_vehicle_navi_atc_active(true);
-        man.set_external_navigation_connected(true);
+        man.set_x_spd_posted_kph(100);
         let sent = carrot_man(&capnp::serialize::write_message_to_words(&message)).unwrap();
+        let read =
+            capnp::serialize::read_message(sent.as_slice(), capnp::message::ReaderOptions::new())
+                .unwrap();
+        let event::CarrotMan(Ok(man)) = read.get_root::<event::Reader>().unwrap().which().unwrap()
+        else {
+            panic!("carrotMan");
+        };
+        let mut lens = capnp::message::Builder::new_default();
+        lens.set_root(man).unwrap();
+        let man = lens
+            .get_root_as_reader::<jetson_carrot_man::Reader>()
+            .unwrap();
+        assert_eq!(man.get_n_road_limit_speed(), 80);
+        assert_eq!(man.get_vehicle_navi_speed(), 70);
+        assert_eq!(man.get_position_fix_mono_time(), 987_654_321);
+        assert_eq!(man.get_position_mono_time(), 987_654_322);
+        assert_eq!(man.get_position_source().unwrap(), "gps");
+        assert!(man.get_position_heading_valid());
+        assert_eq!(man.get_vehicle_navi_curve_current_speed(), 61.5);
+        assert!(man.get_vehicle_navi_curve_is_ramp());
+        assert_eq!(man.get_vehicle_navi_junction_type(), 1);
+        assert_eq!(man.get_vehicle_navi_junction_side(), 2);
+        assert_eq!(man.get_vehicle_navi_junction_distance(), 300);
+        assert!(man.get_external_route_active());
+        assert!(!man.get_vehicle_navi_atc_active());
+        assert_eq!(man.get_x_spd_posted_kph(), 100);
+    }
+
+    #[test]
+    fn gps_carries_the_fix_mark_only() {
+        let mut message = capnp::message::Builder::new_default();
+        let mut event = message.init_root::<event::Builder>();
+        event.set_log_mono_time(5);
+        let mut gps = event.init_gps_location_external();
+        gps.set_has_fix(true);
+        gps.set_latitude(37.5);
+        let sent = gps_fix(&capnp::serialize::write_message_to_words(&message)).unwrap();
         let mut expected = capnp::message::Builder::new_default();
-        let mut man = expected.init_root::<event::Builder>().init_carrot_man();
-        man.set_n_road_limit_speed(80);
-        man.set_vehicle_navi_speed(70);
+        let mut event = expected.init_root::<event::Builder>();
+        event.set_log_mono_time(5);
+        event.init_gps_location_external().set_has_fix(true);
         assert_eq!(sent, capnp::serialize::write_message_to_words(&expected));
     }
 
