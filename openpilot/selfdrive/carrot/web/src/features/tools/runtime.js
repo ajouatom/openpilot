@@ -1029,6 +1029,8 @@ async function runToolNow(action, payload) {
 }
 
 function didGitPullUpdate(result) {
+  // A git switch, as on a shallow clone, prints none of the words below.
+  if (result?.update_summary?.updated) return true;
   const body = normalizeToolsOutText(result?.out || result?.log || "");
   if (!body) return false;
   const lower = body.toLowerCase();

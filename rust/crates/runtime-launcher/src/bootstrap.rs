@@ -13,6 +13,7 @@ use crate::{handoff, overlay, package::Manifest, watchdog::Server, Error};
 use std::{
     env,
     fs::{self, File},
+    os::unix::process::CommandExt,
     process::{Command, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -215,6 +216,24 @@ pub fn main() -> Result<(), Error> {
                 wait(&stopped);
                 return Ok(());
             }
+        }
+        if !paths.binary("openpilot-launch").is_file() {
+            if stopped.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            // A branch without this launcher, such as carrot-wip. Start it as the
+            // comma does at power-on: its script takes the lock by path, and knows
+            // neither the lock socket nor the names of our web watchdog.
+            println!("the new version has no native launcher; starting its launch_openpilot.sh");
+            lock.unlock()?;
+            return Err(Command::new("bash")
+                .arg("./launch_openpilot.sh")
+                .env_remove("AGNOS_VERSION")
+                .env_remove("CARROT_WEB_PID_FILE")
+                .env_remove("CARROT_WEB_LOCK_FILE")
+                .current_dir(&paths.repository)
+                .exec()
+                .into());
         }
         let temporary = tempfile::NamedTempFile::new_in(&paths.temporary)?;
         serde_json::to_writer(temporary.as_file(), &paths)?;

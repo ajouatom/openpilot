@@ -88,7 +88,7 @@ pub fn run(environment: Environment) -> Result<(), Error> {
         ..Rotation::default()
     };
     rotate(&mut logger, &mut rotation)?;
-    params.put("CurrentRoute", logger.route.as_bytes())?;
+    logger.announce(&params);
     let mut message_count = 0_u64;
     let mut byte_count = 0_u64;
     let mut receive_buffer = Vec::new();

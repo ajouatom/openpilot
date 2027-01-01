@@ -44,7 +44,10 @@ impl Monitor {
                 .is_some_and(|address| inputs.cam.seen_addresses.contains(address))
         {
             self.hint = true;
-            settings.put_bool("HyundaiCameraSccHint", true)?;
+            // Only for an alert of selfdrived.
+            if let Err(error) = settings.put_bool("HyundaiCameraSccHint", true) {
+                eprintln!("card: HyundaiCameraSccHint not saved: {error}");
+            }
         }
         if self.count > 200 {
             if fd {
@@ -348,6 +351,30 @@ mod tests {
             captures: BTreeMap::new(),
             values_cache: Default::default(),
         }
+    }
+    #[test]
+    fn a_hint_that_cannot_be_saved_does_not_end_the_car_state() {
+        let root = tempfile::tempdir().unwrap();
+        let params = Params::open(root.path(), "d").unwrap();
+        let mut message = capnp::message::Builder::new_default();
+        let mut cp = message.init_root::<openpilot_cereal::car_capnp::car_params::Builder<'_>>();
+        cp.set_flags(f::CANFD);
+        let _ = cp.init_safety_configs(1);
+        let bytes = capnp::serialize::write_message_to_words(&message);
+        let config = CarConfig::decode(&bytes, &params).unwrap();
+        let mut monitor = Monitor::new(&config, &params).unwrap();
+        monitor.count = 201;
+        // A directory cannot be replaced by a file, also by root.
+        let hint = params.directory().join("HyundaiCameraSccHint");
+        std::fs::remove_file(&hint).unwrap();
+        std::fs::create_dir(&hint).unwrap();
+        let mut inputs = inputs();
+        let address = inputs.cam.dbc.names["SCC_CONTROL"];
+        inputs.cam.seen_addresses.insert(address);
+        monitor
+            .update(&mut inputs, &config, &params, 3_000_000_000)
+            .unwrap();
+        assert!(monitor.hint);
     }
     fn receive(inputs: &mut Inputs, now: u64, frame: Option<Frame>) {
         inputs

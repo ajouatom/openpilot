@@ -19,6 +19,8 @@ pub struct Diagnostics {
     pub record_max_seconds: f64,
     pub record_every: u64,
     pub dynamic_recording: bool,
+    /// The last dynamic recording failed; the next waits until it was asked off.
+    recording_failed: bool,
     recorder: Option<Recorder>,
     history: overlay::TouchHistory,
     target_fps: i32,
@@ -64,6 +66,7 @@ impl Diagnostics {
             record_max_seconds: 60.0,
             record_every: 3,
             dynamic_recording: false,
+            recording_failed: false,
             recorder,
             history: overlay::TouchHistory::default(),
             target_fps,
@@ -92,14 +95,31 @@ impl Diagnostics {
         self.recorder.as_ref().map(Recorder::child_pid)
     }
     pub fn start_recording(&mut self, renderer: &mut Renderer) -> Result<(), Error> {
-        if self.dynamic_recording {
+        if self.dynamic_recording || self.recording_failed {
             return Ok(());
         }
-        renderer.ensure_render_target((
+        let dimensions = (
             number::integer(renderer.dimensions().0)?,
             number::integer(renderer.dimensions().1)?,
-        ))?;
+        );
+        renderer.ensure_render_target(dimensions)?;
         self.close_recording()?;
+        if let Err(error) = self.open_recording(dimensions) {
+            self.recording_lost(&error);
+        }
+        Ok(())
+    }
+    /// A dynamic recording ends alone; the screen and its alerts go on.
+    fn recording_lost(&mut self, error: &Error) {
+        crate::logging::emit(
+            openpilot_logging::record::Level::Warning,
+            format!("screen recording stopped: {error}"),
+        );
+        self.dynamic_recording = false;
+        self.recording_failed = true;
+        self.recorder = None;
+    }
+    fn open_recording(&mut self, (width, height): (i32, i32)) -> Result<(), Error> {
         std::fs::create_dir_all(&self.record_dir)?;
         let path = self.record_dir.join(format!(
             "{}.mp4",
@@ -107,8 +127,8 @@ impl Diagnostics {
         ));
         self.recorder = Some(Recorder::start(
             &Encoding {
-                width: number::integer(renderer.dimensions().0)?,
-                height: number::integer(renderer.dimensions().1)?,
+                width,
+                height,
                 fps: self.target_fps,
                 capture_every: self.record_every,
                 speed: 1,
@@ -125,11 +145,17 @@ impl Diagnostics {
         Ok(())
     }
     pub fn stop_recording(&mut self) -> Result<(), Error> {
+        self.recording_failed = false;
         if !self.dynamic_recording {
             return Ok(());
         }
         self.dynamic_recording = false;
-        self.close_recording()?;
+        if let Err(error) = self.close_recording() {
+            crate::logging::emit(
+                openpilot_logging::record::Level::Warning,
+                format!("screen recording not finished: {error}"),
+            );
+        }
         println!("[REC] stop");
         Ok(())
     }
@@ -143,6 +169,18 @@ impl Diagnostics {
     pub fn close_recording(&mut self) -> Result<(), Error> {
         if let Some(mut recorder) = self.recorder.take() {
             recorder.close()?;
+        }
+        Ok(())
+    }
+    fn record(&mut self, bytes: Vec<u8>) -> Result<(), Error> {
+        let sent = self
+            .recorder
+            .as_mut()
+            .ok_or(Error::Contract("recording writer missing"))?
+            .submit(bytes);
+        match sent {
+            Err(error) if self.dynamic_recording => self.recording_lost(&error),
+            other => other?,
         }
         Ok(())
     }
@@ -185,10 +223,7 @@ impl Diagnostics {
                 && self.recorder.as_ref().is_some_and(Recorder::can_accept)
             {
                 let bytes = renderer.capture_frame_pixels()?;
-                self.recorder
-                    .as_mut()
-                    .ok_or(Error::Contract("recording writer missing"))?
-                    .submit(bytes)?;
+                self.record(bytes)?;
             }
             if self.dynamic_recording && now - self.recording_started >= self.record_max_seconds {
                 self.stop_recording()?;
@@ -258,4 +293,60 @@ pub fn monotonic_now() -> f64 {
     let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
     use num_traits::ToPrimitive;
     now.tv_sec.to_f64().unwrap_or(0.0) + now.tv_nsec.to_f64().unwrap_or(0.0) / 1e9
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn diagnostics(record_dir: PathBuf) -> Diagnostics {
+        Diagnostics {
+            options: Options::default(),
+            profile: profile::Profile::default(),
+            frames: 0,
+            record_dir,
+            record_max_seconds: 60.0,
+            record_every: 3,
+            dynamic_recording: false,
+            recording_failed: false,
+            recorder: None,
+            history: overlay::TouchHistory::default(),
+            target_fps: 20,
+            fps_monitor: fps::Monitor::new(20, 0.),
+            recording_started: 0.0,
+            recording_frames: 0,
+            profile_started: Instant::now(),
+        }
+    }
+
+    #[test]
+    fn a_recording_that_cannot_go_on_ends_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let bin = root.path().join("ffmpeg");
+        std::fs::write(&bin, "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = std::env::var("PATH").unwrap();
+        std::env::set_var("PATH", format!("{}:{path}", root.path().display()));
+
+        let mut diagnostics = diagnostics(root.path().join("videos"));
+        diagnostics.open_recording((16, 16)).unwrap();
+        assert!(diagnostics.is_recording());
+        // ffmpeg is gone: the first frames still fit the queue.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while diagnostics.is_recording() && Instant::now() < deadline {
+            diagnostics.record(vec![0; 16 * 16 * 4]).unwrap();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!diagnostics.is_recording() && diagnostics.recording_child_pid().is_none());
+        // No new try with every frame until the recording was asked off.
+        assert!(diagnostics.recording_failed);
+        diagnostics.stop_recording().unwrap();
+        assert!(!diagnostics.recording_failed);
+
+        // It can also end between two frames, or while one file follows another.
+        diagnostics.open_recording((16, 16)).unwrap();
+        diagnostics.stop_recording().unwrap();
+        assert!(!diagnostics.is_recording());
+    }
 }

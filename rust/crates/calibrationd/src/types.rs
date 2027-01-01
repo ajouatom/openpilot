@@ -71,7 +71,6 @@ pub const MIN_SPEED: f64 = 15.0 * (1.609344 * (1.0 / 3.6));
 
 #[derive(Clone, Debug)]
 pub struct Seed {
-    // Finite malformed saved RPY arrays remain observable until the source would fail.
     pub rpy: Vec<f64>,
     pub valid_blocks: i32,
     pub wide: Vec<f64>,

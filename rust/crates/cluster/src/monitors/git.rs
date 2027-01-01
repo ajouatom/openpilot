@@ -197,14 +197,23 @@ fn behind_count(
     timeout: Duration,
 ) -> Option<i64> {
     let tracking = format!("refs/remotes/{remote}/{branch}");
-    let refspec = format!("+refs/heads/{branch}:{tracking}");
-    let mut fetch = vec!["fetch", "--quiet", "--prune"];
-    if new_tip_on_shallow_clone(repo, tip, commands) {
-        fetch.extend(["--no-tags", "--depth=1"]);
-    }
-    fetch.extend([remote, refspec.as_str()]);
-    if commands.run(repo, &fetch, timeout).code != 0 {
-        return None;
+    let known = commands.run(
+        repo,
+        &["rev-parse", "--verify", "--quiet", &tracking],
+        Duration::from_secs(1),
+    );
+    // A fetch writes into .git also without news, and then the comma's own
+    // updater does not install the version it prepared (git_status/read.rs).
+    if tip != Some(trim(&known.stdout)) {
+        let refspec = format!("+refs/heads/{branch}:{tracking}");
+        let mut fetch = vec!["fetch", "--quiet", "--prune"];
+        if new_tip_on_shallow_clone(repo, tip, commands) {
+            fetch.extend(["--no-tags", "--depth=1"]);
+        }
+        fetch.extend([remote, refspec.as_str()]);
+        if commands.run(repo, &fetch, timeout).code != 0 {
+            return None;
+        }
     }
     let result = commands.run(
         repo,
@@ -407,7 +416,7 @@ mod tests {
         };
 
         let timeout = Duration::from_secs(4);
-        // The second check fetches the tip, now here, without depth.
+        // The second check finds the tip here and fetches nothing.
         for _ in 0..2 {
             let status = read_git_status(Some(&shallow), &mut Isolated, timeout);
             assert_eq!(status.state, State::Pull, "{}", status.detail);
@@ -434,8 +443,8 @@ mod tests {
 
     #[test]
     fn an_up_to_date_shallow_clone_keeps_its_history() {
-        // The tip is here, so it is fetched without depth: --depth=1 would
-        // cut the clone to that one commit.
+        // The tip is here, so nothing is fetched: --depth=1 would cut the clone
+        // to that one commit, and any fetch writes into .git.
         let root = tempfile::tempdir().unwrap();
         let root = root.path();
         let url = origin(root, &["one", "two", "three"]);
@@ -444,6 +453,7 @@ mod tests {
         let status = read_git_status(Some(&clone), &mut Isolated, Duration::from_secs(4));
         assert_eq!(status.state, State::Ok, "{}", status.detail);
         assert_eq!(git(&clone, &["rev-list", "--count", "HEAD"]), "2");
+        assert!(!clone.join(".git/FETCH_HEAD").exists());
     }
 
     #[test]

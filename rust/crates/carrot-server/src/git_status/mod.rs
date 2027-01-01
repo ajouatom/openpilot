@@ -354,11 +354,11 @@ impl Service {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::process::Command;
 
-    fn run_git(dir: &std::path::Path, args: &[&str]) {
+    pub(crate) fn run_git(dir: &std::path::Path, args: &[&str]) {
         let output = Command::new("git")
             .current_dir(dir)
             .args(args)
@@ -372,7 +372,7 @@ mod tests {
         );
     }
 
-    fn process_child_binary() -> PathBuf {
+    pub(crate) fn process_child_binary() -> PathBuf {
         std::env::current_exe()
             .unwrap()
             .parent()
@@ -525,5 +525,87 @@ mod tests {
             .expect("preempted git_status should return Ok(Busy), not Err");
         assert!(matches!(status.state, State::Busy));
         drop(tool_lock);
+    }
+
+    /// A repository with one commit on main, and its clone as a comma has it.
+    pub(crate) fn server_and_device(root: &std::path::Path) -> (PathBuf, PathBuf) {
+        let (server, device) = (root.join("server"), root.join("device"));
+        run_git(root, &["init", "-b", "main", server.to_str().unwrap()]);
+        commit(&server, "one");
+        run_git(
+            root,
+            &[
+                "clone",
+                "--depth=1",
+                &format!("file://{}", server.display()),
+                device.to_str().unwrap(),
+            ],
+        );
+        (server, device)
+    }
+
+    pub(crate) fn commit(repository: &std::path::Path, text: &str) {
+        std::fs::write(repository.join("file"), text).unwrap();
+        run_git(repository, &["add", "file"]);
+        run_git(
+            repository,
+            &[
+                "-c",
+                "user.name=test",
+                "-c",
+                "user.email=test@example.invalid",
+                "commit",
+                "-m",
+                text,
+            ],
+        );
+    }
+
+    #[tokio::test]
+    async fn a_poll_without_news_leaves_git_as_the_comma_updater_saw_it() {
+        let launcher = process_child_binary();
+        if !launcher.is_file() {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let (server, device) = server_and_device(root.path());
+        let service = Service::with_clock(
+            Repository {
+                directory: device.clone(),
+                lock: root.path().join("repo.lock"),
+                launcher,
+            },
+            || 1.0,
+        );
+        // updated's marker; runtime-launcher's overlay.rs compares .git with it.
+        let marker = device.join(".overlay_init");
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(&marker, "").unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        let newer = || {
+            let output = Command::new("find")
+                .arg(device.join(".git"))
+                .arg("-newer")
+                .arg(&marker)
+                .output()
+                .unwrap();
+            String::from_utf8(output.stdout).unwrap()
+        };
+
+        let status = service.get(true).await.unwrap();
+        assert!(matches!(status.state, State::Ok), "{status:?}");
+        assert_eq!((status.available, status.behind), (true, 0));
+        assert_eq!(newer(), "");
+
+        commit(&server, "two");
+        let status = service.get(true).await.unwrap();
+        assert!(matches!(status.state, State::Ok), "{status:?}");
+        assert_eq!(status.behind, 1);
+        assert_ne!(status.target_head, status.head);
+
+        std::fs::rename(&server, root.path().join("gone")).unwrap();
+        let status = service.get(true).await.unwrap();
+        assert!(matches!(status.state, State::FetchError), "{status:?}");
+        assert!(!status.available);
     }
 }

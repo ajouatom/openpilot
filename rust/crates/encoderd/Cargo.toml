@@ -34,6 +34,10 @@ unsafe_code = "deny"
 [build-dependencies]
 bindgen = { version = "=0.72.1", default-features = false, features = ["runtime"], optional = true }
 
+[[test]]
+name = "camera_restart"
+required-features = ["native"]
+
 [[bin]]
 name = "openpilot-encoderd"
 path = "src/main.rs"

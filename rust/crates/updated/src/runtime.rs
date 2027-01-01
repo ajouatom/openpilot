@@ -86,6 +86,21 @@ impl LoopState {
                     updater.context.logger,
                     "skipping fetch while onroad; a download request still runs",
                 )?;
+            } else if !user_fetch
+                && updater
+                    .context
+                    .paths
+                    .base
+                    .join("rust/.device-built")
+                    .is_file()
+            {
+                // The prepared version, be it the one that runs, is swapped in at
+                // the next start without its compiled files: without Wi-Fi that
+                // start compiles for a long time. Only when somebody asked.
+                report::info(
+                    updater.context.logger,
+                    "skipping fetch; this comma prepares an update on request",
+                )?;
             } else if updater.params.boolean("NetworkMetered")? && !timed_out && !user_fetch {
                 report::info(updater.context.logger, "skipping fetch, connection metered")?;
             } else if wake.request()? == UserRequest::Check {
@@ -301,5 +316,108 @@ mod tests {
         });
         assert_eq!(wait_seconds(1, &full), 5400);
         assert_eq!(wait_seconds(0, &Ok(false)), 5400);
+    }
+
+    struct Git(Vec<String>);
+    impl crate::process::Commands for Git {
+        fn run(&mut self, argv: &[String], _: Option<&std::path::Path>) -> Result<String, Error> {
+            let line = argv.join(" ");
+            let answer = match line.as_str() {
+                "git rev-parse --abbrev-ref HEAD" => "main".to_owned(),
+                "git rev-parse HEAD" => "a".repeat(40),
+                "git show -s --format=%ct HEAD" => "0".to_owned(),
+                "git ls-remote --heads" => format!("{}\trefs/heads/main", "b".repeat(40)),
+                _ => String::new(),
+            };
+            self.0.push(line);
+            Ok(answer)
+        }
+    }
+    struct NoAgnos;
+    impl crate::agnos::Agnos for NoAgnos {
+        fn get_target_slot_number(&mut self) -> Result<u32, Error> {
+            Err(Error::Contract("no AGNOS here"))
+        }
+        fn flash_agnos_update(&mut self, _: &std::path::Path, _: u32) -> Result<(), Error> {
+            Err(Error::Contract("no AGNOS here"))
+        }
+    }
+
+    #[test]
+    fn a_comma_that_compiles_prepares_an_update_only_on_request() {
+        for (device, request, fetched) in [
+            (true, UserRequest::None, false),
+            (true, UserRequest::Fetch, true),
+            (false, UserRequest::None, true),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let paths = crate::paths::Paths {
+                base: root.path().join("data/openpilot"),
+                staging: root.path().join("data/safe_staging"),
+                lock: root.path().join("lock"),
+                system_root: root.path().into(),
+            };
+            std::fs::create_dir_all(paths.base.join("rust")).unwrap();
+            std::fs::create_dir_all(paths.base.join("openpilot/common")).unwrap();
+            let version = paths.base.join("openpilot/common/version.h");
+            std::fs::write(version, "#define COMMA_VERSION \"1\"\n").unwrap();
+            std::fs::write(paths.base.join("RELEASES.md"), "Version 1\n\n").unwrap();
+            for args in [
+                &["init", "-q", "-b", "main"][..],
+                &["remote", "add", "origin", "https://example.invalid/o"],
+                &["add", "."],
+                &[
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "commit",
+                    "-qm",
+                    "t",
+                ],
+            ] {
+                let mut git = std::process::Command::new("git");
+                assert!(git
+                    .arg("-C")
+                    .arg(&paths.base)
+                    .args(args)
+                    .status()
+                    .unwrap()
+                    .success());
+            }
+            if device {
+                std::fs::write(paths.base.join("rust/.device-built"), "a").unwrap();
+            }
+            let mut commands = Git(Vec::new());
+            let mut logger =
+                openpilot_logging::producer::Factory::new("inproc://updated-cycle".into())
+                    .unwrap()
+                    .logger();
+            let mut agnos = NoAgnos;
+            let mut updater = Updater::new(
+                crate::Params::open(root.path()).unwrap(),
+                crate::updater::Context {
+                    paths: &paths,
+                    commands: &mut commands,
+                    hardware: &openpilot_hardware_info::Pc,
+                    agnos: &mut agnos,
+                    clock: &openpilot_timed::clock::SystemClock,
+                    logger: &mut logger,
+                    is_agnos: false,
+                },
+            );
+            let wake = Wake::default();
+            wake.send(request).unwrap();
+            let mut state = LoopState {
+                first_run: false,
+                failed_count: 0,
+            };
+            let _ = state.cycle(&mut updater, &wake).unwrap();
+            let available = updater.params.boolean("UpdaterFetchAvailable").unwrap();
+            assert!(available, "the screen offers the download");
+            let git = commands.0;
+            let did = git.iter().any(|line| line.contains(" git fetch"));
+            assert_eq!(did, fetched, "{device} {request:?}: {git:?}");
+        }
     }
 }

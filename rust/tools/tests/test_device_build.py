@@ -64,6 +64,16 @@ class DeviceBuildTests(unittest.TestCase):
     self.bash(run)
     self.assertEqual(rejected.read_text(), 'X\n')
 
+  def test_a_full_comma_is_told_what_to_do_and_not_to_compile_from_nothing(self):
+    script = (
+      'fail() { echo "FAIL $1"; exit 1; }; status() { echo "$1"; }; store=$PWD; log=$PWD/log; head=h; result=12\n'
+      "echo 'Prebuilt unavailable: not enough free space: 1.0 GB, 2.3 GB needed' > log\n" + part('  case [$]result in', '  esac'))
+    result = self.bash(script, check=False)
+    self.assertEqual(result.returncode, 1)
+    self.assertIn('FAIL This comma has not enough free space: 1.0 GB, 2.3 GB needed. Delete recordings', result.stdout)
+    (self.root / 'target').mkdir()
+    self.assertIn('compiling what changed', self.bash(script).stdout)
+
   def test_every_start_drops_cut_off_downloads_unless_git_runs(self):
     # From the line to the exit of a version already built.
     start = MODELS_THERE + part('  # Git leaves one for each', '  fi\nfi').removesuffix('\nfi')

@@ -185,7 +185,9 @@ impl Predicate {
             Always => true,
             Onroad => started,
             Offroad => !started,
-            Updated => params.get_bool("SoftwareMenu")?,
+            // updated ends at once while updates are off, and would be started
+            // again every half second.
+            Updated => params.get_bool("SoftwareMenu")? && !params.get_bool("DisableUpdates")?,
             DriverMonitoring => started || params.get_bool("IsDriverViewEnabled")?,
             // joongyu01/carrot-wip-dev 2c1a2dace: the three-CANCEL session
             // marker only pauses inference inside dmonitoringmodeld

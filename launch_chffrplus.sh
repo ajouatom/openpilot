@@ -2,6 +2,15 @@
 
 DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" >/dev/null && pwd )"
 
+# carrot-wip's own updater puts a prepared checkout in place and starts this file
+# of it, with the boot lock still open. A native checkout starts from the other
+# file, which waits for that lock.
+if [ -f "$DIR/rust/tools/device_build.sh" ]; then
+  exec 9>&-
+  unset CARROT_BOOT_LOCK_FD
+  cd "$DIR" && exec bash ./launch_openpilot.sh
+fi
+
 source "$DIR/launch_env.sh"
 
 function disable_automatic_git_maintenance {
