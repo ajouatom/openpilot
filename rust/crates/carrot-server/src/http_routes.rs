@@ -79,6 +79,10 @@ pub(crate) async fn dispatch(
         let repository = app.config.repository.clone();
         return Ok(crate::egpu_library::handle(request, &repository).await);
     }
+    if path == crate::egpu_model::RETRY_ROUTE {
+        let files = Arc::clone(&app.egpu_model);
+        return Ok(crate::egpu_model::retry(request, app, files).await);
+    }
     if crate::egpu_model::matches(&path) {
         let files = Arc::clone(&app.egpu_model);
         return Ok(crate::egpu_model::handle(&request, app, files, &path).await);

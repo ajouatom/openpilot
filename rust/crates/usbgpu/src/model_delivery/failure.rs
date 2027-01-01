@@ -1,7 +1,7 @@
 //! Preserve transient artifacts and reject persistent model failures.
 mod retry;
 mod terminal;
-pub use retry::retry_rejection;
+pub use retry::{consume_retry_request, rejection_status, request_retry, retry_rejection};
 pub use terminal::{
     gpu_bootloader_timeout, gpu_mapping_timeout, gpu_restart_failure, gpu_transport_failure,
     gpu_unreachable, gpu_usb_link_failure, gpu_worker_busy,

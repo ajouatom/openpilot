@@ -3,8 +3,9 @@ use super::{
     gpu_bootloader_timeout, gpu_mapping_timeout, gpu_restart_failure, gpu_transport_failure,
     gpu_unreachable, gpu_usb_link_failure,
 };
-use serde_json::Value;
-use std::{fs, path::Path};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{fs, io::Read, path::Path};
 
 #[must_use]
 pub fn retry_rejection(root: &Path, digest: &str, current_boot: &str) -> bool {
@@ -88,4 +89,152 @@ pub fn retry_rejection(root: &Path, digest: &str, current_boot: &str) -> bool {
         }
     }
     false
+}
+
+/// `egpu_rejection.py`: what a person asked for on the web, used once by the
+/// installer of a later boot. Neither side removes a rejection marker here.
+const REQUEST: &str = "retry_request.json";
+
+fn read_small(path: &Path) -> Option<Vec<u8>> {
+    let mut data = Vec::new();
+    fs::File::open(path)
+        .ok()?
+        .take(65537)
+        .read_to_end(&mut data)
+        .ok()?;
+    (data.len() <= 65536).then_some(data)
+}
+
+/// (binding, installed manifest, failure) of a matching rejection.
+fn binding(root: &Path) -> Option<(Value, Value, Value)> {
+    let manifest: Value =
+        serde_json::from_slice(&read_small(&root.join("installed.json"))?).ok()?;
+    let raw = read_small(&root.join("last_failure.json"))?;
+    let failure: Value = serde_json::from_slice(&raw).ok()?;
+    let sha = manifest["pickle"]["sha256"].as_str()?;
+    if read_small(&root.join("rejected"))? != sha.as_bytes()
+        || failure["pickle_sha256"] != sha
+        || failure["rejected"] != true
+    {
+        return None;
+    }
+    let binding = json!({
+        "pickle_sha256": sha,
+        "runtime_sha256": manifest["runtime"]["sha256"].as_str()?,
+        "failure_sha256": format!("{:x}", Sha256::digest(&raw)),
+    });
+    Some((binding, manifest, failure))
+}
+
+#[must_use]
+pub fn rejection_status(root: &Path, current_boot: &str) -> Value {
+    if !root.join("rejected").exists() {
+        return json!({"blocked": false});
+    }
+    let mut result = json!({"blocked": true, "retry_pending": false, "can_request": false,
+        "reason": "diagnostics_missing"});
+    let Some((binding, manifest, failure)) = binding(root) else {
+        return result;
+    };
+    let error = failure["error"].as_str().unwrap_or("");
+    let runtime = manifest["runtime"]["sha256"].as_str().unwrap_or("");
+    let automatic = failure["boot_id"].as_str().is_some_and(|v| !v.is_empty())
+        && matches!(
+            failure["phase"].as_str(),
+            Some("load" | "boot_validation" | "inference")
+        )
+        && gpu_restart_failure(error, runtime);
+    let summary = error.trim().lines().last().unwrap_or("");
+    let start = summary
+        .char_indices()
+        .rev()
+        .nth(599)
+        .map_or(0, |(index, _)| index);
+    result["can_request"] = json!(!current_boot.is_empty());
+    result["phase"] = failure["phase"].clone();
+    result["error"] = json!(&summary[start..]);
+    result["reason"] = json!(if automatic {
+        "device_restart_required"
+    } else {
+        "verification_required"
+    });
+    result["retry_pending"] = json!(read_small(&root.join(REQUEST))
+        .and_then(|data| serde_json::from_slice::<Value>(&data).ok())
+        .is_some_and(|request| request["binding"] == binding
+            && request["boot_id"].as_str().is_some_and(|v| !v.is_empty())));
+    result
+}
+
+pub fn request_retry(root: &Path, current_boot: &str) -> std::io::Result<()> {
+    let Some((binding, _, _)) = binding(root) else {
+        return Err(std::io::Error::other("rejection identity does not match"));
+    };
+    if current_boot.is_empty() {
+        return Err(std::io::Error::other("current boot identity unavailable"));
+    }
+    let temporary = root.join("retry_request.json.tmp");
+    fs::write(
+        &temporary,
+        json!({"binding": binding, "boot_id": current_boot}).to_string(),
+    )?;
+    fs::rename(temporary, root.join(REQUEST))
+}
+
+/// True once, on a later boot, for the artifacts the request was made for.
+/// The request is removed before any download or GPU work.
+#[must_use]
+pub fn consume_retry_request(root: &Path, pickle: &str, runtime: &str, current_boot: &str) -> bool {
+    let Some(request) =
+        read_small(&root.join(REQUEST)).and_then(|v| serde_json::from_slice::<Value>(&v).ok())
+    else {
+        return false;
+    };
+    let Some((binding, _, _)) = binding(root) else {
+        return false;
+    };
+    !current_boot.is_empty()
+        && request["boot_id"]
+            .as_str()
+            .is_some_and(|boot| !boot.is_empty() && boot != current_boot)
+        && request["binding"] == binding
+        && binding["pickle_sha256"] == pickle
+        && binding["runtime_sha256"] == runtime
+        && fs::remove_file(root.join(REQUEST)).is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_web_request_allows_one_later_boot_to_verify_again() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        assert_eq!(rejection_status(root, "a"), json!({"blocked": false}));
+        fs::write(root.join("rejected"), "p").unwrap();
+        assert_eq!(rejection_status(root, "a")["reason"], "diagnostics_missing");
+        assert!(request_retry(root, "a").is_err());
+        fs::write(
+            root.join("installed.json"),
+            r#"{"pickle":{"sha256":"p"},"runtime":{"sha256":"r"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("last_failure.json"),
+            r#"{"pickle_sha256":"p","rejected":true,"phase":"load","boot_id":"a","error":"x\nValueError: bad"}"#,
+        )
+        .unwrap();
+        let status = rejection_status(root, "a");
+        assert_eq!(status["reason"], "verification_required");
+        assert_eq!(status["error"], "ValueError: bad");
+        assert_eq!(status["can_request"], true);
+        assert_eq!(status["retry_pending"], false);
+        request_retry(root, "a").unwrap();
+        assert_eq!(rejection_status(root, "a")["retry_pending"], true);
+        assert!(!consume_retry_request(root, "p", "r", "a"), "same boot");
+        assert!(!consume_retry_request(root, "p", "other", "b"));
+        assert!(consume_retry_request(root, "p", "r", "b"));
+        assert!(!consume_retry_request(root, "p", "r", "c"), "only once");
+        assert!(root.join("rejected").exists());
+    }
 }
