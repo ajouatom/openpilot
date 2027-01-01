@@ -232,6 +232,35 @@ impl Events {
 mod tests {
     use super::*;
 
+    fn words(language: &str) -> openpilot_ui_framework::multilang::Multilang {
+        let root = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../openpilot/selfdrive/ui/translations"
+        );
+        openpilot_ui_framework::multilang::Multilang::new(root.as_ref(), Some(language)).unwrap()
+    }
+
+    /// Steering stays on at this stage, so the text asks and does not announce.
+    #[test]
+    fn the_last_attention_stage_asks_the_driver_to_drive() {
+        let words = words("ko");
+        for mici in [false, true] {
+            let mut events = Events::new(Catalog::load(mici).unwrap());
+            for event in [EventName::DriverDistracted3, EventName::DriverUnresponsive3] {
+                events.clear();
+                events.add(event, false);
+                let alerts = events
+                    .create_alerts(
+                        &[EventType::Permanent],
+                        |_| Err(()),
+                        |text| words.tr(text).to_owned(),
+                    )
+                    .unwrap();
+                assert_eq!(alerts[0].alert_text_1, "즉시 직접 운전하세요");
+            }
+        }
+    }
+
     /// events.py: the Tesla CAN red-light warning alerts, and its takeover
     /// soft-disables and blocks entry. Empty definitions ignored both.
     #[test]

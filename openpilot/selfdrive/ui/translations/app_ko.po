@@ -303,7 +303,7 @@ msgstr "현재 버전"
 
 #: openpilot/selfdrive/selfdrived/events.py
 msgid "DISENGAGE IMMEDIATELY"
-msgstr "조향제어가 해제됩니다"
+msgstr "즉시 직접 운전하세요"
 
 #: openpilot/selfdrive/ui/layouts/settings/software.py
 msgid "DOWNLOAD"
