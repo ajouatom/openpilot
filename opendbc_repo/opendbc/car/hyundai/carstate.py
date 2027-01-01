@@ -10,6 +10,7 @@ from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.carlog import carlog
 from opendbc.car.hyundai.hyundaicanfd import CanBus
 from opendbc.car.hyundai.casper_scc import CasperSccMonitor
+from opendbc.car.hyundai.navi_carnival import ADDRESSES_5W, DBC_5W, STANDARD_PROFILES, CarnivalNavi
 from opendbc.car.hyundai.navi_speedcam import SpeedcamPolicy
 from opendbc.car.hyundai.navi_turn import NaviTurn
 from opendbc.car.hyundai.section_average import SectionAverage
@@ -383,6 +384,7 @@ class CarState(CarStateBase):
     self.canfd_wrapped_navi = CP.carFingerprint == CAR.KIA_PV5
     self.canfd_ev4_navi = CP.carFingerprint == CAR.KIA_EV4
     self.navi_turn = NaviTurn(self.canfd_wrapped_navi or self.canfd_ev4_navi)
+    self.carnival_navi = CarnivalNavi() if CP.carFingerprint == CAR.KIA_CARNIVAL_4TH_GEN else None
     self.canfd_wrapped_navi_full = self.canfd_ev4_navi
     self.hda_info_msg = CANFD_HDA_INFO_MSG if (self.canfd_wrapped_navi or self.canfd_ev4_navi) else "HDA_INFO_4A3"
     self.navi_position_msg = CANFD_NAVI_POSITION_MSG if (self.canfd_wrapped_navi or self.canfd_ev4_navi) else "NEW_MSG_4B4"
@@ -2949,6 +2951,13 @@ class CarState(CarStateBase):
         ret.vehicleNaviTurnSource = 2
         if turn is not None:
           ret.vehicleNaviTurnInfo, ret.vehicleNaviTurnDistance = turn
+    # Leave the standard availability latch and all control inputs untouched.
+    if getattr(self, "carnival_navi", None) is not None:
+      if ret.vehicleNaviAvailable or ret.vehicleNaviTurnSource == 1 or any(len(cp.dat.get(a, b"")) == 8 for a in STANDARD_PROFILES):
+        self.carnival_navi = None
+        self.vehicle_navi_preview = ""
+      else:
+        ret.vehicleNaviAvailable, self.vehicle_navi_preview = self.carnival_navi.update(cp, self.totalDistance, self.vehicleNaviCanControl)
     return camera_active
 
   def _update_vehicle_navi_events_and_speed(self, cp, ret, speed_limit_cam, cp_alt, hda_state):
@@ -3899,12 +3908,17 @@ class CarState(CarStateBase):
     pt_overlay = CANFD_NAVI_TBT_DBC if ev4_navi or wrapped_navi else (
       GV80_PE_DBC if CP.carFingerprint == CAR.GENESIS_GV80_PE else None
     )
+    if CP.carFingerprint == CAR.KIA_CARNIVAL_4TH_GEN:
+      pt_overlay = DBC_5W
+      msgs.extend((address, math.nan) for address in ADDRESSES_5W)
     pt_parser = register_vehicle_gps(CANParser(DBC[CP.carFingerprint][Bus.pt], msgs, CAN.ECAN, dbc_overlay=pt_overlay))
     # Validate route, turn and liveness frame sizes before they enter vl_all,
     # including malformed frames followed by a valid frame in the same batch.
     nav_addresses = (0x09A, 0x099, 0x363, 0x364) if ev4_navi or wrapped_navi else (0x4BF, 0x4B9, 0x4B4, 0x4A3)
     if CP.carFingerprint == CAR.GENESIS_GV80_PE:
       nav_addresses += (0x4DC,)
+    if CP.carFingerprint == CAR.KIA_CARNIVAL_4TH_GEN:
+      nav_addresses += ADDRESSES_5W
     for address in nav_addresses:
       pt_parser.message_states[address].enforce_size = True
     if CP.extFlags & HyundaiExtFlags.EV_MODE_STATUS_230:
