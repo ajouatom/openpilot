@@ -1202,6 +1202,9 @@ struct ModelDataV2 {
     assistantLaneSignalRoute @36 :Text; # Empty outside voice maneuvers, otherwise ordinary, native or the selected adapter instance.
     laneChangeDouble @37 :Bool; # joongyu01: a double one-touch queued a second lane change (until it starts); cluster message
     atcLaneChange @38 :Bool; # Latched at maneuver start for ATC audio only; never steering/lamp admission.
+    # Display only. A corner track contributed to the current side-object veto.
+    cornerBlockedLeft @39 :Bool;
+    cornerBlockedRight @40 :Bool;
 
 
     deprecated :group {

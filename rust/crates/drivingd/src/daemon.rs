@@ -573,6 +573,12 @@ pub fn run(
                     // The last one however old: `Indicator::navigation_stale`.
                     navigation: sources.navigation,
                     radar: sources.radar,
+                    radar_fresh: indicator::fresh(
+                        &subscribers.state,
+                        "radarState",
+                        process::monotonic(),
+                        0.35,
+                    )?,
                     noo_line_block,
                     lateral_active: sources.control.get_lat_active(),
                     // The centre line limit is measured on this car only.

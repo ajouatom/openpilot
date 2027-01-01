@@ -39,7 +39,12 @@ impl ModelRenderer {
                         LaneChangeDirection::Right
                     }
         });
-        if !warning.iter().chain(assist.iter()).any(|v| *v) {
+        // The corner radar keeps a lane change from that side (carrot-wip 287004ab7).
+        let corner = [
+            meta.get_corner_blocked_left(),
+            meta.get_corner_blocked_right(),
+        ];
+        if !warning.iter().chain(&assist).chain(&corner).any(|v| *v) {
             return Ok(());
         }
         let points = &self.common.path.raw;
@@ -55,7 +60,7 @@ impl ModelRenderer {
         let packet = crate::vision_status::blindspot::packet(input.messages, now);
         let sources = crate::vision_status::blindspot::sides(input.car, packet.as_ref());
         for i in 0..2 {
-            if warning[i] || assist[i] {
+            if warning[i] || assist[i] || corner[i] {
                 self.carrot.barriers[i] = road_markings::project_blindspot_barrier(
                     &self.common.projection,
                     &points[..end + 1],
@@ -63,6 +68,8 @@ impl ModelRenderer {
                 );
                 let tint = if warning[i] {
                     crate::vision_status::blindspot::tint(sources[i])
+                } else if corner[i] {
+                    color(255, 134, 28, 150)
                 } else {
                     color(0, 204, 0, 150)
                 };

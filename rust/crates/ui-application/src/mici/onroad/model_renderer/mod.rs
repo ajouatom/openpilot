@@ -136,9 +136,12 @@ impl ModelRenderer {
         self.parts.lanes.draw_edges(&mut p, &scene);
         self.parts.lanes.draw(&mut p, &scene);
         path::draw(&mut p, &scene);
-        self.parts
-            .blindspot
-            .draw(&mut p, &scene, blindspots(&input, time)?);
+        self.parts.blindspot.draw(
+            &mut p,
+            &scene,
+            blindspots(&input, time)?,
+            corner_blocked(&input)?,
+        );
         if crate::onroad::stop_object::visible(input.messages, time, started_frame)? {
             crate::onroad::stop_object::draw(p.draw, &self.common, rect)?;
         }
@@ -358,6 +361,17 @@ fn blindspots(input: &Input<'_>, time: f64) -> Result<[blindspot::Sources; 2], E
     Ok([
         sources(input.car.get_left_blindspot(), left),
         sources(input.car.get_right_blindspot(), right),
+    ])
+}
+/// The sides the corner radar keeps a lane change from.
+fn corner_blocked(input: &Input<'_>) -> Result<[bool; 2], Error> {
+    if !input.valid("modelV2")? || !input.alive("modelV2")? {
+        return Ok([false; 2]);
+    }
+    let meta = input.model.get_meta()?;
+    Ok([
+        meta.get_corner_blocked_left(),
+        meta.get_corner_blocked_right(),
     ])
 }
 impl Widget for ModelRenderer {

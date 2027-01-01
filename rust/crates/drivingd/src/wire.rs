@@ -174,8 +174,12 @@ pub fn desire_input(
 pub fn apply_desire(
     mut model: model_data_v2::Builder<'_>,
     helper: &DesireHelper,
+    // A stopped radarState leaves the last cars standing.
+    radar_fresh: bool,
 ) -> Result<(), Error> {
     let mut meta = model.reborrow().get_meta()?;
+    meta.set_corner_blocked_left(radar_fresh && helper.left.corner_blocked);
+    meta.set_corner_blocked_right(radar_fresh && helper.right.corner_blocked);
     meta.set_lane_change_state(match helper.lane_change_state {
         State::Off => log_capnp::LaneChangeState::Off,
         State::PreLaneChange => log_capnp::LaneChangeState::PreLaneChange,
@@ -246,7 +250,7 @@ mod tests {
             let mut helper = DesireHelper::default();
             helper.lane_change_double = double;
             let mut message = Builder::new_default();
-            apply_desire(message.init_root(), &helper).unwrap();
+            apply_desire(message.init_root(), &helper, true).unwrap();
             let model = message
                 .get_root_as_reader::<model_data_v2::Reader<'_>>()
                 .unwrap();

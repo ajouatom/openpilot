@@ -59,6 +59,9 @@ pub struct SideState {
     pub lane_appeared: bool,
     pub object_detected_count: i64,
     pub side_object_detected: bool,
+    /// A corner track contributed to `side_object_detected`. Display only.
+    #[serde(skip)]
+    pub corner_blocked: bool,
     pub bsd_hold_counter: u32,
     pub bsd_detected_now: bool,
     pub bsd_receding_track_id: i64,
@@ -104,6 +107,7 @@ impl SideState {
             lane_appeared: false,
             object_detected_count: 0,
             side_object_detected: false,
+            corner_blocked: false,
             bsd_hold_counter: 0,
             bsd_detected_now: false,
             bsd_receding_track_id: -1,
@@ -217,10 +221,14 @@ impl SideState {
         // (0 = nothing reported)
         rear_dist: f64,
     ) {
-        let object_unsafe = Self::unsafe_lead(v_ego, primary)
+        let primary_unsafe = Self::unsafe_lead(v_ego, primary);
+        let corner_unsafe = primary_unsafe && primary.corner()
             || objects.iter().any(|object| {
-                object.corner() && Self::unsafe_lead(v_ego, object) || Self::beside(v_ego, object)
+                object.corner() && (Self::unsafe_lead(v_ego, object) || Self::beside(v_ego, object))
             });
+        let object_unsafe = primary_unsafe
+            || corner_unsafe
+            || objects.iter().any(|object| Self::beside(v_ego, object));
         self.object_detected_count = if object_unsafe {
             self.object_detected_count.saturating_add(1).max(1)
         } else {
@@ -250,6 +258,13 @@ impl SideState {
             self.bsd_hold_counter = 0;
             self.reset_receding();
         }
+        // Follows the object hold and its early release, also when the source changes.
+        self.corner_blocked = self.side_object_detected
+            && if object_unsafe {
+                corner_unsafe
+            } else {
+                self.corner_blocked
+            };
     }
 
     fn reset_receding(&mut self) {
@@ -379,6 +394,28 @@ mod tests {
             radar_track_id,
             d_path,
         }
+    }
+
+    /// `corner_blocked` of carrot-wip's `side_state.py` (287004ab7).
+    #[test]
+    fn the_veto_names_the_corner_radar_while_it_holds() {
+        let mut side = SideState::new("left");
+        let mut see = |side: &mut SideState, primary: Lead, objects: &[Lead]| {
+            side.update_obstacles(20.0, &primary, false, false, objects, 0.0);
+            (side.side_object_detected, side.corner_blocked)
+        };
+        let none = Lead::default;
+        // the front radar alone blocks without the corner's name
+        assert_eq!(see(&mut side, car(35, 3.0, 0.0, 2.0), &[]), (true, false));
+        let corner = car(1001, 3.0, 0.0, 2.0);
+        assert_eq!(see(&mut side, none(), &[corner.clone()]), (true, true));
+        // held with the veto, and gone with it
+        assert_eq!(see(&mut side, none(), &[]), (true, true));
+        let held = (0..10).map(|_| see(&mut side, none(), &[])).last();
+        assert_eq!(held, Some((false, false)));
+        // a corner track as the primary lead, then the front radar takes over
+        assert_eq!(see(&mut side, corner, &[]), (true, true));
+        assert_eq!(see(&mut side, car(35, 3.0, 0.0, 2.0), &[]), (true, false));
     }
 
     #[test]

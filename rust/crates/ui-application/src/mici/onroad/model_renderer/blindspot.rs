@@ -1,7 +1,8 @@
 //! The light of a car beside us: a veil that rises from the lane line on that
 //! side. After `safety/blindspot.rs` of `onroad_native` (by jominki354); the
 //! colours keep their meaning here: blue camera only, yellow car sensor only,
-//! red both.
+//! red both. Orange, beside the lane only: the corner radar keeps a lane change
+//! from that side.
 use super::{
     line::{joined, point_at, stops_at, Spot},
     mesh::{lerp, Ink, Painter, Point, Ribbon},
@@ -30,20 +31,29 @@ pub fn sources(active: bool, named: Sources) -> Sources {
 /// One side. A short gap in the news of a source does not make it blink.
 #[derive(Default)]
 pub struct Side {
-    held: [Settle<bool>; 2],
+    /// Car sensor, camera, corner radar.
+    held: [Settle<bool>; 3],
     phase: Phase,
     ink: Option<Ink>,
 }
 impl Side {
     pub fn follow(&mut self, time: f64, now: Sources) -> Option<(Ink, Shown)> {
+        self.follow_with(time, now, false)
+    }
+    fn follow_with(&mut self, time: f64, now: Sources, corner: bool) -> Option<(Ink, Shown)> {
         let mut hold = |i: usize, seen: bool| {
             let wait = if seen { 0. } else { 0.5 };
             self.held[i].follow(time, seen, wait, 0.).1
         };
         let held = (hold(0, now.0), hold(1, now.1));
-        let shown = self.phase.follow(time, held.0 || held.1);
+        let corner = hold(2, corner);
+        let shown = self.phase.follow(time, held.0 || held.1 || corner);
         if shown.on {
-            self.ink = Some(color(held));
+            self.ink = Some(if held.0 || held.1 {
+                color(held)
+            } else {
+                Ink::hex(0xFF861C)
+            });
         } else if shown.k < 0.01 {
             self.ink = None;
         }
@@ -146,13 +156,19 @@ pub struct Blindspot {
     lost: [Linger; 2],
 }
 impl Blindspot {
-    pub fn draw(&mut self, p: &mut Painter<'_>, scene: &Scene<'_>, now: [Sources; 2]) {
+    pub fn draw(
+        &mut self,
+        p: &mut Painter<'_>,
+        scene: &Scene<'_>,
+        now: [Sources; 2],
+        corner: [bool; 2],
+    ) {
         for (i, outward) in [(0, -1.), (1, 1.)] {
             let lane = &scene.lanes[i + 1];
             let seen = lane.len() >= 4;
             let lost = !seen || scene.probabilities[i + 1] < 0.25;
             let lost = self.lost[i].follow(scene.time, lost, 0.3, 0.35);
-            let lit = self.sides[i].follow(scene.time, now[i]);
+            let lit = self.sides[i].follow_with(scene.time, now[i], corner[i]);
             let (Some((ink, shown)), true) = (lit, scene.path.len() >= 3) else {
                 continue;
             };
@@ -233,5 +249,17 @@ mod tests {
             side.follow(0.15 + f64::from(i) * 0.05, none);
         }
         assert_eq!(side.follow(1.7, none), None);
+    }
+
+    #[test]
+    fn the_corner_radar_is_orange_and_yields_to_the_blindspot() {
+        let (none, orange) = ((false, false), Ink::hex(0xFF861C));
+        let mut side = Side::default();
+        assert_eq!(side.follow_with(0., none, false), None);
+        assert_eq!(side.follow_with(0.05, none, true).unwrap().0, orange);
+        for now in [(true, false), (false, true), (true, true)] {
+            let mut side = Side::default();
+            assert_eq!(side.follow_with(0., now, true).unwrap().0, color(now));
+        }
     }
 }
