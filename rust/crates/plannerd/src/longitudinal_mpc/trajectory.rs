@@ -40,7 +40,7 @@ pub fn extrapolate(distance: f64, speed: f64, acceleration: f64, tau: f64) -> [[
 
 /// `radarState` selections (20 Hz) until the pull of a new lead is trusted in full, and the
 /// least decay of that pull at the first one.
-const TRUST_FRAMES: f64 = 60.;
+pub(super) const TRUST_FRAMES: f64 = 60.;
 const NEW_LEAD_TAU: f64 = 0.8;
 
 /// A car that cuts in was often tracked beside us while it sped up, so it becomes the lead with

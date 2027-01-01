@@ -14,8 +14,8 @@ const QUEUE_HORIZON: f64 = 3.;
 
 /// The solver compares gap + E with factor * S, where E is the stopping distance of the lead, so
 /// 0.8 lets much more than a fifth of the real gap S - E go behind a moving lead. Adding
-/// (1 - factor) * E / S keeps 80 % of that gap. Fades in with the measured closing speed and
-/// leaves every stage alone that another obstacle or a relief decides.
+/// (1 - factor) * E / S keeps 80 % of that gap. Fades in with the measured closing speed and with
+/// the time as the lead, and leaves every stage alone that another obstacle or a relief decides.
 fn danger_factors(
     input: &Input<'_>,
     source: MpcSource,
@@ -37,11 +37,14 @@ fn danger_factors(
         && lead.v_lead > 0.
         && lead.v_lead.is_finite()
         && lead.v_rel < 0.
-        && lead.v_rel.is_finite())
+        && lead.v_rel.is_finite()
+        // Beside our path it is leaving, or it is a car of the next lane.
+        && lead.d_path.abs() <= 1.)
     {
         return [LEAD_DANGER; 13];
     }
-    let closing = clip((-lead.v_rel - 0.1) / 0.7, 0., 1.);
+    let trust = minimum(input.track_frames[0] as f64 / trajectory::TRUST_FRAMES, 1.);
+    let closing = clip((-lead.v_rel - 0.5) / 1.5, 0., 1.) * trust;
     std::array::from_fn(|i| {
         let ratio = trajectory::stopped_equivalence(trajectory[i][1]) / safe[i];
         let primary =
@@ -345,7 +348,7 @@ mod tests {
                     change_cost_starting: 10.,
                     response_enabled: false,
                     gap_enabled: true,
-                    track_frames: [3, 0],
+                    track_frames: [60, 0],
                     measured_acceleration: 0.,
                     cutout_enabled: true,
                     moving_lead_enabled: true,
@@ -372,7 +375,7 @@ mod tests {
                     radar: true,
                     radar_track_id: 7,
                     v_lead: 15.,
-                    v_rel: -1.,
+                    v_rel: -2.,
                     ..Lead::default()
                 },
                 source: MpcSource::Lead0,
@@ -402,10 +405,13 @@ mod tests {
             assert!(all.iter().all(|f| (f - value).abs() < 1e-12), "{all:?}");
         };
         near(factors(|_| ()), 0.9);
-        near(factors(|s| s.lead.v_rel = -0.45), 0.85);
-        near(factors(|s| s.lead.v_rel = -0.1), 0.8);
+        near(factors(|s| s.input.track_frames[0] = 30), 0.85);
+        near(factors(|s| s.input.track_frames[0] = 600), 0.9);
+        near(factors(|s| s.lead.d_path = -1.), 0.9);
+        near(factors(|s| s.lead.v_rel = -1.25), 0.85);
+        near(factors(|s| s.lead.v_rel = -0.5), 0.8);
         near(factors(|s| (s.speed, s.safe) = (5., 50.)), 0.82);
-        let unchanged: [fn(&mut Scene<'_>); 21] = [
+        let unchanged: [fn(&mut Scene<'_>); 24] = [
             |s| s.input.moving_lead_enabled = false,
             |s| s.input.reset = true,
             |s| s.input.carrot.lane_change_active = true,
@@ -419,6 +425,9 @@ mod tests {
             |s| s.lead.v_lead = f64::NAN,
             |s| s.lead.v_rel = 0.5,
             |s| s.lead.v_rel = f64::NEG_INFINITY,
+            |s| s.lead.d_path = 1.1,
+            |s| s.lead.d_path = -1.1,
+            |s| s.lead.d_path = f64::NAN,
             |s| s.speed = 0.,
             |s| s.speed = f64::NAN,
             |s| s.safe = 0.,
