@@ -201,6 +201,7 @@ pub fn run(
         .map_err(|_| Error::Contract("invalid SIMULATION"))?
         != 0;
     let mut navigation_input = openpilot_driving_modeld::navigation::NavigationInput::default();
+    let mut turn_guidance = openpilot_driving_modeld::navigation::TurnGuidance::default();
     let mut external =
         openpilot_jetlink::runtime::Runtime::new(Path::new("/dev/shm/carrot-jetlink.sock"))?;
     let mut parallax = parallax::Parallax::default();
@@ -395,6 +396,10 @@ pub fn run(
             navigation_input.received_at(),
             inference_started,
         );
+        let noo_map = parallax_input
+            .noo
+            .as_ref()
+            .and_then(|noo| Some(noo.map.as_ref()?.route));
         external.begin(
             openpilot_jetlink::runtime::FrameInput {
                 controls,
@@ -525,6 +530,21 @@ pub fn run(
                     [inference_started, process::monotonic()],
                 )
             });
+            let turns = turn_guidance.update(
+                connected
+                    && external.parallax_model()
+                        == Some(openpilot_jetlink::parallax::Profile::NooV8),
+                noo_map,
+            );
+            let turn_navigation = turns
+                .filter(|_| {
+                    overlay.as_ref().is_some_and(parallax::Overlay::has_noo)
+                        && sources.navigation.get_external_route_active()
+                })
+                .map(|turns| openpilot_desire::types::TurnNavigation {
+                    driver: sources.car.get_steering_pressed() || sources.car.get_brake_pressed(),
+                    ..turns
+                });
             // Use the current lines for desire, but commit the filter only once
             // this frame has passed the same publication deadline as modelV2.
             let mut noo_line_block = [false; 2];
@@ -590,6 +610,7 @@ pub fn run(
                         support.kick_no_lever,
                         desire_now,
                     )?,
+                    turn_navigation,
                 },
                 || config.clone().unwrap_or_default(),
                 |allowed| commands.read(allowed, process::monotonic()),

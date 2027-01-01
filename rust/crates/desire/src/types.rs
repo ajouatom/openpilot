@@ -252,6 +252,26 @@ pub struct Input {
     pub lane_change_prob: f64,
     pub indicator: Indicator,
     pub atc: crate::atc::Atc,
+    /// Only on a Springbock NOO v8 frame with an external route.
+    pub turn_navigation: Option<TurnNavigation>,
+}
+
+/// navInstructionCarrot's maneuvers on the current navRoute.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct TurnNavigation {
+    /// carrotRouteId
+    pub route: u64,
+    pub steps: Vec<TurnStep>,
+    /// This frame's model had the map of this route.
+    pub map_valid: bool,
+    /// The driver holds the wheel or the brake.
+    pub driver: bool,
+}
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+pub struct TurnStep {
+    /// 1 "turn" "left", 2 "turn" "right", 0 anything else.
+    pub side: u8,
+    pub distance: f64,
 }
 
 /// Inputs of the physical-indicator observers (carrot's `indicator_*`
@@ -307,6 +327,7 @@ impl Default for Input {
             lane_change_prob: 0.1,
             indicator: Indicator::default(),
             atc: crate::atc::Atc::default(),
+            turn_navigation: None,
         }
     }
 }

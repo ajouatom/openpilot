@@ -4,8 +4,12 @@
 //! must not join modeld's ordinary input checks.
 use crate::Error;
 use openpilot_cereal::log_capnp::event;
+use openpilot_desire::types::{TurnNavigation, TurnStep};
 use openpilot_mapsd::output::{route_live, DEMAND_PATH, PATH as MAP_PATH};
-use openpilot_messaging::{runtime::SubMaster, state::Options as SubscriberOptions};
+use openpilot_messaging::{
+    runtime::SubMaster,
+    state::{Options as SubscriberOptions, State},
+};
 use openpilot_modeld::navigation::{Maneuver, NavigationInputTracker, NAVIGATION_LEN};
 use openpilot_params::Params;
 use std::{path::Path, time::Duration};
@@ -167,9 +171,127 @@ impl NavigationInput {
     }
 }
 
+/// carrot modeld.py `turn_navigation`: what `TurnSequence` follows. Subscribed only for
+/// Springbock NOO v8.
+#[derive(Default)]
+pub struct TurnGuidance {
+    subscriber: Option<SubMaster>,
+}
+
+impl TurnGuidance {
+    /// `map`: the route whose map this frame's model had.
+    pub fn update(&mut self, wanted: bool, map: Option<u64>) -> Option<TurnNavigation> {
+        if !wanted {
+            self.subscriber = None;
+            return None;
+        }
+        if self.subscriber.is_none() {
+            self.subscriber = SubMaster::for_runtime(
+                &["navRoute", "navInstructionCarrot"],
+                SubscriberOptions::default(),
+            )
+            .ok();
+        }
+        let subscriber = self.subscriber.as_mut()?;
+        if subscriber.update(Duration::ZERO).is_err() {
+            self.subscriber = None;
+            return None;
+        }
+        turns(&subscriber.state, crate::clock::monotonic(), map).unwrap_or(None)
+    }
+}
+
+fn turns(state: &State, now: f64, map: Option<u64>) -> Result<Option<TurnNavigation>, Error> {
+    let (route, instruction) = (
+        state.topic("navRoute")?,
+        state.topic("navInstructionCarrot")?,
+    );
+    if !(route.seen && route.valid && (0. ..3.).contains(&(now - route.receive_time)))
+        || !(instruction.seen
+            && instruction.valid
+            && (0. ..0.35).contains(&(now - instruction.receive_time)))
+    {
+        return Ok(None);
+    }
+    let (event::NavRoute(route), event::NavInstructionCarrot(instruction)) =
+        (route.event()?.which()?, instruction.event()?.which()?)
+    else {
+        return Ok(None);
+    };
+    let route = route?;
+    if route.get_coordinates()?.len() < 2 {
+        return Ok(None);
+    }
+    let route = route.get_carrot_route_id();
+    let mut steps = Vec::new();
+    // The sequence looks at the current maneuver and the one after it.
+    for maneuver in instruction?.get_all_maneuvers()?.iter().take(2) {
+        steps.push(TurnStep {
+            side: match (
+                maneuver.get_type()?.to_str(),
+                maneuver.get_modifier()?.to_str(),
+            ) {
+                (Ok("turn"), Ok("left")) => 1,
+                (Ok("turn"), Ok("right")) => 2,
+                _ => 0,
+            },
+            distance: f64::from(maneuver.get_distance()),
+        });
+    }
+    Ok(Some(TurnNavigation {
+        route,
+        steps,
+        map_valid: map == Some(route),
+        driver: false,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // test_tesla_turn_journey.py test_modeld_passes_validated_pose_and_hold_permission...
+    #[test]
+    fn the_turns_need_a_current_route_and_instruction() {
+        let names = ["navRoute", "navInstructionCarrot"];
+        let state = |points: u32, valid: bool| {
+            let mut state = State::new(&names, SubscriberOptions::default()).unwrap();
+            let mut message = capnp::message::Builder::new_default();
+            let mut event = message.init_root::<event::Builder<'_>>();
+            event.set_valid(true);
+            let mut route = event.init_nav_route();
+            route.set_carrot_route_id(12);
+            route.init_coordinates(points);
+            let route = capnp::serialize::write_message_to_words(&message);
+            let mut message = capnp::message::Builder::new_default();
+            let mut event = message.init_root::<event::Builder<'_>>();
+            event.set_valid(valid);
+            let mut list = event.init_nav_instruction_carrot().init_all_maneuvers(3);
+            for (i, (kind, modifier)) in [("turn", "left"), ("fork", "right"), ("turn", "right")]
+                .into_iter()
+                .enumerate()
+            {
+                let mut maneuver = list.reborrow().get(i as u32);
+                maneuver.set_type(kind);
+                maneuver.set_modifier(modifier);
+                maneuver.set_distance(20. + i as f32);
+            }
+            let instruction = capnp::serialize::write_message_to_words(&message);
+            state.update(10., &[route, instruction]).unwrap();
+            state
+        };
+        let good = state(2, true);
+        let found = turns(&good, 10.1, Some(12)).unwrap().unwrap();
+        assert_eq!((found.route, found.map_valid), (12, true));
+        let steps: Vec<_> = found.steps.iter().map(|s| (s.side, s.distance)).collect();
+        assert_eq!(steps, [(1, 20.), (0, 21.)]);
+        for map in [None, Some(11)] {
+            assert!(!turns(&good, 10.1, map).unwrap().unwrap().map_valid);
+        }
+        assert!(turns(&good, 10.4, Some(12)).unwrap().is_none());
+        assert!(turns(&state(1, true), 10.1, None).unwrap().is_none());
+        assert!(turns(&state(2, false), 10.1, None).unwrap().is_none());
+    }
 
     #[test]
     fn a_missing_command_mode_reads_as_one_and_others_as_zero() {

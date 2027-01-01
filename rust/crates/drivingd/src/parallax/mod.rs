@@ -106,6 +106,10 @@ struct NooTrace {
     ready: Option<ReadyForecast>,
 }
 impl Overlay {
+    /// `modelV2.nooReadout.present`
+    pub fn has_noo(&self) -> bool {
+        self.noo.is_some()
+    }
     fn steers(&self) -> bool {
         self.mode == 2 || (self.mode == 3 && matches!(self.section, SECTION | CROSSING))
     }

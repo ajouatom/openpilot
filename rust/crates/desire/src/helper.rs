@@ -64,6 +64,8 @@ pub struct DesireHelper {
     pub turn_desire_state: bool,
     pub desire_disable_count: u32,
     pub turn_disable_count: u32,
+    #[serde(skip)]
+    turn_sequence: crate::turn_sequence::TurnSequence,
     pub left: SideState,
     pub right: SideState,
     pub blinker_ignore: bool,
@@ -294,6 +296,7 @@ impl Default for DesireHelper {
             turn_desire_state: false,
             desire_disable_count: 0,
             turn_disable_count: 0,
+            turn_sequence: Default::default(),
             left: SideState::new("left"),
             right: SideState::new("right"),
             blinker_ignore: false,
@@ -1022,6 +1025,16 @@ impl DesireHelper {
         } else {
             self.turn_disable_count = self.turn_disable_count.saturating_sub(1);
         }
+        let guidance = input
+            .turn_navigation
+            .as_ref()
+            .filter(|_| input.lateral_active && input.indicator.atc_valid && car.can_valid);
+        let next_turn = self.turn_sequence.update(
+            input.indicator.now,
+            guidance,
+            [car.v_ego, car.steering_angle_deg],
+            input.indicator.yaw_rate,
+        );
         let raw_lamps = u8::from(car.left_blinker) + 2 * u8::from(car.right_blinker);
         // joongyu01/carrot-wip-dev `_update_driver_blinker`: a lamp the comma
         // journalled as its own is never the driver's, whatever lit it.
@@ -1495,11 +1508,18 @@ impl DesireHelper {
             || self.lane_change_timer > 10.0
             || trailer
             || self.desire_disable_count > 0;
+        // The announced turn after the one that set the count (`turn_sequence`).
+        let next_turn = next_turn.is_some_and(|side| {
+            atc_enabled
+                && atc == side
+                && blinker == side
+                && input.navigation.atc_type == if side == 1 { "turn left" } else { "turn right" }
+        });
         // Input::validate guarantees at least 16 samples.
         let turn_allowed = !blocked
             && vehicle_ready
             && self.enable_turn_desires
-            && self.turn_disable_count == 0
+            && (self.turn_disable_count == 0 || next_turn)
             && [0_usize, 5, 10, 15]
                 .into_iter()
                 .all(|i| input.model.orientation_rate_z[i].is_finite());
@@ -3868,6 +3888,58 @@ mod atc_tests {
         d.step(1);
         assert_ne!(d.helper.desire, 1);
         assert_eq!(d.helper.auto_turn_signal, 0);
+    }
+
+    /// A left turn ends 44 m before the next one; `steps` is what the guidance says of them.
+    fn second_turn(navigation: bool, atc: &str) -> (Vec<u8>, u32) {
+        use crate::types::{TurnNavigation, TurnStep};
+        let mut d = Drive::road();
+        d.input.car.v_ego = 5.;
+        d.input.indicator.yaw_rate = Some(0.);
+        d.input.navigation.atc_type = atc.into();
+        let mut desires = Vec::new();
+        for i in 0..63 {
+            let steps = if i == 0 {
+                vec![1., 44.]
+            } else {
+                vec![45. - 0.25 * f64::from(i)]
+            };
+            d.input.turn_navigation = navigation.then(|| TurnNavigation {
+                route: 1,
+                steps: steps
+                    .into_iter()
+                    .map(|distance| TurnStep { side: 1, distance })
+                    .collect(),
+                map_valid: true,
+                driver: false,
+            });
+            d.input.car.steering_angle_deg = if i == 0 { 170. } else { 0. };
+            if i == 0 {
+                d.helper.turn_disable_count = 200;
+            }
+            d.step(1);
+            desires.push(d.helper.desire);
+        }
+        (desires, d.helper.turn_disable_count)
+    }
+
+    #[test]
+    fn a_confirmed_next_turn_is_asked_for_inside_the_ten_seconds() {
+        let (desires, count) = second_turn(true, "turn left");
+        assert!(count > 100);
+        let first = desires.iter().position(|&d| d == 1).unwrap();
+        assert!(
+            first >= 44 && desires[first..].iter().all(|&d| d == 1),
+            "{first}"
+        );
+        for (navigation, atc) in [
+            (false, "turn left"),
+            (true, "turn right"),
+            (true, "atc left"),
+        ] {
+            let (desires, _) = second_turn(navigation, atc);
+            assert!(!desires.iter().any(|d| matches!(d, 1 | 2)), "{atc}");
+        }
     }
 
     #[test]
