@@ -60,4 +60,20 @@ Estimate Filter::observe(double time, int kind, rust::Slice<const double> values
   if (!result) return Estimate{false, {}, {}, {}};
   return Estimate{true, copy(result->xk.data(), 18), copy(result->Pk.data(), 324), copy(result->y.at(0).data(), 3)};
 }
+CameraEstimate Filter::observe_camera(double time, rust::Slice<const double> rotation, rust::Slice<const double> rotation_noise,
+    rust::Slice<const double> translation, rust::Slice<const double> translation_noise) {
+  size(rotation, 3); size(rotation_noise, 9); size(translation, 3); size(translation_noise, 9);
+  if (!std::isfinite(time)) throw std::invalid_argument("nonfinite observation time");
+  auto observation = [time](int kind, rust::Slice<const double> values, rust::Slice<const double> noise) {
+    return EKFS::Observation{time, kind, {Eigen::Map<const Eigen::VectorXd>(values.data(), 3)},
+      {Eigen::Map<const MatrixXdr>(noise.data(), 3, 3)}, std::vector<std::vector<double>>(1)};
+  };
+  auto results = filter->predict_and_update_same_time(time,
+    {observation(14, rotation, rotation_noise), observation(13, translation, translation_noise)});
+  if (results.empty()) return CameraEstimate{Estimate{false, {}, {}, {}}, Estimate{false, {}, {}, {}}};
+  auto estimate = [](const EKFS::Estimate& result) {
+    return Estimate{true, copy(result.xk.data(), 18), copy(result.Pk.data(), 324), copy(result.y.at(0).data(), 3)};
+  };
+  return CameraEstimate{estimate(results[0]), estimate(results[1])};
+}
 }

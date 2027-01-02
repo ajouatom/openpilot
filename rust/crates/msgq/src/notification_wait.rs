@@ -94,8 +94,11 @@ fn wait(
         return Ok(());
     }
     loop {
-        let remaining = deadline.map_or(Duration::from_millis(100), |end| {
-            end.saturating_duration_since(Instant::now())
+        // A publisher of the original msgq clears its readers without a signal, so
+        // look again every 100 ms even when the caller's deadline is later.
+        let recheck = Duration::from_millis(100);
+        let remaining = deadline.map_or(recheck, |end| {
+            end.saturating_duration_since(Instant::now()).min(recheck)
         });
         match ppoll(&mut [], Some(remaining.into()), original_mask) {
             Ok(_) | Err(Errno::EINTR) => {}
@@ -164,6 +167,13 @@ mod tests {
         .unwrap();
         assert_eq!(checks, 1);
         assert!(started.elapsed() < Duration::from_millis(100));
+    }
+
+    #[test]
+    fn a_change_without_a_signal_is_seen_long_before_the_deadline() {
+        let started = Instant::now();
+        poll(1000, || Ok(started.elapsed() >= Duration::from_millis(50))).unwrap();
+        assert!(started.elapsed() < Duration::from_millis(500));
     }
 
     #[test]

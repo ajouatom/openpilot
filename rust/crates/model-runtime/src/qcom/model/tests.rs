@@ -193,3 +193,37 @@ fn model_preserves_aliases_copies_and_state_between_runs() {
     );
     assert_eq!(submissions.get(), 0);
 }
+
+/// The kernels that rust/tools/model_export/work_groups.py puts into the shipped bundles.
+#[test]
+fn merged_kernels_accept_their_arguments_and_launch_sizes() -> Result<(), Error> {
+    let check = |name, binary: &[u8], buffers, global, local| {
+        let program = ProgramImage::parse(name, binary)?;
+        let arguments = vec![super::super::Argument::Buffer { address: 0x1000 }; buffers];
+        program.arguments(&arguments, &[])?;
+        program.dispatch(&Dispatch {
+            program: 0,
+            stack: 0,
+            border: 0,
+            dummy: 0,
+            args: 0,
+            global,
+            local,
+        })
+    };
+    check(
+        "cd210_shift_sample",
+        include_bytes!("../../../../../tools/model_export/merged/cd210_shift_sample.bin"),
+        5,
+        [3072.0, 2.0, 1.0],
+        [64, 1, 1],
+    )?;
+    check(
+        "dm_fixed_y",
+        include_bytes!("../../../../../tools/model_export/merged/dm_fixed_y.bin"),
+        3,
+        [45.0, 480.0, 1.0],
+        [32, 2, 1],
+    )?;
+    Ok(())
+}

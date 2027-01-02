@@ -252,10 +252,13 @@ fn hardware_loop(
         device_state["freeSpacePercent"] = json!(free as f32);
         device_state["deviceType"] = json!(device);
         device_state["memoryUsagePercent"] = json!(usage.memory()?.round_ties_even());
-        device_state["gpuUsagePercent"] = json!(hardware
-            .get_gpu_usage_percent()?
-            .to_f64()?
-            .round_ties_even());
+        // Reading the counter wakes the GPU and restarts its idle timer: let it sleep while parked.
+        let gpu = if policy.started_ts.is_some() {
+            hardware.get_gpu_usage_percent()?.to_f64()?
+        } else {
+            0.
+        };
+        device_state["gpuUsagePercent"] = json!(gpu.round_ties_even());
         let mut cpu = usage.cpu()?;
         let cpu_count = device_state["cpuTempC"].as_array().map_or(0, Vec::len);
         if cpu.len() < cpu_count {
@@ -300,13 +303,15 @@ fn hardware_loop(
                 let mut value = alerts["Offroad_TemperatureTooHigh"].clone();
                 value["extra"] = json!(alert.1);
                 params.put("Offroad_TemperatureTooHigh", &serde_json::to_vec(&value)?)?;
-            } else {
+            } else if params.get("Offroad_TemperatureTooHigh")?.is_some() {
+                // remove() waits for the lock every Params write holds through its fsync, and the
+                // temperature text changes on most ticks.
                 params.remove("Offroad_TemperatureTooHigh")?;
             }
             previous_alert = Some(alert);
         }
         if output.reset_engaged {
-            params.put_bool("IsEngaged", false)?;
+            queue(writes, "IsEngaged", "0".into())?;
             engaged_previous = false;
         }
         let selfdrive = subscriber.state.topic("selfdriveState")?;
@@ -320,7 +325,8 @@ fn hardware_loop(
             };
             let engaged = state?.get_enabled();
             if engaged != engaged_previous {
-                params.put_bool("IsEngaged", engaged)?;
+                // An fsync here once held deviceState for 1.8 s right after engaging.
+                queue(writes, "IsEngaged", u8::from(engaged).to_string())?;
                 engaged_previous = engaged;
             }
             // kmsg failure is deliberately nonfatal, matching the source.
@@ -462,8 +468,8 @@ fn hardware_loop(
         }
         last_uptime = now;
         if count.is_multiple_of(120) {
-            params.put("UptimeOffroad", uptime_offroad.to_string().as_bytes())?;
-            params.put("UptimeOnroad", uptime_onroad.to_string().as_bytes())?;
+            queue(writes, "UptimeOffroad", uptime_offroad.to_string())?;
+            queue(writes, "UptimeOnroad", uptime_onroad.to_string())?;
         }
         if config.cycles.is_some_and(|limit| policy.count >= limit) {
             break;
@@ -517,10 +523,11 @@ fn emit_stats(stats: &mut StatLog, state: &Value, network: &Value) -> Result<(),
 
 #[cfg(test)]
 mod persistence_tests {
-    use super::{persist_queued, Params};
+    use super::{persist_queued, queue, Params};
     use std::{
         fs::{self, File},
         os::unix::fs::MetadataExt,
+        sync::mpsc,
     };
     #[test]
     fn unchanged_metered_value_retains_file_but_external_changes_are_repaired() {
@@ -566,5 +573,21 @@ mod persistence_tests {
             original.metadata().unwrap().ino(),
             fs::metadata(root.path().join("d/IsMetric")).unwrap().ino()
         );
+    }
+    #[test]
+    fn queued_engagement_keeps_its_order_and_reads_back_as_a_bool() {
+        let root = tempfile::tempdir().unwrap();
+        let params = Params(openpilot_params::Params::open(root.path(), "d").unwrap());
+        let (writes, pending) = mpsc::channel();
+        for engaged in [true, false, true] {
+            queue(&writes, "IsEngaged", u8::from(engaged).to_string()).unwrap();
+        }
+        drop(writes);
+        let mut seen = Vec::new();
+        for (key, value) in pending {
+            persist_queued(&params, key, &value).unwrap();
+            seen.push(params.get_bool("IsEngaged").unwrap());
+        }
+        assert_eq!(seen, [true, false, true]);
     }
 }

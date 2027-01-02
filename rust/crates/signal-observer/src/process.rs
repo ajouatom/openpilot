@@ -1,10 +1,12 @@
 //! Causal image correspondence; previous pixels establish identity, never color.
+mod road_pixels;
 use crate::{
-    detector::{detect, gray_view, roi, Detection},
+    detector::{detect_with_buffers, gray_view, roi, DayBuffers, Detection},
     pixels::{illuminated_green, lamp_evidence_with, Rgb},
 };
 use openpilot_opencv_runtime as cv;
 use openpilot_plannerd::signal::tracker::{overlap, Frame, Tracker};
+pub use road_pixels::RoadPixels;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 #[derive(Debug, thiserror::Error)]
@@ -18,8 +20,44 @@ pub enum Error {
 pub struct Process {
     tracker: Tracker,
     previous_gray: Option<(u32, u32, Vec<u8>)>,
+    day: DayBuffers,
+    template_end: usize,
+    search_end: usize,
+}
+fn padding(w: i32, h: i32) -> (i32, i32) {
+    (6.max(h / 2), 10.max(w / 5))
 }
 impl Process {
+    /// The same tracker as process(), with cropped computation on a C4 road frame.
+    pub fn process_road(
+        &mut self,
+        pixels: &mut RoadPixels,
+        raw: &[u8],
+        stride: usize,
+        uv: usize,
+        timestamp: f64,
+    ) -> Result<Value, Error> {
+        pixels.ready = 0;
+        pixels.prepare(
+            raw,
+            stride,
+            uv,
+            road_pixels::SEARCH_ROWS.max(self.search_end),
+        )?;
+        let result = self.process_gray(&pixels.rgb, &pixels.gray, timestamp, true)?;
+        // Newly detected boxes at the lower edge can need additional template
+        // padding next frame. Fill it before this frame's NV12 buffer is reused.
+        pixels.prepare(raw, stride, uv, self.template_end)?;
+        let previous = self
+            .previous_gray
+            .get_or_insert_with(|| (1344, 760, Vec::new()));
+        previous.0 = 1344;
+        previous.1 = 760;
+        std::mem::swap(&mut previous.2, &mut pixels.gray);
+        pixels.gray.resize(1344 * 760, 0);
+        Ok(result)
+    }
+
     pub fn snapshot(&self) -> Value {
         let mut state = self.tracker.snapshot();
         state["previous_gray"] = self.previous_gray.as_ref().map_or(Value::Null, |(width,height,data)| json!({"width":width,"height":height,"sha256":format!("{:x}",Sha256::digest(data))}));
@@ -32,8 +70,18 @@ impl Process {
         allow_green: bool,
     ) -> Result<Value, Error> {
         let gray = cv::rgb_to_gray(rgb.view()?)?;
-        let gray = gray.view().data();
-        let mut detections = detect(rgb, gray, true, false)?;
+        let result = self.process_gray(rgb, gray.view().data(), timestamp, allow_green)?;
+        self.previous_gray = Some((rgb.width, rgb.height, gray.into_data()));
+        Ok(result)
+    }
+    fn process_gray(
+        &mut self,
+        rgb: &Rgb,
+        gray: &[u8],
+        timestamp: f64,
+        allow_green: bool,
+    ) -> Result<Value, Error> {
+        let mut detections = detect_with_buffers(rgb, gray, true, false, &mut self.day)?;
         let state = self.tracker.snapshot();
         if let (Some((width, height, previous)), Some(last)) =
             (&self.previous_gray, state["last_timestamp"].as_f64())
@@ -60,14 +108,13 @@ impl Process {
                     let [x1, y1, x2, y2] = b.map(|v| v as i32);
                     let w = x2 - x1;
                     let h = y2 - y1;
-                    let pad = 6.max(h / 2);
+                    let (pad, margin) = padding(w, h);
                     let [ax, ay, bx, by] = [
                         (x1 - pad).max(0),
                         (y1 - pad).max(0),
                         (x2 + pad).min(*width as i32),
                         (y2 + pad).min(*height as i32),
                     ];
-                    let margin = 10.max(w / 5);
                     let [sx, sy, ex, ey] = [
                         (ax - margin).max(0),
                         (ay - margin).max(0),
@@ -192,7 +239,16 @@ impl Process {
                 d.green_rejected = Some("unlit_or_border");
             }
         }
-        self.previous_gray = Some((rgb.width, rgb.height, gray.to_vec()));
+        // Only tracks seen in this frame can be matched on the next one.
+        // Use the very same padding as the matching code, including moving boxes.
+        self.template_end = 0;
+        self.search_end = 0;
+        for d in &detections {
+            let [x1, y1, x2, y2] = d.bounds;
+            let (pad, margin) = padding(x2 - x1, y2 - y1);
+            self.template_end = self.template_end.max((y2 + pad).max(0) as usize);
+            self.search_end = self.search_end.max((y2 + pad + margin).max(0) as usize);
+        }
         Ok(self.tracker.update(&Frame {
             timestamp,
             detections: detections

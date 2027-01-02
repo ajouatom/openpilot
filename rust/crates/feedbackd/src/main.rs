@@ -69,11 +69,9 @@ fn run() -> Result<(), Error> {
     let factory = Factory::for_runtime()?;
     let mut logger = factory.logger();
     let mut publisher = PubMaster::for_runtime(&["userBookmark", "audioFeedback"])?;
-    let mut subscriber = SubMaster::for_runtime(
-        &["rawAudioData", "bookmarkButton", "carState"],
-        Options::default(),
-    )?;
-    // The source's `if False` prevents all LKAS/audio recording transitions.
+    // The source's `if False` prevents all LKAS/audio recording transitions, so its
+    // carState and rawAudioData would only wake this loop 120 times a second.
+    let mut subscriber = SubMaster::for_runtime(&["bookmarkButton"], Options::default())?;
     while !stop.load(Ordering::Relaxed) {
         subscriber.update(Duration::from_millis(100))?;
         if subscriber.state.topic("bookmarkButton")?.updated {

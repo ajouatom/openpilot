@@ -28,7 +28,10 @@ impl VisionClient {
         let socket_path = vision_socket::path(name)?;
         let queue = Queue::open(
             &format!("visionipc_{name}_{}", stream.native()),
-            Kind::Subscriber { conflate },
+            Kind::Subscriber {
+                conflate,
+                notify: true,
+            },
             1024 * 1024,
             Namespace::Runtime,
         )?;

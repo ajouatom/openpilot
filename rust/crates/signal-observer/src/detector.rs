@@ -1,5 +1,8 @@
 //! Current image proposals; a housing is never an ego-lane assignment.
-use crate::pixels::{lamp_evidence_with, Evidence, Rgb};
+use crate::{
+    components::{components, RED},
+    pixels::{lamp_evidence_with, Evidence, Rgb},
+};
 use openpilot_opencv_runtime as cv;
 use openpilot_plannerd::signal::{statistics::median, tracker::overlap};
 use serde::Serialize;
@@ -100,81 +103,75 @@ pub fn housing_proposals(
         .ok_or(cv::Error::Contract("housing proposal region is empty"))?;
     let dims = cv::Dimensions::new((ex - ox) as u32, (ey - oy) as u32)?;
     let mut candidates = Vec::new();
-    for threshold in [45, 70, 100, 130] {
-        let mask: Vec<_> = pixels
-            .iter()
-            .map(|v| if *v < threshold { 255 } else { 0 })
-            .collect();
-        let input = cv::ImageView::new(&mask, cv::ImageLayout::new(dims, cv::Format::Gray)?)?;
-        let dark = cv::morphology_open(input, cv::Dimensions::new(3, 2)?)?;
-        for contour in cv::external_contours(dark.view())? {
-            let (x, y, w, h) = (
-                contour.bounds.x + ox,
-                contour.bounds.y + oy,
-                contour.bounds.width as i32,
-                contour.bounds.height as i32,
-            );
-            if forward_only && (x <= ox || y <= oy || x + w >= ex || y + h >= ey) {
-                continue;
-            }
-            if !(16..=220).contains(&w)
-                || !(4..=65).contains(&h)
-                || !(2.6..=6.8).contains(&(f64::from(w) / f64::from(h)))
-            {
-                continue;
-            }
-            if f64::from(x) < f64::from(width) * 0.04
-                || f64::from(x + w) > f64::from(width) * 0.96
-                || y < 3
-                || y + h >= y_end
-            {
-                continue;
-            }
-            let fill = contour.area / f64::from(w * h);
-            if fill < 0.5 {
-                continue;
-            }
-            let b = [x, y, x + w, y + h];
-            let mut evidence = lamp_evidence_with(rgb, b, conservative_green)?;
-            if evidence.raw == "unknown" {
-                continue;
-            }
-            let interior = roi(
+    let input = cv::ImageView::new(&pixels, cv::ImageLayout::new(dims, cv::Format::Gray)?)?;
+    for contour in cv::dark_contours(input, cv::Dimensions::new(3, 2)?, &[45, 70, 100, 130])? {
+        let (x, y, w, h) = (
+            contour.bounds.x + ox,
+            contour.bounds.y + oy,
+            contour.bounds.width as i32,
+            contour.bounds.height as i32,
+        );
+        if forward_only && (x <= ox || y <= oy || x + w >= ex || y + h >= ey) {
+            continue;
+        }
+        if !(16..=220).contains(&w)
+            || !(4..=65).contains(&h)
+            || !(2.6..=6.8).contains(&(f64::from(w) / f64::from(h)))
+        {
+            continue;
+        }
+        if f64::from(x) < f64::from(width) * 0.04
+            || f64::from(x + w) > f64::from(width) * 0.96
+            || y < 3
+            || y + h >= y_end
+        {
+            continue;
+        }
+        let fill = contour.area / f64::from(w * h);
+        if fill < 0.5 {
+            continue;
+        }
+        let b = [x, y, x + w, y + h];
+        let mut evidence = lamp_evidence_with(rgb, b, conservative_green)?;
+        if evidence.raw == "unknown" {
+            continue;
+        }
+        let interior = roi(
+            &gray[..width as usize * y_end as usize],
+            width as usize,
+            y_end as usize,
+            b,
+        )
+        .ok_or(cv::Error::Contract("housing sample is empty"))?;
+        let mut surround = roi(
+            &gray[..width as usize * y_end as usize],
+            width as usize,
+            y_end as usize,
+            [x, (y - 3).max(0), x + w, y],
+        )
+        .unwrap_or_default();
+        surround.extend(
+            roi(
                 &gray[..width as usize * y_end as usize],
                 width as usize,
                 y_end as usize,
-                b,
+                [x, y + h, x + w, y + h + 3],
             )
-            .ok_or(cv::Error::Contract("housing sample is empty"))?;
-            let mut surround = roi(
-                &gray[..width as usize * y_end as usize],
-                width as usize,
-                y_end as usize,
-                [x, (y - 3).max(0), x + w, y],
-            )
-            .unwrap_or_default();
-            surround.extend(
-                roi(
-                    &gray[..width as usize * y_end as usize],
-                    width as usize,
-                    y_end as usize,
-                    [x, y + h, x + w, y + h + 3],
-                )
-                .unwrap_or_default(),
-            );
-            let interior: Vec<_> = interior.into_iter().map(f64::from).collect();
-            let surround: Vec<_> = surround.into_iter().map(f64::from).collect();
-            let contrast =
-                median(&surround).unwrap_or(f64::NAN) - median(&interior).unwrap_or(f64::NAN);
-            if contrast < 8. {
-                continue;
-            }
-            evidence.quality *= (fill / 0.75).min(1.);
-            if evidence.quality >= 0.25 {
-                candidates.push(Detection::new(b, evidence, "detected"));
-            }
+            .unwrap_or_default(),
+        );
+        let interior: Vec<_> = interior.into_iter().map(f64::from).collect();
+        let surround: Vec<_> = surround.into_iter().map(f64::from).collect();
+        let contrast =
+            median(&surround).unwrap_or(f64::NAN) - median(&interior).unwrap_or(f64::NAN);
+        if contrast < 8. {
+            continue;
+        }
+        evidence.quality *= (fill / 0.75).min(1.);
+        if evidence.quality >= 0.25 {
+            candidates.push(Detection::new(b, evidence, "detected"));
         }
     }
+
     candidates.sort_by(|a, b| b.evidence.quality.total_cmp(&a.evidence.quality));
     let mut kept: Vec<Detection> = Vec::new();
     for c in candidates {
@@ -189,10 +186,26 @@ pub fn housing_proposals(
     Ok(kept)
 }
 
+#[derive(Debug, Default)]
+pub(crate) struct DayBuffers {
+    value: Vec<u8>,
+    mask: Vec<u8>,
+    hsv: Vec<u8>,
+}
+
 pub fn day_proposals(
     rgb: &Rgb,
     gray: &[u8],
     conservative_green: bool,
+) -> Result<Vec<Detection>, cv::Error> {
+    day_with_buffers(rgb, gray, conservative_green, &mut DayBuffers::default())
+}
+
+fn day_with_buffers(
+    rgb: &Rgb,
+    gray: &[u8],
+    conservative_green: bool,
+    buffers: &mut DayBuffers,
 ) -> Result<Vec<Detection>, cv::Error> {
     rgb.view()?;
     let (w, h) = (rgb.width as i32, rgb.height as i32);
@@ -210,29 +223,55 @@ pub fn day_proposals(
     let patch = rgb
         .crop([ox, oy, ex, ey])
         .ok_or(cv::Error::Contract("day proposal region is empty"))?;
-    let hsv = cv::rgb_to_hsv(patch.view()?)?;
-    let hsv = hsv.view().data();
     let width = patch.width as usize;
-    let val: Vec<_> = hsv.chunks_exact(3).map(|p| p[2]).collect();
+    let height = patch.height as usize;
+    let DayBuffers {
+        value: val,
+        mask,
+        hsv,
+    } = buffers;
+    let count = width * height;
+    val.resize(count, 0);
+    // OpenCV's 8-bit HSV V channel is the maximum of the three RGB bytes.
+    // Compute the same top hat before asking for hue and saturation.
+    for (v, p) in val.iter_mut().zip(patch.data.chunks_exact(3)) {
+        *v = p[0].max(p[1]).max(p[2]);
+    }
     let top = cv::morphology_tophat(
-        gray_view(&val, patch.width, patch.height)?,
+        gray_view(val, patch.width, patch.height)?,
         cv::Dimensions::new(15, 15)?,
     )?;
-    let mut red = Vec::with_capacity(val.len());
-    let mut both = Vec::with_capacity(val.len());
-    for (i, p) in hsv.chunks_exact(3).enumerate() {
-        let bright = top.view().data()[i] >= 70;
-        let r = bright && (p[0] <= 12 || p[0] >= 170) && p[1] >= 90 && p[2] >= 140;
-        let g = bright
-            && (38..=if conservative_green { 90 } else { 105 }).contains(&p[0])
-            && p[1] >= 65
-            && p[2] >= 140;
-        red.push(u8::from(r) * 255);
-        both.push(u8::from(r || g) * 255);
+    let top = top.view().data();
+    mask.resize(count, 0);
+    mask.fill(0);
+    hsv.resize(width * 3, 0);
+    let layout = cv::ImageLayout::new(cv::Dimensions::new(patch.width, 1)?, cv::Format::Rgb)?;
+    let mut any = false;
+    for y in 0..height {
+        let start = y * width;
+        let mut converted = false;
+        for i in start..start + width {
+            if top[i] < 70 || val[i] < 140 {
+                continue;
+            }
+            if !converted {
+                // Never compact pixels: keep the original OpenCV row width and tail.
+                let row = &patch.data[3 * start..3 * (start + width)];
+                cv::rgb_to_hsv_into(cv::ImageView::new(row, layout)?, hsv)?;
+                converted = true;
+            }
+            let p = &hsv[3 * (i - start)..];
+            let r = (p[0] <= 12 || p[0] >= 170) && p[1] >= 90;
+            let g = (38..=if conservative_green { 90 } else { 105 }).contains(&p[0]) && p[1] >= 65;
+            mask[i] = if r { RED } else { u8::from(g) };
+            any |= r || g;
+        }
     }
-    let components = cv::connected_components(gray_view(&both, patch.width, patch.height)?)?;
+    if !any {
+        return Ok(Vec::new());
+    }
     let mut out = Vec::new();
-    for (k, c) in components.stats.iter().enumerate().skip(1) {
+    for (c, red_count) in components(mask, width) {
         let [local_x, local_y, cw, ch] = c.bounds;
         let area = c.area;
         if !(3..=30).contains(&cw)
@@ -243,18 +282,9 @@ pub fn day_proposals(
         {
             continue;
         }
-        let mut red_count = 0;
-        for y in local_y..local_y + ch {
-            for x in local_x..local_x + cw {
-                let i = y as usize * width + x as usize;
-                if components.labels[i] == k as i32 && red[i] != 0 {
-                    red_count += 1;
-                }
-            }
-        }
-        let color = if f64::from(red_count) >= f64::from(area) * 0.9 {
+        let color = if red_count as f64 >= f64::from(area) * 0.9 {
             "red"
-        } else if f64::from(red_count) <= f64::from(area) * 0.1 {
+        } else if red_count as f64 <= f64::from(area) * 0.1 {
             "green"
         } else {
             continue;
@@ -262,7 +292,7 @@ pub fn day_proposals(
         let (x, y) = (local_x + ox, local_y + oy);
         let (cx, cy) = (c.center[0] + f64::from(ox), c.center[1] + f64::from(oy));
         let values = roi(
-            &val,
+            val,
             patch.width as usize,
             patch.height as usize,
             [local_x, local_y, local_x + cw, local_y + ch],
@@ -384,14 +414,9 @@ pub fn night_proposals(
     );
     let pixels = roi(gray, w as usize, h as usize, [ox, oy, ex, ey])
         .ok_or(cv::Error::Contract("night proposal region is empty"))?;
-    let mask: Vec<_> = pixels
-        .iter()
-        .map(|v| if *v > 180 { 255 } else { 0 })
-        .collect();
-    let components =
-        cv::connected_components(gray_view(&mask, (ex - ox) as u32, (ey - oy) as u32)?)?;
+    let mask: Vec<_> = pixels.iter().map(|v| u8::from(*v > 180)).collect();
     let mut seeds = Vec::new();
-    for c in components.stats.iter().skip(1) {
+    for (c, _) in components(&mask, (ex - ox) as usize) {
         let [lx, ly, cw, ch] = c.bounds;
         let area = c.area;
         let (x, y) = (lx + ox, ly + oy);
@@ -564,6 +589,21 @@ pub fn detect(
     daytime_cores: bool,
     conservative_green: bool,
 ) -> Result<Vec<Detection>, cv::Error> {
+    detect_with_buffers(
+        rgb,
+        gray,
+        daytime_cores,
+        conservative_green,
+        &mut DayBuffers::default(),
+    )
+}
+pub(crate) fn detect_with_buffers(
+    rgb: &Rgb,
+    gray: &[u8],
+    daytime_cores: bool,
+    conservative_green: bool,
+    day: &mut DayBuffers,
+) -> Result<Vec<Detection>, cv::Error> {
     rgb.view()?;
     if gray.len() != rgb.width as usize * rgb.height as usize {
         return Err(cv::Error::Contract("detector grayscale extent mismatch"));
@@ -572,7 +612,7 @@ pub fn detect(
     let dark = crate::pixels::histogram_dark(&gray[..end * rgb.width as usize])?;
     let mut candidates = housing_proposals(rgb, gray, daytime_cores && !dark, conservative_green)?;
     let extra = if daytime_cores && !dark {
-        day_proposals(rgb, gray, conservative_green)?
+        day_with_buffers(rgb, gray, conservative_green, day)?
     } else {
         night_proposals(rgb, gray, conservative_green, dark)?
     };

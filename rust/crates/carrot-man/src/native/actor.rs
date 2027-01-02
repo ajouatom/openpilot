@@ -64,6 +64,12 @@ impl Handle {
     }
 }
 
+/// When the tick after the one due at `next` is due. Ticks missed while one
+/// was held up are dropped: a burst of them would only repeat one state.
+fn following(next: Instant, now: Instant) -> Instant {
+    (next + Duration::from_millis(50)).max(now)
+}
+
 pub fn run(config: Config) -> Result<(), Error> {
     if std::path::Path::new("/TICI").is_file() {
         let mut cores = rustix::thread::CpuSet::new();
@@ -127,12 +133,12 @@ pub fn run(config: Config) -> Result<(), Error> {
         params: &params,
     }
     .save_toggles();
-    let mut broadcast = super::broadcast::Broadcast::new()?;
+    let mut broadcast = super::broadcast::Broadcast::new(&config)?;
     let mut next = Instant::now();
     while !stop.load(Ordering::Relaxed) {
         let now = Instant::now();
         if now >= next {
-            next += Duration::from_millis(50);
+            next = following(next, now);
             let result = iteration::tick(iteration::Tick {
                 owner: &mut owner,
                 sub: &mut sub,
@@ -221,4 +227,25 @@ fn dispatch(
         }
     }
     Ok(Response::Unit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{following, Duration, Instant};
+
+    #[test]
+    fn a_long_stall_is_not_followed_by_a_burst_of_missed_ticks() {
+        let ms = Duration::from_millis;
+        let start = Instant::now();
+        // A tick a little late keeps the 20 Hz grid.
+        assert_eq!(following(start, start + ms(30)), start + ms(50));
+        // Drive 6c: 201 s held up, then 4,041 messages in 0.85 s.
+        let now = start + ms(201_250);
+        let (mut next, mut ticks) = (start, 0);
+        while now >= next {
+            next = following(next, now);
+            ticks += 1;
+            assert!(ticks <= 2, "missed ticks are run");
+        }
+    }
 }

@@ -110,13 +110,14 @@ impl<'a> QueueMemory<'a> {
         &self.words[HEADER_WORDS + offset_index(offset) / 8]
     }
 
-    pub(crate) fn initialize_publisher(&self, uid: u64) {
+    /// Evicts all readers and returns their thread IDs, 0 where there is none to signal.
+    pub(crate) fn initialize_publisher(&self, uid: u64) -> [u32; READERS] {
         self.words[2].store(uid, SeqCst);
         self.words[0].store(0, SeqCst);
-        for index in 0..READERS {
+        std::array::from_fn(|index| {
             self.words[READ_VALIDS + index].store(0, SeqCst);
-            self.words[READ_UIDS + index].store(0, SeqCst);
-        }
+            Position::unpack(self.words[READ_UIDS + index].swap(0, SeqCst)).offset
+        })
     }
 
     pub(crate) fn register(
@@ -246,6 +247,11 @@ impl Reader {
     #[cfg(feature = "native-skip-miri")]
     pub(crate) fn conflated(self) -> bool {
         self.conflate
+    }
+
+    #[cfg(feature = "native-skip-miri")]
+    pub(crate) fn notified(self) -> bool {
+        Position::unpack(self.uid).offset != 0
     }
 
     fn reset(&self, queue: &QueueMemory<'_>) -> Result<(), Error> {

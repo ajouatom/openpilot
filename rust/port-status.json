@@ -409,7 +409,7 @@
       "status": "native_daemon_host_validated",
       "implementation": "rust/crates/locationd; native orchestration, PoseKalman wrapper, generated Rust model equations, transforms, Params and livePose publication",
       "native_dependencies": [
-        "unchanged external rednose EKFSym and ekf_c.c numerical/rewind implementation via owned CXX boundary",
+        "external rednose EKFSym (plus predict_and_update_same_time for camera pairs) and ekf_c.c numerical/rewind implementation via owned CXX boundary",
         "Eigen 3.4.0 headers, pinned by uv.lock dependency commit 40e5d76de1b33a86c5181b63db6782d8f06da1da",
         "original msgq, cereal, Params, native logging and Linux scheduler APIs"
       ],

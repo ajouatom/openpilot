@@ -77,6 +77,8 @@ fn centering_store() -> Result<mpsc::Sender<i32>, Error> {
 pub fn run(frames: Option<u64>, assets: &Path, numerics: &Path) -> Result<(), Error> {
     // before configure(): this thread must not run at the control priority
     let store = centering_store()?;
+    // About 0.35 s of CPU: finish it before FIFO 53 on core 6, which camerad shares.
+    let numerics = Numerics::load(numerics)?;
     platform::configure()?;
     let stop = Arc::new(AtomicBool::new(false));
     signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&stop))?;
@@ -101,7 +103,7 @@ pub fn run(frames: Option<u64>, assets: &Path, numerics: &Path) -> Result<(), Er
         log_site!(),
         Record::text(Level::Info, "controlsd got CarParams".into()),
     )?;
-    let interface = ControlInterface::new(&config, &mut params, assets, Numerics::load(numerics)?)?;
+    let interface = ControlInterface::new(&config, &mut params, assets, numerics)?;
     let mut subscriber = SubMaster::for_runtime(
         &SERVICES,
         Options {

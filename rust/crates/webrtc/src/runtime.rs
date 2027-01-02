@@ -19,7 +19,7 @@ use std::{
 };
 use tokio::{
     net::TcpListener,
-    sync::{watch, Mutex},
+    sync::{watch, Mutex, Notify},
     task::JoinSet,
 };
 
@@ -43,6 +43,7 @@ struct Application {
     debug: bool,
     network: Network,
     streams: RefCell<Sessions>,
+    added: Notify,
     stream_lock: Mutex<()>,
     publishers: RefCell<Publishers>,
     params: Option<Params>,
