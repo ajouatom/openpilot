@@ -1,0 +1,71 @@
+.drive-3d {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: #040506;
+}
+
+.drive-3d__view,
+.drive-3d__canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.drive-3d__view {
+  touch-action: none;
+  overscroll-behavior: contain;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
+}
+
+.drive-3d__view:active {
+  cursor: grabbing;
+}
+
+.drive-3d__edges {
+  position: absolute;
+  visibility: hidden;
+  width: 0;
+  height: 0;
+  padding: env(safe-area-inset-top, 0) env(safe-area-inset-right, 0) env(safe-area-inset-bottom, 0) env(safe-area-inset-left, 0);
+}
+
+.drive-3d__note {
+  position: absolute;
+  top: 30%;
+  left: 50%;
+  max-width: 84%;
+  margin: 0;
+  padding: 0.75rem 1.1rem;
+  transform: translate(-50%, -50%);
+  border-radius: 12px;
+  background: rgba(24, 25, 28, 0.92);
+  color: #f4f5f6;
+  text-align: center;
+  line-height: 1.5;
+  word-break: keep-all;
+  pointer-events: none;
+}
+
+.drive-3d__note:empty,
+.drive-3d__note[hidden],
+.drive-3d .carrot-stage__controlBtn[hidden] {
+  display: none;
+}
+
+.carrot-stage__controlBtn--3d {
+  order: 0;
+}
+
+#pageCarrot .drive-3d .carrot-stage__controlBtn {
+  padding-inline: 4px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.carrot-stage.is-replay .carrot-stage__controlBtn--3d {
+  display: none;
+}

@@ -5,6 +5,7 @@ import {
   DRIVE_WORKSPACE_SLOT,
   createDriveWorkspace,
 } from "./workspace.js";
+import { withDriveView } from "../contents/drive3d/content.js";
 
 export const DRIVE_WORKSPACE_DOM_IDS = Object.freeze({
   root: "carrotDriveWorkspace",
@@ -148,11 +149,11 @@ export function createDriveWorkspaceRuntime(options = {}) {
   }
 
   function readLayout(orientation = viewportOrientation(), settings = options.settings || target.CarrotWebSettingsState) {
-    return layoutSpec.read(
+    return withDriveView(layoutSpec.read(
       settings,
       orientation,
       { source: options.source || "live" },
-    );
+    ), target);
   }
 
   const horizontal = readLayout(DRIVE_WORKSPACE_ORIENTATION.HORIZONTAL);

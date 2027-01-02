@@ -91,6 +91,14 @@ A fresh install starts with **Area 1 full screen** in both orientations: Area 1 
 
 Unavailable content reports waiting, recovering, unavailable, or unsupported. Changing the web layout does not change vehicle-control behavior.
 
+### 3D driving view
+
+The `3D` button at the lower right of Carrot Vision replaces the camera picture with the road, its lines, the cars around you and your own car drawn in 3D. `Camera` returns to Carrot Vision. The choice is kept in that browser only; Carrot Vision is always what it starts with.
+
+- Drag with one finger to look around, spread two fingers to zoom, and select `Auto view` to go back.
+- The radar does not know what kind of vehicle it sees, so all other cars look the same. People, crosswalks, and stop lines are not shown.
+- Drive data is received from the comma only while this view is visible.
+
 ### Starting and stopping a screen recording
 
 The `Record` button on the Drive page toggles the device `ScreenRecord` state.

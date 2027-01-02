@@ -13,17 +13,35 @@ use tokio_tungstenite::tungstenite::Message;
 pub(super) struct Pending {
     pub mode: Mode,
     pub services: Vec<String>,
+    least: Duration,
+    due: RefCell<BTreeMap<String, Instant>>,
     frames: RefCell<VecDeque<(String, Vec<u8>)>>,
     ready: Notify,
 }
 impl Pending {
-    pub fn new(mode: Mode, services: Vec<String>) -> Self {
+    pub fn new(mode: Mode, services: Vec<String>, least: Duration) -> Self {
         Self {
             mode,
             services,
+            least,
+            due: RefCell::new(BTreeMap::new()),
             frames: RefCell::new(VecDeque::new()),
             ready: Notify::new(),
         }
+    }
+    /// Whether this client wants the service now. A little early counts: a message every 50 ms
+    /// that is asked for every 100 ms comes every second time, however unevenly it arrives.
+    fn wants(&self, service: &str, now: Instant) -> bool {
+        if !self.services.iter().any(|name| name == service) {
+            return false;
+        }
+        let mut due = self.due.borrow_mut();
+        let next = due.entry(service.into()).or_insert(now);
+        if now < *next {
+            return false;
+        }
+        *next = (*next + self.least).max(now + self.least / 2);
+        true
     }
     fn push(&self, service: &str, bytes: Vec<u8>) {
         let mut frames = self.frames.borrow_mut();
@@ -182,7 +200,7 @@ impl RawHub {
             for client in self
                 .clients
                 .values()
-                .filter(|client| client.services.contains(&name))
+                .filter(|client| client.wants(&name, now))
             {
                 let frame = match client.mode {
                     Mode::Single => Some(payload.clone()),
@@ -201,5 +219,38 @@ impl RawHub {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_client_gets_each_service_no_more_often_than_it_asked() {
+        let client = Pending::new(
+            Mode::Multiplex,
+            vec!["modelV2".into()],
+            Duration::from_millis(100),
+        );
+        let start = Instant::now();
+        // 20 a second, each up to 12 ms early or late
+        let sent = (0..200u64)
+            .filter(|i| {
+                client.wants(
+                    "modelV2",
+                    start + Duration::from_millis(20 + i * 50 + i * 7 % 25 - 12),
+                )
+            })
+            .count();
+        assert!((98..=102).contains(&sent), "{sent} of 200");
+        assert!(!client.wants("carState", start));
+    }
+
+    #[test]
+    fn a_client_that_did_not_ask_gets_all_of_it() {
+        let client = Pending::new(Mode::Multiplex, vec!["modelV2".into()], Duration::ZERO);
+        let start = Instant::now();
+        assert!((0..200u64).all(|i| client.wants("modelV2", start + Duration::from_millis(i))));
     }
 }

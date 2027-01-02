@@ -13,7 +13,14 @@
       "kind": "bundle",
       "source": "src/entries/drive.js",
       "path": "js/generated/drive.js",
-      "hash": "d9406d2b67354949652b8aeeb81df36527b462e51af8dd34d4cadb092aaf0c33"
+      "hash": "cd82a2cba03d4060e41c7d03d36ce76785c7f41e3c924507903c4b8315e08dbe"
+    },
+    {
+      "id": "drive.3d.runtime",
+      "kind": "bundle",
+      "source": "src/entries/drive3d.js",
+      "path": "js/generated/drive3d.js",
+      "hash": "2a5b9958526865cfec0a0f2728fc655a401613181d0164d291c8eb75703fe37d"
     },
     {
       "id": "replay.runtime",
@@ -34,7 +41,7 @@
       "kind": "bundle",
       "source": "src/entries/tools.js",
       "path": "js/generated/tools.js",
-      "hash": "c23e0470b323dcacf3ef30a4fc9b36a6999b542122fe634e3f81ad6640d18065"
+      "hash": "e35da270a6ccf8bcf7a092a5298019aa77aafec2a3a61a66757c34a2971a5e97"
     },
     {
       "id": "logs.runtime",
@@ -97,7 +104,7 @@
       "kind": "bundle",
       "source": "src/entries/drive.css",
       "path": "css/generated/drive.css",
-      "hash": "1a4e25e3b5b3d92a8b481f44bcb32c3b91d1cb3bd9cd75f7ad41f55c095b25f6"
+      "hash": "edf4be5dd6a5c1527c758edb80523da6165ef689cd3a087d3b1fdfe952df2cfa"
     },
     {
       "id": "replay.styles",
