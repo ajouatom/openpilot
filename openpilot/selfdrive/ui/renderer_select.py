@@ -8,9 +8,9 @@
   적용  pkill -f selfdrive.ui.ui        (manager 가 UI 를 다시 띄운다. 주차 중에만)
   강제  export CARROT_UI_RENDERER=native  (openpilot 을 띄우기 전에. legacy 면 Param 과 상관없이 기존 UI)
 
-켰는데 기존 UI 가 나오면 이유는 swaglog 의 "onroad renderer" 줄에 있다. 한 번 실패하면 그 부팅 동안, 세 부팅 연속
-실패하면 계속 기존 UI 로 간다. 그리기 시작하고 5분 안에 기기가 통째로 꺼지면 다음 부팅은 기존 UI 로, 그것이 두 번
-이어지면 계속 기존 UI 로 간다. 위의 켜기 명령을 다시 실행하면 실패 기록을 잊고 새로 시도한다.
+켰는데 기존 UI 가 나오면 swaglog 의 "onroad renderer" 줄에 이유가 있다. 같은 버전에서 세 부팅 연속으로
+실패하면 업데이트하거나 토글을 다시 쓸 때까지 기존 UI 로 간다. 처음 5분 안에 그리던 중 기기가 꺼진 흔적만
+있으면 다음 부팅 한 번만 기존 UI 를 쓴다. 전원 차단과 렌더러 오류는 구별할 수 없으므로 실패 횟수에는 넣지 않는다.
 """
 import json
 import os
@@ -22,7 +22,6 @@ ENV = 'CARROT_UI_RENDERER'
 PARAM = 'CarrotUiRenderer'
 CLEAN_EXEC = 'CARROT_UI_CLEAN_EXEC'
 MAX_FAILED_BOOTS = 3
-MAX_DEVICE_DEATHS = 2
 SURVIVED = 300.0  # 초. 이만큼 그렸으면 그 뒤에 전원이 끊겨도 네이티브 탓으로 보지 않는다
 
 BOOT_STATE = Path('/dev/shm/carrot-onroad.json')  # 재부팅하면 사라진다
@@ -103,7 +102,7 @@ def store() -> Path:
 
 
 class Failures:
-  """실패를 부팅 단위로 기억한다. 토글을 다시 쓰면(파일 시각이 바뀌면) 옛 기록은 없는 것으로 본다."""
+  """같은 커밋과 토글에서 발생한 렌더러 실패를 부팅 단위로 기억한다."""
 
   def __init__(self):
     self._history_path = store() / 'onroad_native.failures.json'
@@ -112,6 +111,12 @@ class Failures:
     except OSError:
       self._boot = ''
     self._toggle = self._toggle_stamp()
+    # manager 가 UI 시작 전에 기록한다. Git pull 중에도 현재 실행 중인 버전을 기준으로 한다.
+    try:
+      from openpilot.common.params import Params
+      self._commit = Params().get('GitCommit') or ''
+    except Exception:
+      self._commit = ''
     self._first_drawn: float | None = None
     self._marked = False
     self._survived = False
@@ -127,6 +132,13 @@ class Failures:
   def _read(self, path: Path) -> dict:
     value = _read_json(path)
     return value if value.get('toggle') == self._toggle else {}
+
+  def _history(self) -> dict:
+    history = self._read(self._history_path)
+    # 첫 업데이트 전 기록에는 전원 차단과 실제 오류가 섞여 있다. 버전이 일시적으로 안 읽히면 기존 보호를 유지한다.
+    if 'commit' not in history or (self._commit and history['commit'] != self._commit):
+      return {'toggle': self._toggle, 'commit': self._commit}
+    return history
 
   def begin(self) -> None:
     """시도해도 되면 실행 표시를 남기고, 아니면 Unavailable."""
@@ -149,36 +161,26 @@ class Failures:
       reset_lost_display()
     if state.get('failed'):
       raise Unavailable(f'failed earlier in this boot: {state["failed"]}')
-    history = self._read(self._history_path)
+    history = self._history()
     if history.get('drawing') not in (None, self._boot):
-      # 끝났다는 표시 없이 부팅이 바뀌었다 = 그리다가 기기가 통째로 꺼졌다. /dev/shm 의 표시는 그때 함께 사라진다.
-      reason = 'the device went off while it was drawing'
-      history = self._died(history, reason)
+      # 한 번만 복구 화면을 띄운다. 종료 표시가 없다는 것만으로 렌더러 실패를 확정할 수 없다.
+      del history['drawing']
+      _write_json(self._history_path, history, sync=True)
       if _requested_by_env() is None:
+        reason = 'drawing interrupted in the last boot'
         _write_json(BOOT_STATE, {'toggle': self._toggle, 'failed': reason, 'display_lost': False})
-        raise Unavailable(f'{reason} in the last boot')
-    deaths = history.get('deaths', 0)
-    if deaths >= MAX_DEVICE_DEATHS and _requested_by_env() is None:
-      raise Unavailable(f'the device went off {deaths} times: {history.get("reason")}')
+        raise Unavailable(reason)
     boots = history.get('boots', 0)
     if history.get('tried') not in (self._boot, history.get('failed')):
       boots = 0  # 지난번에 시도한 부팅은 실패 없이 끝났다
     if boots >= MAX_FAILED_BOOTS and _requested_by_env() is None:
       raise Unavailable(f'failed in {boots} boots in a row: {history.get("reason")}')
     if history.get('tried') != self._boot:
-      _write_json(self._history_path, history | {'toggle': self._toggle, 'tried': self._boot, 'boots': boots})
+      _write_json(self._history_path, history | {'tried': self._boot, 'boots': boots})
     try:
       RUNNING.write_text(str(os.getpid()))
     except OSError as e:
       raise Unavailable(f'cannot write {RUNNING}: {e.strerror}') from None
-
-  def _died(self, history: dict, reason: str) -> dict:
-    boot = history.pop('drawing')
-    if history.get('failed') != boot:
-      history |= {'boots': history.get('boots', 0) + 1}
-    history |= {'toggle': self._toggle, 'tried': boot, 'failed': boot, 'deaths': history.get('deaths', 0) + 1, 'reason': reason}
-    _write_json(self._history_path, history, sync=True)
-    return history
 
   def drawing(self, on: bool) -> None:
     """화면을 쥐기 직전과 돌려준 직후에 부른다. 기기가 꺼져도 남도록 디스크까지 쓴다."""
@@ -187,30 +189,29 @@ class Failures:
     if on and self._first_drawn is None:
       self._first_drawn = time.monotonic()
     self._marked = on
-    history = self._read(self._history_path)
+    history = self._history()
     history.pop('drawing', None)
     if on:
-      history |= {'toggle': self._toggle, 'drawing': self._boot}
+      history['drawing'] = self._boot
     _write_json(self._history_path, history, sync=True)
 
   def tick(self) -> None:
-    """그리는 동안 부른다. 오래 버텼으면 표시와 꺼진 횟수를 지운다."""
+    """그리는 동안 부른다. 5분이 지나면 실행 중 표시를 지운다."""
     if self._survived or not self._marked or time.monotonic() - self._first_drawn < SURVIVED:
       return
     self._survived, self._marked = True, False
-    history = self._read(self._history_path)
-    for key in ('drawing', 'deaths'):
-      history.pop(key, None)
+    history = self._history()
+    history.pop('drawing', None)
     _write_json(self._history_path, history)
 
   def record(self, reason: str, display_lost: bool = False) -> None:
     _write_json(BOOT_STATE, {'toggle': self._toggle, 'failed': reason, 'display_lost': display_lost})
-    history = self._read(self._history_path)
+    history = self._history()
     if history.get('drawing') == self._boot:
       del history['drawing']
     self._marked = False
     if history.get('failed') != self._boot:
-      history |= {'toggle': self._toggle, 'tried': self._boot, 'failed': self._boot, 'boots': history.get('boots', 0) + 1}
+      history |= {'tried': self._boot, 'failed': self._boot, 'boots': history.get('boots', 0) + 1}
     _write_json(self._history_path, history | {'reason': reason})
     self.finish()
 
