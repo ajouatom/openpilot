@@ -8,6 +8,7 @@ import numpy as np
 from .approach import FreshPair, Gaps, Reading, Single, solitary, spots
 from .heads import Guard, Heads, Pair, confirm, near, redmask, secondary
 from .lane import Association, Corridor
+from .recheck import Recheck
 
 
 class ApproachReview:
@@ -15,10 +16,12 @@ class ApproachReview:
         self.pair = FreshPair()
         self.single = Single()
         self.memory = Gaps()
+        self.recheck = Recheck()
 
     def step(self, t, speed, plan, green, tracks, image):
         # Preserve only bounded memory on short gaps. Never insert colour votes.
         if image is None:
+            self.recheck = Recheck()
             active, reason = self.memory.step(t, speed, True, plan, green, None, None)
             return dict(source="none", memory=active, reason=reason)
         feature = spots(image)
@@ -42,7 +45,11 @@ class ApproachReview:
                 obs = Reading(u, v, size, True)
                 source = "single"
         active, reason = self.memory.step(t, speed, True, plan, green, obs, crop)
-        return dict(source=source, memory=active, reason=reason)
+        point = self.memory.mon.point
+        if point is None and source in ("paired", "faint"):
+            point = self.pair.dim.pos
+        extra = self.recheck.step(t, crop, source, reason, point, green)
+        return dict(source=source, memory=active, reason=reason, extra_red=extra)
 
 
 class AtRest:
