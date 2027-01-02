@@ -531,7 +531,8 @@ const ROOM_M: f64 = HALF_WIDTH_M + 0.4;
 const RATE: f64 = 0.24;
 /// A line with a car of our way left of it is not the centre line: the car faces
 /// our way, drives (m/s) this near, and was seen there so many times in this time.
-/// The corner radar turns a standing car round now and then, so those do not count.
+/// The corner radar turns a standing car round now and then, so those do not count,
+/// and says 0 when it does not know: the car must drive the way it faces.
 const OUR_WAY_DEG: std::ops::RangeInclusive<f64> = -20. ..=60.;
 const DRIVES: f64 = 2.;
 const CAR_M: std::ops::RangeInclusive<f64> = 1. ..=45.;
@@ -907,7 +908,7 @@ impl State {
             );
             if OUR_WAY_DEG.contains(&car.heading.to_degrees())
                 && CAR_M.contains(&car.x)
-                && vx.hypot(vy) > DRIVES
+                && vx * car.heading.cos() + vy * car.heading.sin() > DRIVES
             {
                 let place = self.now.car.ahead(x, car.y);
                 self.ours.push_back((input.t, car.id, place));
@@ -1197,9 +1198,11 @@ mod tests {
         .drive();
         assert!(state.seen.is_empty() && state.line.is_none());
         assert!(cuts.iter().all(|cut| *cut == 0.));
-        // It comes towards us, stands, or is right of the line.
-        let others: [fn(f64) -> Option<Car>; 3] = [
+        // It comes towards us (and with a heading the radar does not know), stands,
+        // or is right of the line.
+        let others: [fn(f64) -> Option<Car>; 4] = [
             |yaw_rate| car(4., -6., -3.1, yaw_rate),
+            |yaw_rate| car(4., -6., 0., yaw_rate),
             |yaw_rate| car(4., 0., 0., yaw_rate),
             |yaw_rate| car(-2., 6., 0., yaw_rate),
         ];
