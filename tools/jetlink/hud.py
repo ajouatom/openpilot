@@ -217,11 +217,22 @@ def main():
     cluster.find_supported_usb_product = lambda expected: require_usb_display(scan, expected)
   class Display(cluster.TuringUsbDisplay):
     next_status = 0.
+    lane_worker = None
+    lane_check = 0.
 
     def send_h264_chunk(self, *args, **kwargs):
       result = super().send_h264_chunk(*args, **kwargs)
       now = time.monotonic()
       if now >= self.next_status:
+        if now >= self.lane_check and (self.lane_worker is None or self.lane_worker.poll() is not None):
+          self.lane_check = now + 10
+          try:
+            from lane_observer import start_observer
+            self.lane_worker = start_observer()
+            if self.lane_worker is not None:
+              self.lane_check = now + 120
+          except Exception:
+            pass  # Diagnostics must not interrupt the renderer.
         path = Path('/dev/shm/carrot-jetlink-hud-status.json')
         tmp = path.with_suffix('.tmp')
         stats = vehicle_stats.sample()
