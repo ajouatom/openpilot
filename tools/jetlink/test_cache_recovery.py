@@ -1,17 +1,13 @@
 """복구 기록 손상은 보존·무시하고 정상 모델 명세는 그대로 사용한다."""
 import json
-import sys
 import threading
-from pathlib import Path
 from types import SimpleNamespace as NS
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / 'third_party/jetlink'))
-from jetlink.server.cache import EngineCache
-from jetlink.server.session import EngineHost
-from jetlink.spec import ModelSpec
+from server_test_support import session
+
+EngineCache, EngineHost, ModelSpec = session.EngineCache, session.EngineHost, session.ModelSpec
 
 BACKEND = NS(name='fixture', suffix='.plan', tag=lambda: 'fixture')
 
@@ -104,6 +100,20 @@ def test_bad_spec_can_use_original_model_revalidation(configured, monkeypatch):
   assert host._spec_on_disk(entry, model, request).to_dict() == spec.to_dict()
   assert calls == [True]
   assert starts == []
+
+
+def test_prune_count_includes_hidden_plans(configured):
+  spec, cache, *_ = configured
+  for n in range(4):
+    entry = cache.entry(str(n) * 64)
+    entry.path.write_bytes(b'plan')
+    entry.write_meta({'spec': {'sha256': str(n) * 64}})
+  (cache.engines / 'other.trt-old.plan').touch()
+  (cache.engines / 'other.trt-old.json').write_text('broken')
+  (cache.engines / 'unrelated.bin').touch()
+  assert spec.sha256 in cache.inventory()
+  assert len(cache.inventory()) == 5
+  assert cache.artifact_count() == 6
 
 
 def test_bad_spec_without_model_stays_unavailable(configured):
