@@ -170,3 +170,72 @@ def test_ack_only_and_no_camera_in_events(speed):
     assert ack == [b"+", b"+"]
     assert len(events) == 1 and events[0]["diagnostic_only"]
     assert len(json.dumps(events[0])) < 1024
+
+
+def _lamp_fixture(counter):
+    image = np.full((340, 530, 3), 160, np.uint8)
+    for x in (210, 230):
+        image[140:144, x - 1 : x + 8] = [46, 44, 32]
+        image[140:143, x : x + 2] = [90, 72, 114]
+    image[18, 0] = counter
+    return image
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "green",
+        "frozen",
+        "gap",
+        "conflict",
+        "single",
+        "missing",
+        "left_only",
+        "grey",
+        "jump",
+        "clean",
+    ],
+)
+def test_extra_red_needs_two_independent_views(monkeypatch, fault):
+    from . import recheck
+
+    monkeypatch.setattr(recheck, "follow", lambda _, pos, fixed: pos)
+    m = recheck.Recheck()
+    pt = [210.0, 142.0, 20.0]
+    assert not m.step(10.0, _lamp_fixture(1), "paired", "init", pt, False)
+    assert not m.step(10.08, _lamp_fixture(2), "none", "visible", pt, False)
+    image = _lamp_fixture(2 if fault == "frozen" else 3)
+    if fault == "left_only":
+        image[:, 226:244] = 100
+    if fault == "grey":
+        image[:] = image[:, :, 1:2]
+    copied = image.copy()
+    result = m.step(
+        10.40 if fault == "gap" else 10.16,
+        None if fault == "missing" else image,
+        "single" if fault == "single" else "none",
+        "conflict" if fault == "conflict" else "visible",
+        [180.0, 142.0, 20.0] if fault == "jump" else pt,
+        fault == "green",
+    )
+    assert result is (fault == "clean")
+    assert np.array_equal(image, copied)
+
+
+def test_extra_frames_are_logged_without_replacing_stop_evidence(monkeypatch):
+    sm = Messages(8.0)
+    events = []
+    msg = json.dumps(["drive", time.monotonic_ns(), 42, False, [], 0]).encode()
+    stream = iter([msg, b""])
+    monkeypatch.setattr(
+        Review, "step", lambda *args: dict(source="none", memory=False, extra_red=True)
+    )
+    run(
+        NS(send=lambda _: None, recv=lambda n: next(stream)),
+        bytearray(SIZE),
+        sm,
+        lambda name, **data: events.append(data),
+    )
+    assert events[0]["extra_red_frames"] == [42]
+    assert events[0]["latest"] == dict(source="none", memory=False, extra_red=True)
+    assert events[0]["diagnostic_only"]

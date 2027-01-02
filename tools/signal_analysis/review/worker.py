@@ -14,6 +14,7 @@ import numpy as np
 
 from .lane import X, project, stripes
 from .observe import Review
+from .recheck import warmup
 from .transport import OFFSET, PAINT, SIZE, UPPER
 
 
@@ -145,6 +146,7 @@ def run(sock, buf, sm, event):
     session = last = None
     logged = 0.0
     counts = {}
+    extra_frames = []
     worst = 0.0
     previous = None
     while True:
@@ -168,6 +170,7 @@ def run(sock, buf, sm, event):
             session = key
             lanes = LaneHistory()
             review = Review()
+            extra_frames = []
             previous = None
             counts = {}
             worst = 0.0
@@ -189,6 +192,9 @@ def run(sock, buf, sm, event):
                 if k == "source" and v != "none":
                     counts[v] = counts.get(v, 0) + 1
             counts["processed"] = counts.get("processed", 0) + 1
+            if data.get("extra_red"):
+                extra_frames.append(frame)
+                extra_frames = extra_frames[-32:]
             # Emit transitions promptly, but cap noisy scenes at five events/sec.
             signature = tuple(
                 data.get(k)
@@ -204,11 +210,14 @@ def run(sock, buf, sm, event):
                     skipped=skipped,
                     diagnostic_only=True,
                     max_work_ms=round(1000 * worst, 2),
+                    extra_red_frames=extra_frames,
+                    review_age_ms=round(1000 * (start + elapsed - stamp), 2),
                     samples=counts,
                     latest=data,
                 )
                 counts = {}
                 worst = 0.0
+                extra_frames = []
                 logged = start
         # Limit the analysis to at most a quarter of one CPU on sustained work.
         time.sleep(
@@ -224,6 +233,7 @@ if __name__ == "__main__":
     cv.setNumThreads(1)
     cv.ocl.setUseOpenCL(False)
     os.nice(19)
+    warmup()
     from openpilot.cereal import messaging
     from openpilot.common.swaglog import cloudlog
 
