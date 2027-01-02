@@ -3,6 +3,7 @@
 use crate::{
     adapter::Adapter,
     contract,
+    model_spec::WorldViewMode,
     noo_v8::{NooV8, Row, Turn},
     rpc::ProxyClient,
     transition::{ControlState, Decision, Outcome, Phase, Source, Transition},
@@ -20,6 +21,8 @@ use std::{
 
 struct Model {
     client: ProxyClient,
+    // Travels back with each reply so multi-MB RGB frames reuse their storage.
+    warped: Vec<u8>,
     adapter: Adapter,
     /// carrot's Springbock NOO v8 only.
     noo: Option<NooV8>,
@@ -28,7 +31,6 @@ enum Work {
     Connect(PathBuf),
     Infer {
         model: Box<Model>,
-        warped: Vec<u8>,
         packed: Vec<f32>,
         frame: u32,
         source_sof: u64,
@@ -215,7 +217,8 @@ pub struct Runtime {
     parallax_model: bool,
     noo_v8: bool,
     kr47: bool,
-    /// Standalone unified WorldView-LS2 (`wvls2-1`) driving graph.
+    /// Stable even while the model is on the RPC worker.
+    worldview_mode: WorldViewMode,
     worldview_slices: Option<WorldViewSlices>,
     /// Negotiated Jetson-hosted Parallax/NOO v8 v2 wire mode, if any.
     host_parallax: Option<crate::parallax_wire::Mode>,
@@ -273,6 +276,7 @@ impl Runtime {
             parallax_model: false,
             noo_v8: false,
             kr47: false,
+            worldview_mode: WorldViewMode::None,
             worldview_slices: None,
             host_parallax: None,
             row: None,
@@ -324,6 +328,7 @@ impl Runtime {
         self.cancel();
         self.model = None;
         self.kr47 = false;
+        self.worldview_mode = WorldViewMode::None;
         self.worldview_slices = None;
         self.row = None;
         self.identity = None;
@@ -358,6 +363,7 @@ impl Runtime {
                 // A named slice is a versioned opt-in, independent of the
                 // filename. Do not inject history into N16 or NOO v8.
                 let spec = &model.client.session.spec;
+                self.worldview_mode = spec.worldview_mode();
                 self.worldview_slices = WorldViewSlices::from_spec(spec);
                 self.kr47 = self.navigation_model
                     && !self.parallax_model
@@ -455,11 +461,13 @@ impl Runtime {
     pub fn noo_v8(&self) -> bool {
         self.noo_v8
     }
-    /// Whether the connected graph is a standalone unified WorldView-LS2 (`wvls2-1`) model.
+    pub fn worldview_mode(&self) -> WorldViewMode {
+        self.worldview_mode
+    }
     pub fn worldview_model(&self) -> bool {
         self.worldview_slices.is_some()
     }
-    /// Output slice ranges of a connected unified WorldView-LS2 (`wvls2-1`) model.
+    /// Output slice ranges shared by all unified WorldView models.
     pub fn worldview_slices(&self) -> Option<WorldViewSlices> {
         self.worldview_slices
     }
@@ -478,7 +486,11 @@ impl Runtime {
     pub fn selected_sha(&self) -> &str {
         &self.selected_sha
     }
-    pub fn begin(&mut self, input: FrameInput, warp: impl FnOnce() -> Result<Vec<u8>, Error>) {
+    pub fn begin(
+        &mut self,
+        input: FrameInput,
+        warp: impl FnOnce(WorldViewMode, &mut Vec<u8>) -> Result<(), Error>,
+    ) {
         let FrameInput {
             controls,
             frame,
@@ -555,11 +567,12 @@ impl Runtime {
         // cleared the phone's history every few frames whenever its answers
         // took longer than a frame period, and the published path shook.
         let _ = prepare_only;
-        let prepared = warp().and_then(|warped| {
+        // collect() above may have just installed a different session.
+        let prepared = warp(self.worldview_mode(), &mut model.warped).and_then(|()| {
             let packed = if let Some(mode) = model.client.session.host_parallax {
                 let tail = host_parallax_tail.unwrap_or_else(|| vec![0.0; mode.wire_floats()]);
                 model.adapter.prepare_host_parallax(
-                    &warped,
+                    &model.warped,
                     desire,
                     traffic,
                     action,
@@ -568,7 +581,7 @@ impl Runtime {
                 )?
             } else {
                 model.adapter.prepare_session(
-                    &warped,
+                    &model.warped,
                     desire,
                     traffic,
                     action,
@@ -576,13 +589,12 @@ impl Runtime {
                     model.client.session.packed_count(),
                 )?
             };
-            Ok((warped, packed))
+            Ok(packed)
         });
         match prepared {
-            Ok((warped, packed)) => {
+            Ok(packed) => {
                 match self.send(Work::Infer {
                     model,
-                    warped,
                     packed,
                     frame,
                     source_sof,
@@ -685,13 +697,13 @@ fn execute(work: Work) -> Result<Complete, Error> {
             };
             Ok(Complete::Connected(Box::new(Model {
                 client,
+                warped: Vec::new(),
                 adapter,
                 noo,
             })))
         }
         Work::Infer {
             mut model,
-            warped,
             packed,
             frame,
             source_sof,
@@ -704,7 +716,7 @@ fn execute(work: Work) -> Result<Complete, Error> {
             model.client.set_source_sof(source_sof);
             let mut values = model.client.infer(
                 frame,
-                &warped,
+                &model.warped,
                 &packed,
                 deadline,
                 model.adapter.reset_next(),

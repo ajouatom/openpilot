@@ -36,6 +36,16 @@ impl Image {
         self.layout.len == 0
     }
 
+    pub fn nv12(&self) -> crate::worldview_cam::Nv12<'_> {
+        crate::worldview_cam::Nv12 {
+            pixels: self.bytes(),
+            width: self.layout.width,
+            height: self.layout.height,
+            stride: self.layout.stride,
+            uv_offset: self.layout.uv_offset,
+        }
+    }
+
     /// A CPU copy, made on first use.
     pub fn bytes(&self) -> &[u8] {
         self.bytes.get_or_init(|| {

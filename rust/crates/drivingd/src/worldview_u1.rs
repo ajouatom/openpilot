@@ -942,45 +942,64 @@ mod tests {
         // align = 2 (LOST) -> can_actuate_lat is false, but active_lon is true!
         write_test_snapshot(&tok_path, now, 20, 0, 2, &tokens, &ctx);
 
-        let (row, slices) = make_row(20, 0, 0, 0.0, 0.0);
-        let mut pred = empty_prediction([2.25, 0.2]);
-        let mut proc = UnifiedProcessor::default();
-        let d = proc.process_at(
-            &tok_path,
-            &plan_path,
-            &mut pred,
-            &row,
-            slices,
-            crate::worldview::Policy {
-                direct_control: true,
-                allow_no_bsd: true,
-            },
-            true,
-            now,
-            10_000,
-            15.0,
-            0.2,
-            0.3,
-            true,
-            true,
-            false,
-            false,
-            false,
-            false,
-            true,
-        );
-        // Lateral must NOT be overridden while align == LOST.
-        assert_eq!(d.curvature_override, None);
-        assert!((pred.direct_action.unwrap()[0] - 2.25).abs() < 1e-4);
-        // Longitudinal MUST reflect Filter::step braking in both direct_action[1] and SHM report!
-        assert!(
-            pred.direct_action.unwrap()[1] < -1.0,
-            "act={:?}",
-            pred.direct_action
-        );
-        let rep = u1::read_plan_report(&plan_path, now + 1_000_000, u1::SHM_TTL_NS).unwrap();
-        assert!(!rep.active_lat && rep.active_lon);
-        assert!(rep.desired_accel < -1.0);
+        // All unified graphs use the same policy tail after the driving outputs.
+        let (mut row, _) = make_row(20, 0, 0, 0.0, 0.0);
+        let mut full = vec![0.; 18_469];
+        full.extend_from_slice(&row.values);
+        row.values = full;
+        let mut reference = None;
+        for bytes in [
+            &include_bytes!("../../jetlink/data/dream_v2_4_1_xl.json")[..],
+            include_bytes!("../../jetlink/data/dream_v3_0_dual_widefov.json"),
+            include_bytes!("../../jetlink/data/native_v4_ultra_e2e_v2.json"),
+            include_bytes!("../../jetlink/data/native_v4_v2_3.json"),
+            include_bytes!("../../jetlink/data/native_v3_xl_e2e_v2.json"),
+        ] {
+            let spec = openpilot_jetlink::model_spec::ModelSpec::parse(bytes).unwrap();
+            let slices = WorldViewSlices::from_spec(&spec).unwrap();
+            assert_eq!(slices.traj[0], 18_469);
+            assert_eq!(slices.ctrl[1], row.values.len());
+            let plan_path = plan_path.with_extension(&spec.sha256);
+            let mut pred = empty_prediction([2.25, 0.2]);
+            let mut proc = UnifiedProcessor::default();
+            let d = proc.process_at(
+                &tok_path,
+                &plan_path,
+                &mut pred,
+                &row,
+                slices,
+                crate::worldview::Policy {
+                    direct_control: true,
+                    allow_no_bsd: true,
+                },
+                true,
+                now,
+                10_000,
+                15.0,
+                0.2,
+                0.3,
+                true,
+                true,
+                false,
+                false,
+                false,
+                false,
+                true,
+            );
+            // Lateral must NOT be overridden while align == LOST.
+            assert_eq!(d.curvature_override, None);
+            assert!((pred.direct_action.unwrap()[0] - 2.25).abs() < 1e-4);
+            // Longitudinal MUST reflect Filter::step braking in both direct_action[1] and SHM report!
+            assert!(
+                pred.direct_action.unwrap()[1] < -1.0,
+                "act={:?}",
+                pred.direct_action
+            );
+            let rep = u1::read_plan_report(&plan_path, now + 1_000_000, u1::SHM_TTL_NS).unwrap();
+            assert!(!rep.active_lat && rep.active_lon);
+            assert!(rep.desired_accel < -1.0);
+            assert_eq!(reference.get_or_insert_with(|| rep.clone()), &rep);
+        }
     }
 
     #[test]

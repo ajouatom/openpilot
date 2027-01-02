@@ -299,6 +299,18 @@ impl<'a> DrivingRuntime<'a> {
         extra: &Image,
         transforms: [[f32; 9]; 2],
     ) -> Result<Vec<u8>, Error> {
+        let mut bytes = vec![0; openpilot_jetlink::contract::WARPED_BYTES];
+        self.warp_for_jetlink_into(main, extra, transforms, &mut bytes)?;
+        Ok(bytes)
+    }
+
+    pub fn warp_for_jetlink_into(
+        &mut self,
+        main: &Image,
+        extra: &Image,
+        transforms: [[f32; 9]; 2],
+        bytes: &mut [u8],
+    ) -> Result<(), Error> {
         if self.bundle.backend != "qcom-cl"
             || !transforms.as_flattened().iter().all(|v| v.is_finite())
         {
@@ -313,7 +325,9 @@ impl<'a> DrivingRuntime<'a> {
             .iter()
             .find(|output| output.name == "warped")
             .ok_or(Error::Contract("missing compiled warp output"))?;
-        if warped.bytes()? != openpilot_jetlink::contract::WARPED_BYTES {
+        if bytes.len() != openpilot_jetlink::contract::WARPED_BYTES
+            || bytes.len() != warped.bytes()?
+        {
             return Err(Error::Contract("Jetlink warped shape"));
         }
         self.backend.frame("frame", main)?;
@@ -327,9 +341,7 @@ impl<'a> DrivingRuntime<'a> {
         }
         self.internal_dirty = true;
         self.backend.execute("prepare")?;
-        let mut bytes = vec![0; openpilot_jetlink::contract::WARPED_BYTES];
-        self.backend.read("warped", &mut bytes)?;
-        Ok(bytes)
+        self.backend.read("warped", bytes)
     }
 
     pub fn raw_predictions(&self) -> &[u8] {
