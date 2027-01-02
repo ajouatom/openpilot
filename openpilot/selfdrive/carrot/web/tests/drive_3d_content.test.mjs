@@ -65,3 +65,19 @@ test("one socket while it runs, a new one after it broke, none after it stopped"
   assert.equal(sockets[1].closed, true);
   assert.equal(sockets.length, 2);
 });
+
+test("a comma that went without a word is asked anew, one that still talks is not", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const sockets = [];
+  class Socket { constructor() { this.closed = false; sockets.push(this); } close() { this.closed = true; } }
+  const feed = new Feed({ target: { location: { protocol: "http:", host: "comma" }, WebSocket: Socket }, hear() {}, changed() {} });
+  feed.start(); sockets[0].onopen();
+  for (let i = 0; i < 10; i++) { t.mock.timers.tick(4000); sockets[0].onmessage({ data: "hello" }); }
+  assert.equal(sockets.length, 1);
+  t.mock.timers.tick(5000);
+  assert.deepEqual([feed.open, sockets[0].closed], [false, true]);
+  t.mock.timers.tick(1000); assert.equal(sockets.length, 2);
+  t.mock.timers.tick(5000); t.mock.timers.tick(1000); assert.equal(sockets.length, 3);      // nor does it wait for one that never answers
+  feed.stop(); t.mock.timers.tick(20000);
+  assert.equal(sockets.length, 3); assert.ok(sockets.every((socket) => socket.closed));
+});

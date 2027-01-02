@@ -29,6 +29,8 @@ const SCHEMAS = {
 };
 /** Nothing here changes faster than the picture can follow it: the comma sends each of them no more often than this. */
 const LEAST_MS = 100, AGAIN_MS = 1000;
+/** carrotMan comes 10 times a second even while the car is off. Nothing at all for so long: the comma has gone without closing (it was switched off, or the Wi-Fi broke). */
+const SILENT_MS = 5000;
 const names = new TextDecoder();
 
 /** Event.logMonoTime, the first number of a capnp Event, in seconds; 0 where it cannot be read. */
@@ -51,14 +53,16 @@ export function decodeFrame(bytes) {
 
 export class Feed {
   /** hear(frame, t): a message (decodeFrame) that came at t (s, performance.now); changed(): the connection came or went. */
-  constructor({ hear, changed, target = globalThis }) { this.hear = hear; this.changed = changed; this.target = target; this.socket = null; this.timer = 0; this.open = false; this.bytes = 0; }
+  constructor({ hear, changed, target = globalThis }) { this.hear = hear; this.changed = changed; this.target = target; this.socket = null; this.timer = this.silent = 0; this.open = false; this.bytes = 0; }
   start() {
     if (this.socket || this.timer) return;
     const { location, WebSocket } = this.target, services = Object.keys(SCHEMAS).join(",");
     const socket = this.socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/raw_multiplex?services=${services}&least_ms=${LEAST_MS}`);
-    socket.binaryType = "arraybuffer";
+    const listen = () => { clearTimeout(this.silent); this.silent = setTimeout(() => socket.onclose(), SILENT_MS); };
+    socket.binaryType = "arraybuffer"; listen();
     socket.onopen = () => { this.open = true; this.changed(); };
     socket.onmessage = ({ data }) => {
+      listen();
       if (typeof data === "string") return;      // hello
       this.bytes += data.byteLength;
       const frame = decodeFrame(new Uint8Array(data));
@@ -68,7 +72,7 @@ export class Feed {
   }
   leave() {
     const { socket } = this;
-    this.socket = null; this.open = false;
+    clearTimeout(this.silent); this.socket = null; this.open = false;
     if (!socket) return;
     socket.onopen = socket.onmessage = socket.onclose = null;
     socket.close();
