@@ -1,4 +1,4 @@
-use crate::Error;
+use crate::{atc_bsd, Error};
 use num_traits::ToPrimitive;
 use openpilot_runtime_core::filters::FirstOrderFilter;
 use serde::{Deserialize, Serialize};
@@ -14,6 +14,8 @@ pub struct Playback {
     pub alert_type: String,
     pub frame: usize,
     pub volume: f64,
+    atc_bsd_samples: Vec<f32>,
+    atc_bsd_frame: Option<usize>,
 }
 impl Playback {
     pub fn new(sounds: Vec<Sound>) -> Self {
@@ -23,6 +25,8 @@ impl Playback {
             alert_type: String::new(),
             frame: 0,
             volume: 0.1,
+            atc_bsd_samples: atc_bsd::samples(),
+            atc_bsd_frame: None,
         }
     }
     pub fn update_alert(&mut self, alert: u16) -> Option<u16> {
@@ -49,8 +53,19 @@ impl Playback {
     pub fn render(&mut self, output: &mut [f32]) -> Result<(), Error> {
         output.fill(0.);
         if self.alert == 0 {
+            let (samples, frame) = (&self.atc_bsd_samples, &mut self.atc_bsd_frame);
+            if let Some(start) = *frame {
+                let remaining = &samples[start..];
+                let count = remaining.len().min(output.len());
+                let volume = self.volume as f32;
+                for (dst, &src) in output.iter_mut().zip(&remaining[..count]) {
+                    *dst = src * volume;
+                }
+                *frame = (count < remaining.len()).then_some(start + count);
+            }
             return Ok(());
         }
+        self.atc_bsd_frame = None;
         let sound = self
             .sounds
             .iter()
@@ -126,6 +141,7 @@ pub struct Policy {
     pressed_at: Option<f64>,
     triggered: bool,
     tizi: bool,
+    last_atc_bsd: String,
 }
 impl Policy {
     pub fn new(sounds: Vec<Sound>, tizi: bool) -> Self {
@@ -138,6 +154,7 @@ impl Policy {
             pressed_at: None,
             triggered: false,
             tizi,
+            last_atc_bsd: String::new(),
         }
     }
     pub fn snapshot(&self) -> Snapshot {
@@ -153,7 +170,10 @@ impl Policy {
         }
     }
     pub fn step(&mut self, input: &Input) -> Option<u16> {
-        if let Some(db) = input.pressure.filter(|_| self.playback.alert == 0) {
+        if let Some(db) = input
+            .pressure
+            .filter(|_| self.playback.alert == 0 && self.playback.atc_bsd_frame.is_none())
+        {
             let filtered = self.filter.update(db);
             let ambient = if self.tizi { 30. } else { 24. };
             let base: f64 = if self.tizi { 10. } else { 20. };
@@ -208,11 +228,114 @@ impl Policy {
         }
         None
     }
+
+    pub(crate) fn step_atc_bsd(&mut self, atc: Option<(&str, bool)>, selfdrive_ready: bool) {
+        let Some((id, detected)) =
+            atc.filter(|_| selfdrive_ready && self.playback.alert == 0 && !self.timeout)
+        else {
+            self.playback.atc_bsd_frame = None;
+            return;
+        };
+        // Keep the episode through brief loss of carState, BSD or relight confirmation.
+        if self.last_atc_bsd == id {
+            return;
+        }
+        self.playback.atc_bsd_frame = None;
+        if detected {
+            id.clone_into(&mut self.last_atc_bsd);
+            self.playback.atc_bsd_frame = Some(0);
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Playback, Sound};
+    use super::{Input, Playback, Policy, Sound};
+
+    fn chime_policy() -> Policy {
+        let mut policy = Policy::new(
+            vec![
+                Sound {
+                    alert: 5,
+                    samples: vec![0.75; 2],
+                    loops: None,
+                },
+                Sound {
+                    alert: 28,
+                    samples: vec![0.25],
+                    loops: Some(1),
+                },
+            ],
+            false,
+        );
+        policy.playback.volume = 1.;
+        policy
+    }
+
+    #[test]
+    fn atc_bsd_triggers_on_either_overlap_edge_and_plays_once_per_hold() {
+        let mut policy = chime_policy();
+        policy.playback.atc_bsd_samples = vec![0.25; 2];
+        policy.step_atc_bsd(Some(("left:1", false)), true);
+        assert_eq!(output(&mut policy), [0.; 3]);
+        policy.step_atc_bsd(Some(("left:1", true)), true);
+        assert_eq!(output(&mut policy), [0.25, 0.25, 0.]);
+        for atc in [Some(("left:1", false)), None, Some(("left:1", true))] {
+            policy.step_atc_bsd(atc, true);
+            assert_eq!(output(&mut policy), [0.; 3]);
+        }
+        policy.step_atc_bsd(Some(("right:2", true)), true);
+        assert_eq!(output(&mut policy), [0.25, 0.25, 0.]);
+    }
+
+    #[test]
+    fn atc_bsd_yields_to_alerts_and_stops_on_cancellation() {
+        let mut policy = chime_policy();
+        policy.playback.atc_bsd_samples = vec![0.25; 6];
+        policy.step_atc_bsd(Some(("left:1", true)), true);
+        assert_eq!(output(&mut policy), [0.25; 3]);
+
+        policy.step(&Input {
+            updated_selfdrive: true,
+            alert: 5,
+            ..Input::default()
+        });
+        policy.step_atc_bsd(Some(("left:1", true)), false);
+        assert_eq!(output(&mut policy), [0.75; 3]);
+        policy.step(&Input {
+            updated_selfdrive: true,
+            ..Input::default()
+        });
+        policy.step_atc_bsd(Some(("left:1", true)), true);
+        assert_eq!(output(&mut policy), [0.; 3]);
+
+        policy.step_atc_bsd(Some(("right:2", true)), true);
+        assert_eq!(output(&mut policy), [0.25; 3]);
+        policy.step_atc_bsd(None, true);
+        assert_eq!(output(&mut policy), [0.; 3]);
+        policy.step_atc_bsd(Some(("right:2", true)), true);
+        assert_eq!(output(&mut policy), [0.; 3]);
+    }
+
+    #[test]
+    fn atc_bsd_waits_only_while_overlap_stays_live_during_an_alert() {
+        let mut policy = chime_policy();
+        policy.playback.atc_bsd_samples = vec![0.25; 2];
+        policy.playback.update_alert(5);
+        policy.step_atc_bsd(Some(("left:1", true)), true);
+        assert_eq!(output(&mut policy), [0.75; 3]);
+        policy.playback.update_alert(0);
+        policy.step_atc_bsd(Some(("left:1", false)), true);
+        assert_eq!(output(&mut policy), [0.; 3]);
+        policy.step_atc_bsd(Some(("left:1", true)), true);
+        assert_eq!(output(&mut policy), [0.25, 0.25, 0.]);
+    }
+
+    fn output(policy: &mut Policy) -> [f32; 3] {
+        let mut block = [99.; 3];
+        policy.playback.render(&mut block).unwrap();
+        block
+    }
 
     fn playback(loops: Option<usize>) -> Playback {
         let mut player = Playback::new(vec![Sound {
