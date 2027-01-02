@@ -451,6 +451,7 @@ impl CameraWarp {
                 cpu,
                 ended: std::time::Instant::now(),
                 mask: rustix::thread::sched_getaffinity(None).unwrap(),
+                policy: worker_tests::current_policy(),
             });
         }
     }

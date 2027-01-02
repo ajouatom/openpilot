@@ -1,6 +1,11 @@
 //! Small Linux scheduler/signal boundary. No hardware ownership lives here.
-use std::io;
-pub struct SignalMask(libc::sigset_t, std::marker::PhantomData<std::rc::Rc<()>>);
+use std::{
+    io::{self, Write},
+    marker::PhantomData,
+    rc::Rc,
+    sync::atomic::{AtomicBool, Ordering},
+};
+pub struct SignalMask(libc::sigset_t, PhantomData<Rc<()>>);
 impl SignalMask {
     pub fn block_all() -> io::Result<Self> {
         // SAFETY: FFI layout and initialization: Linux sigset_t is an integer bitset;
@@ -17,7 +22,7 @@ impl SignalMask {
         if result != 0 {
             return Err(io::Error::from_raw_os_error(result));
         }
-        Ok(Self(old, std::marker::PhantomData))
+        Ok(Self(old, PhantomData))
     }
 }
 impl Drop for SignalMask {
@@ -34,28 +39,99 @@ impl Drop for SignalMask {
         }
     }
 }
-pub fn scheduler(priority: Option<i32>) -> io::Result<()> {
-    // SAFETY: libc sched_param contains integer/time fields; zero initializes all
-    // Linux GNU/musl fields. The kernel only reads it during sched_setscheduler.
-    let mut parameter: libc::sched_param = unsafe { std::mem::zeroed() };
-    parameter.sched_priority = priority.unwrap_or(0);
+fn set_scheduler(policy: libc::c_int, parameter: &libc::sched_param) -> io::Result<()> {
     // SAFETY: initialized parameter is borrowed during this call; pid 0 selects this thread.
-    if unsafe {
-        libc::sched_setscheduler(
-            0,
-            if priority.is_some() {
-                libc::SCHED_FIFO
-            } else {
-                libc::SCHED_OTHER
-            },
-            &parameter,
-        )
-    } != 0
-    {
+    if unsafe { libc::sched_setscheduler(0, policy, parameter) } != 0 {
         return Err(io::Error::last_os_error());
     }
     Ok(())
 }
+fn sched_param(priority: i32) -> libc::sched_param {
+    // SAFETY: zero initializes all integer/time fields on Linux GNU and musl.
+    let mut parameter: libc::sched_param = unsafe { std::mem::zeroed() };
+    parameter.sched_priority = priority;
+    parameter
+}
+pub fn scheduler(priority: Option<i32>) -> io::Result<()> {
+    let policy = if priority.is_some() {
+        libc::SCHED_FIFO
+    } else {
+        libc::SCHED_OTHER
+    };
+    set_scheduler(policy, &sched_param(priority.unwrap_or(0)))
+}
+
+fn is_realtime_policy(policy: libc::c_int) -> bool {
+    let base_policy = policy & !libc::SCHED_RESET_ON_FORK;
+    !matches!(
+        base_policy,
+        libc::SCHED_OTHER | libc::SCHED_BATCH | libc::SCHED_IDLE
+    )
+}
+
+/// The RPC worker needs realtime wakeups, but its CPU warps must yield to
+/// control daemons. Restore on the same thread, including during unwinding.
+#[must_use]
+pub(crate) struct WarpPriorityGuard {
+    saved: Option<(libc::c_int, libc::sched_param)>,
+    _thread: PhantomData<Rc<()>>,
+}
+
+fn current_policy() -> io::Result<libc::c_int> {
+    // SAFETY: pid 0 queries only the calling thread.
+    let policy = unsafe { libc::sched_getscheduler(0) };
+    if policy < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(policy)
+}
+
+pub(crate) fn lower_for_warp() -> io::Result<WarpPriorityGuard> {
+    let policy = current_policy()?;
+    if !is_realtime_policy(policy) {
+        return Ok(WarpPriorityGuard {
+            saved: None,
+            _thread: PhantomData,
+        });
+    }
+    lower_from(policy, set_scheduler)
+}
+
+fn lower_from(
+    policy: libc::c_int,
+    set: impl FnOnce(libc::c_int, &libc::sched_param) -> io::Result<()>,
+) -> io::Result<WarpPriorityGuard> {
+    let mut parameter = sched_param(0);
+    // SAFETY: pid 0 selects this thread and the output is exclusively borrowed.
+    if unsafe { libc::sched_getparam(0, &mut parameter) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // Linux requires CAP_SYS_NICE to clear RTKit's RESET_ON_FORK flag.
+    // Preserve the flag even when switching to normal scheduling.
+    set(
+        libc::SCHED_OTHER | (policy & libc::SCHED_RESET_ON_FORK),
+        &sched_param(0),
+    )?;
+    Ok(WarpPriorityGuard {
+        saved: Some((policy, parameter)),
+        _thread: PhantomData,
+    })
+}
+
+impl Drop for WarpPriorityGuard {
+    fn drop(&mut self) {
+        let Some((policy, parameter)) = &self.saved else {
+            return;
+        };
+        if let Err(error) = set_scheduler(*policy, parameter) {
+            static WARNED: AtomicBool = AtomicBool::new(false);
+            if !WARNED.swap(true, Ordering::Relaxed) {
+                let _ = writeln!(io::stderr(), "jetlink RPC scheduler restore: {error}");
+            }
+        }
+    }
+}
+
 pub fn background() {
     if let Err(error) = scheduler(None) {
         eprintln!("jetlink background scheduler: {error}");
@@ -152,6 +228,83 @@ fn widen_affinity() -> io::Result<()> {
 }
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn only_background_policies_skip_demotion_even_with_reset_on_fork() {
+        for flags in [0, libc::SCHED_RESET_ON_FORK] {
+            for base in [libc::SCHED_FIFO, libc::SCHED_RR, libc::SCHED_DEADLINE] {
+                assert!(is_realtime_policy(base | flags));
+            }
+            for base in [libc::SCHED_OTHER, libc::SCHED_BATCH, libc::SCHED_IDLE] {
+                assert!(!is_realtime_policy(base | flags));
+            }
+        }
+    }
+
+    #[test]
+    fn ordinary_worker_keeps_its_policy_without_a_restore() {
+        std::thread::spawn(|| {
+            scheduler(None).unwrap();
+            let guard = lower_for_warp().unwrap();
+            assert!(guard.saved.is_none());
+            assert_eq!(current_policy().unwrap(), libc::SCHED_OTHER);
+            drop(guard);
+            assert_eq!(current_policy().unwrap(), libc::SCHED_OTHER);
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    fn refused_demotion_returns_the_error_before_warp() {
+        for flags in [0, libc::SCHED_RESET_ON_FORK] {
+            let result = lower_from(libc::SCHED_FIFO | flags, |policy, param| {
+                assert_eq!(policy, libc::SCHED_OTHER | flags);
+                assert_eq!(param.sched_priority, 0);
+                Err(io::Error::from_raw_os_error(libc::EPERM))
+            });
+            assert_eq!(result.err().unwrap().raw_os_error(), Some(libc::EPERM));
+        }
+    }
+
+    #[test]
+    fn scoped_wide_inherits_normal_policy_and_drop_restores_the_worker() {
+        std::thread::spawn(|| {
+            // Exercise the real Linux save/set/restore calls without requiring
+            // CAP_SYS_NICE. Force the demotion path from a reversible policy.
+            let original = libc::SCHED_BATCH | libc::SCHED_RESET_ON_FORK;
+            set_scheduler(original, &sched_param(0)).unwrap();
+            let enter = || lower_from(original, set_scheduler).unwrap();
+            {
+                let _guard = enter();
+                assert_eq!(
+                    current_policy().unwrap(),
+                    libc::SCHED_OTHER | libc::SCHED_RESET_ON_FORK
+                );
+                std::thread::scope(|scope| {
+                    let wide = scope.spawn(|| current_policy().unwrap());
+                    assert_eq!(wide.join().unwrap(), libc::SCHED_OTHER);
+                });
+            }
+            assert_eq!(current_policy().unwrap(), original);
+            let failed_warp = || -> io::Result<()> {
+                let _guard = enter();
+                Err(io::Error::other("warp failed"))
+            };
+            assert!(failed_warp().is_err());
+            assert_eq!(current_policy().unwrap(), original);
+            assert!(std::panic::catch_unwind(|| {
+                let _guard = enter();
+                panic!("warp panicked");
+            })
+            .is_err());
+            assert_eq!(current_policy().unwrap(), original);
+        })
+        .join()
+        .unwrap();
+    }
+
     #[test]
     fn signal_mask_restores_and_background_scheduler_runs_on_its_thread() {
         // Given a dedicated native thread, when masking and restoring signals and

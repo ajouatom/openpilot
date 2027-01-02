@@ -20,6 +20,12 @@ pub(super) struct Trace {
     pub ended: Instant,
     pub mask: CpuSet,
     pub cpu: usize,
+    pub policy: libc::c_int,
+}
+
+pub(super) fn current_policy() -> libc::c_int {
+    // SAFETY: pid 0 queries only this thread.
+    unsafe { libc::sched_getscheduler(0) }
 }
 
 fn with_camera(luma: u8, test: impl FnOnce(&Image)) {
@@ -117,6 +123,11 @@ impl CameraWorker for Timed {
     fn warp(&mut self, mode: WorldViewMode, frame: &mut CameraFrame) -> Result<(), Error> {
         assert_eq!(thread::current().name(), Some("jetlink-rpc"));
         assert!(!sched_getaffinity(None).unwrap().is_set(7));
+        // Dual runs only on this thread. Native also spawns a wide thread.
+        assert_eq!(
+            current_policy() & !libc::SCHED_RESET_ON_FORK,
+            libc::SCHED_OTHER
+        );
         let start = Instant::now();
         self.prep.warp(mode, frame)?;
         let native = &self.prep.native;
@@ -209,6 +220,9 @@ fn measure(spec: &[u8], road: &Image, wide: &Image) {
         worker.push(duration);
         if native {
             let [road, wide] = traces.unwrap();
+            for trace in [road, wide] {
+                assert_eq!(trace.policy & !libc::SCHED_RESET_ON_FORK, libc::SCHED_OTHER);
+            }
             assert_eq!(road.mask, wide.mask);
             assert!(!road.mask.is_set(7) && road.mask.count() >= 2);
             if worker.len() == 1 {

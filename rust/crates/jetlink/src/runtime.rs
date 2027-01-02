@@ -767,7 +767,17 @@ fn execute<C: CameraWorker>(
             prepared,
         } => {
             let picked_up = Instant::now();
-            camera.warp(mode, &mut model.camera)?;
+            {
+                // The scoped wide thread inherits this policy and joins before
+                // restoration. Charge both scheduler changes to the warp.
+                let _priority = match mode {
+                    WorldViewMode::DualWideV2 | WorldViewMode::NativeRgbV3 { .. } => {
+                        Some(crate::platform::lower_for_warp()?)
+                    }
+                    WorldViewMode::None | WorldViewMode::UnifiedV1 => None,
+                };
+                camera.warp(mode, &mut model.camera)?;
+            }
             let warped = Instant::now();
             let worker_warp = warped.duration_since(picked_up);
             model.client.set_source_sof(source_sof);
