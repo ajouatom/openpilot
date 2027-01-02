@@ -372,8 +372,7 @@ class OpenpilotLiveSource:
         self.last_state = self._with_live_hud_state(self._with_debug_state(state))
         return self.last_state
 
-    def _path_slowdown(self, car_state, now: float) -> float | None:
-        # C4 ingest/derive/car.rs uses vEgo and the 2.5 s plan sample, not the set speed.
+    def _active_longitudinal_plan(self, now: float):
         for service in ("carControl", "carState", "longitudinalPlan"):
             received = self._service_receive_time(service)
             if not (self._service_alive(service) and self._service_valid(service)
@@ -381,8 +380,13 @@ class OpenpilotLiveSource:
                 return None
         if not safe_get(self._service_data("carControl"), "longActive", False):
             return None
+        return self._service_data("longitudinalPlan")
+
+    @staticmethod
+    def _path_slowdown(car_state, plan) -> float | None:
+        # C4 ingest/derive/car.rs uses vEgo and the 2.5 s plan sample, not the set speed.
         speed = safe_optional_float(car_state, "vEgo")
-        speeds = safe_get(self._service_data("longitudinalPlan"), "speeds", ())
+        speeds = safe_get(plan, "speeds", ())
         if speed is None or speed <= 2.5 or len(speeds) <= 16:
             return None
         ahead = float(speeds[16])
@@ -558,6 +562,7 @@ class OpenpilotLiveSource:
                         )
 
         drive = self._service_data("selfdriveState") if self._service_alive("selfdriveState") else None
+        plan = self._active_longitudinal_plan(now) if onroad else None
         pedal_override = str(safe_get(drive, "state", "")) in ("preEnabled", "overriding")
         return replace(
             state,
@@ -572,7 +577,8 @@ class OpenpilotLiveSource:
             pedal_override=pedal_override,
             brake_lights=bool(safe_get(car_state, "brakeLights", False)),
             path_engaged=bool(safe_get(drive, "enabled", False) or pedal_override),
-            path_slowdown_kph=self._path_slowdown(car_state, now) if onroad else None,
+            path_slowdown_kph=self._path_slowdown(car_state, plan) if plan is not None else None,
+            longitudinal_desired_distance_m=safe_optional_float(plan, "desiredDistance") if plan is not None else None,
             egpu_active=getattr(self, "_egpu_active", False),
             external_compute_label=getattr(self, '_external_compute_label', ''),
             cpu_temp_current=live_device is not None and state.cpu_temp_c is not None and self.parser.cpu_temp_current,
