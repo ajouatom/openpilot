@@ -82,6 +82,7 @@ class CarrotPlanner:
     self.signal_observation_color = 0
     self.signal_green_active = False
     self.signal_follow_green = False
+    self._signal_left_wait = False
     self.signal_lead_present = False
     self._signal_stop_owned = False
     self.params = Params()
@@ -628,6 +629,13 @@ class CarrotPlanner:
         drive=context['drive'], gas=carstate.gasPressed, speed=v_ego,
         departure=self.trafficState == TrafficState.green or lead_detected or
                   self.xState not in (XState.e2eStop, XState.e2eStopped))
+      # A plain green cannot identify a protected left arrow. Remember a close
+      # left turn through this stop's green window, even if navigation drops.
+      # Use the raw latch before lead following masks the effective hold.
+      if not self.start_decision.hold and not getattr(self.start_guard, 'release_authorized', False):
+        self._signal_left_wait = False
+      elif self.atc_active and self.atcType == 'turn left' and (self.start_decision.hold or abs(v_ego) <= .3):
+        self._signal_left_wait = True
       if lead_in_stop_range and self.start_decision.hold:
         from dataclasses import replace
         self.start_guard.warned = False  # no refusal was emitted while following
@@ -644,7 +652,7 @@ class CarrotPlanner:
                    and self.trafficLightDetectMode == 2 and self.myDrivingMode != DrivingMode.High)
       # The lead state intentionally does not issue the normal signal departure action.
       self.signal_follow_green = bool(confirmed and lead_detected and not suspended and self.signal_observation_color == 2)
-      if confirmed and self.xState in (XState.e2eStop, XState.e2eStopped, XState.e2eCruise):
+      if confirmed and not self._signal_left_wait and self.xState in (XState.e2eStop, XState.e2eStopped, XState.e2eCruise):
         self.trafficState = TrafficState.green
         self.signal_green_active = True
         if (self.start_decision.released and self.xState == XState.e2eStopped
