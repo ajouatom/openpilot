@@ -64,7 +64,11 @@ pub(super) async fn run(mut launch: Launch) -> Result<(), Error> {
                 .register(launch.id, Arc::clone(&sink), Rc::clone(&failed))
         }
         Mode::Single | Mode::Multiplex | Mode::Compact => {
-            let pending = Rc::new(Pending::new(launch.spec.mode, launch.spec.services));
+            let pending = Rc::new(Pending::new(
+                launch.spec.mode,
+                launch.spec.services,
+                launch.spec.least,
+            ));
             launch
                 .raw
                 .borrow_mut()

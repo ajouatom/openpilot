@@ -22,6 +22,7 @@ use std::{
         Arc, Mutex,
     },
     thread::JoinHandle,
+    time::Duration,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -35,6 +36,8 @@ pub(super) enum Mode {
 pub(super) struct Spec {
     mode: Mode,
     services: Vec<String>,
+    /// A raw multiplex client may ask for each service no more often than this.
+    least: Duration,
     hello: String,
 }
 pub(super) enum Command {

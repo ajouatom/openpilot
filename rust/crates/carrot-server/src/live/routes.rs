@@ -1,6 +1,7 @@
 use super::{compact, Mode, Spec};
 use crate::{http::RequestBody, Value};
 use hyper::{Request, StatusCode};
+use std::time::Duration;
 const RAW: [&str; 23] = [
     "selfdriveState",
     "carState",
@@ -44,6 +45,7 @@ pub(super) fn parsed(
     request: &Request<RequestBody>,
     path: &str,
 ) -> Result<Spec, (StatusCode, String)> {
+    let mut least = Duration::ZERO;
     let (mode, services, hello) = if let Some(name) = path.strip_prefix("/ws/camera/") {
         let name = strip(name);
         if name != "road" {
@@ -80,6 +82,14 @@ pub(super) fn parsed(
     } else {
         let compact = path == "/ws/compact_state";
         let query = request.uri().query().unwrap_or("");
+        if !compact {
+            least = url::form_urlencoded::parse(query.as_bytes())
+                .find(|(name, _)| name == "least_ms")
+                .and_then(|(_, value)| value.parse().ok())
+                .map_or(Duration::ZERO, |ms: u64| {
+                    Duration::from_millis(ms.min(1000))
+                });
+        }
         let value = url::form_urlencoded::parse(query.as_bytes())
             .find(|(name, _)| name == "services")
             .map(|(_, value)| value.into_owned())
@@ -164,6 +174,7 @@ pub(super) fn parsed(
     Ok(Spec {
         mode,
         services,
+        least,
         hello: crate::state_json::compact_encoded(&hello),
     })
 }
