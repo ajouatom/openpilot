@@ -599,6 +599,11 @@ pub fn run(
                         process::monotonic(),
                         0.35,
                     )?,
+                    tracks: subscribers
+                        .state
+                        .topic("liveTracks")
+                        .is_ok_and(|topic| topic.updated && topic.valid)
+                        .then_some(sources.tracks),
                     noo_line_block,
                     lateral_active: sources.control.get_lat_active(),
                     // The centre line limit is measured on this car only.

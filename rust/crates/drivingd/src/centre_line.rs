@@ -529,6 +529,17 @@ const LINE_M: f64 = 12.;
 const ROOM_M: f64 = HALF_WIDTH_M + 0.4;
 /// 1/m per second.
 const RATE: f64 = 0.24;
+/// A line with a car of our way left of it is not the centre line: the car faces
+/// our way, drives (m/s) this near, and was seen there so many times in this time.
+/// The corner radar turns a standing car round now and then, so those do not count.
+const OUR_WAY_DEG: std::ops::RangeInclusive<f64> = -20. ..=60.;
+const DRIVES: f64 = 2.;
+const CAR_M: std::ops::RangeInclusive<f64> = 1. ..=45.;
+const CAR_S: f64 = 1.;
+const CAR_TIMES: usize = 6;
+const CAR_LEFT_M: f64 = 0.5;
+/// From the rear axle to the front bumper.
+const FRONT_M: f64 = 3.85;
 /// Our own lane lies between the centre line and the right road edge: the least
 /// room, with the edge taken nearer by its spread (in a turn the model sees it
 /// too far out by about that much).
@@ -538,6 +549,18 @@ const CLEAR_S: f64 = 0.3;
 /// The farthest one turn may bring the car to the right, counted from the curvature
 /// taken away.
 const MOVE_M: f64 = 3.;
+
+/// An object of the corner radar: metres from the middle of the front bumper, m/s
+/// as the radar sees it, rad.
+#[derive(Clone, Copy, Debug)]
+pub struct Car {
+    pub id: u64,
+    pub x: f64,
+    pub y: f64,
+    pub vx: f64,
+    pub vy: f64,
+    pub heading: f64,
+}
 
 pub struct Step<'a> {
     pub t: f64,
@@ -549,6 +572,8 @@ pub struct Step<'a> {
     /// The model's right road edge, x and y from the camera, and its spread.
     pub edge: &'a [[f64; 2]],
     pub spread: f64,
+    /// What came from the corner radar since the last step.
+    pub cars: &'a [Car],
     /// The driver steers to the left.
     pub hand_left: bool,
     /// Steering is ours.
@@ -675,6 +700,8 @@ struct Told {
     /// The longest time from a picture to the model frame that used it.
     age: f64,
     refused: u32,
+    /// Finds right of a car that goes our way.
+    thrown: u32,
     cut: f64,
     moved: f64,
 }
@@ -714,7 +741,7 @@ impl CentreLine {
                 self.told.longest = self.told.longest.max(took);
                 self.told.age = self.told.age.max(input.t - moment.t);
                 if let Some(corner) = corner {
-                    self.state.found(&moment, corner);
+                    self.told.thrown += u32::from(!self.state.found(&moment, corner));
                 }
             }
         }
@@ -746,7 +773,7 @@ impl CentreLine {
                 return Some(format!(
                     "centre line: turn over{only}; {} searches of {:.1} ms, longest {:.1} ms, \
                      road picture up to {:.2} ms, picture to use up to {:.2} s, {}, \
-                     our right side {} times, up to {:.4} 1/m less for {:.1} m to the right",
+                     our right side {} times, {} finds right of a car going our way, up to {:.4} 1/m less for {:.1} m to the right",
                     told.searches,
                     ms(told.search) / f64::from(told.searches),
                     ms(told.longest),
@@ -754,6 +781,7 @@ impl CentreLine {
                     told.age,
                     if told.seen { "seen" } else { "not seen" },
                     told.refused,
+                    told.thrown,
                     told.cut,
                     told.moved,
                 ));
@@ -780,6 +808,8 @@ struct State {
     begun: f64,
     looking: bool,
     seen: VecDeque<(f64, Pose, Corner)>,
+    /// Where the cars that go our way were in the last second, and their number.
+    ours: VecDeque<(f64, u64, (f64, f64))>,
     line: Option<Pose>,
     over: f64,
     limiting: bool,
@@ -796,15 +826,19 @@ struct State {
 }
 
 impl State {
-    /// A corner found in the picture of an earlier moment.
-    fn found(&mut self, then: &Moment, corner: Corner) {
+    /// A corner found in the picture of an earlier moment. False = thrown out, a
+    /// car that goes our way is left of it.
+    fn found(&mut self, then: &Moment, corner: Corner) -> bool {
         let side = (then.path_at(corner.x) - corner.y) * corner.heading.cos();
         if self.spent || side.abs() >= 4. || self.since.is_none_or(|since| then.t < since) {
-            return;
+            return true;
         }
         let (x, y) = then.car.ahead(corner.x, corner.y);
         let heading = then.car.heading + corner.heading;
         let new = Pose { x, y, heading };
+        if self.car_left_of(&new) {
+            return false;
+        }
         self.seen.push_back((then.t, new, corner));
         let same: Vec<_> = self
             .seen
@@ -830,6 +864,19 @@ impl State {
                 heading: median(|p| p.heading),
             });
         }
+        true
+    }
+
+    /// Whether a car that goes our way is left of `line`, by the middle of its places.
+    fn car_left_of(&self, line: &Pose) -> bool {
+        let mut cars = std::collections::BTreeMap::<u64, Vec<f64>>::new();
+        for (_, id, (x, y)) in &self.ours {
+            cars.entry(*id).or_default().push(line.of(*x, *y).1);
+        }
+        cars.values_mut().any(|left| {
+            left.sort_by(f64::total_cmp);
+            left.len() >= CAR_TIMES && left[left.len() / 2] > CAR_LEFT_M
+        })
     }
 
     /// The left curvature to take away (0 or more) on this model frame.
@@ -850,6 +897,22 @@ impl State {
         self.now.car.heading += input.yaw_rate * dt;
         let distance = input.speed * dt;
         (self.now.car.x, self.now.car.y) = self.now.car.ahead(distance, 0.);
+        self.ours.retain(|car| input.t - car.0 < CAR_S);
+        for car in input.cars {
+            // The corner radar's speeds still hold our own turning.
+            let x = car.x + FRONT_M;
+            let (vx, vy) = (
+                car.vx + input.speed - input.yaw_rate * car.y,
+                car.vy + input.yaw_rate * x,
+            );
+            if OUR_WAY_DEG.contains(&car.heading.to_degrees())
+                && CAR_M.contains(&car.x)
+                && vx.hypot(vy) > DRIVES
+            {
+                let place = self.now.car.ahead(x, car.y);
+                self.ours.push_back((input.t, car.id, place));
+            }
+        }
         self.past.push_back(self.now.car.heading);
         let second_ago = if self.past.len() > 20 {
             self.past.pop_front()
@@ -991,6 +1054,8 @@ mod tests {
         hand_left: bool,
         active: bool,
         corner: Option<Corner>,
+        /// A car near ours, for the yaw rate of the moment.
+        car: fn(f64) -> Option<Car>,
     }
 
     const TURN: Turn = Turn {
@@ -1008,6 +1073,7 @@ mod tests {
             heading: 0.,
             crossing: 0.3,
         }),
+        car: |_| None,
     };
 
     impl Turn {
@@ -1022,14 +1088,16 @@ mod tests {
                         .collect();
                     // Falls faster than the cut is given back.
                     let curvature = if i < self.end { self.curvature } else { 0. };
+                    let yaw_rate = if i < 60 { 0.4 } else { 0.05 };
                     let cut = state.step(&Step {
                         t: 100. + i as f64 * 0.05,
                         speed: 6.,
-                        yaw_rate: if i < 60 { 0.4 } else { 0.05 },
+                        yaw_rate,
                         curvature,
                         path: &path,
                         edge: &[[0., self.edge[0]], [30., self.edge[0]]],
                         spread: self.edge[1],
+                        cars: (self.car)(yaw_rate).as_slice(),
                         hand_left: self.hand_left,
                         active: self.active,
                     });
@@ -1109,6 +1177,38 @@ mod tests {
     }
 
     #[test]
+    fn a_line_right_of_a_car_that_goes_our_way_is_not_the_centre_line() {
+        /// 10 m ahead; the radar adds our own turning to its speed.
+        fn car(y: f64, speed: f64, heading: f64, yaw_rate: f64) -> Option<Car> {
+            Some(Car {
+                id: 7,
+                x: 10.,
+                y,
+                vx: speed - 6. + yaw_rate * y,
+                vy: -yaw_rate * (10. + FRONT_M),
+                heading,
+            })
+        }
+        // 3 m left of the line, at our speed.
+        let (cuts, state) = Turn {
+            car: |yaw_rate| car(4., 6., 0., yaw_rate),
+            ..TURN
+        }
+        .drive();
+        assert!(state.seen.is_empty() && state.line.is_none());
+        assert!(cuts.iter().all(|cut| *cut == 0.));
+        // It comes towards us, stands, or is right of the line.
+        let others: [fn(f64) -> Option<Car>; 3] = [
+            |yaw_rate| car(4., -6., -3.1, yaw_rate),
+            |yaw_rate| car(4., 0., 0., yaw_rate),
+            |yaw_rate| car(-2., 6., 0., yaw_rate),
+        ];
+        for car in others {
+            assert_eq!(Turn { car, ..TURN }.drive().0, TURN.drive().0);
+        }
+    }
+
+    #[test]
     fn the_act_ends_when_the_path_is_clear_of_the_line() {
         let (cuts, state) = Turn { clear: 68, ..TURN }.drive();
         assert!(cuts[67] > 0.01 && TURN.drive().0[79] > 0.01);
@@ -1178,6 +1278,7 @@ mod tests {
                     path: &[[0., 0.], [10., 0.]],
                     edge: &[[0., -3.5], [30., -3.5]],
                     spread: 1.,
+                    cars: &[],
                     hand_left: false,
                     active: true,
                 });
@@ -1196,9 +1297,11 @@ mod tests {
         line.told.search = Duration::from_millis(90);
         line.told.age = 0.1;
         line.told.cut = 0.02;
+        line.told.thrown = 3;
         let report = line.report().unwrap();
         assert!(report.contains("2 searches of 45.0 ms"), "{report}");
         assert!(report.contains("0.10 s, not seen") && report.contains("0.0200 1/m"));
+        assert!(report.contains("3 finds right of a car"), "{report}");
         assert_eq!(report.contains("log only"), !STEER);
         assert_eq!(line.report(), None);
     }

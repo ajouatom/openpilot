@@ -1,6 +1,6 @@
 use crate::Error;
 use openpilot_cereal::{
-    car_capnp::{car_control, car_state},
+    car_capnp::{car_control, car_state, radar_data},
     custom_capnp::{carrot_man, carrot_navi_state},
     log_capnp::{
         device_state, driver_monitoring_state, event, frame_data, init_data, live_calibration_data,
@@ -21,6 +21,8 @@ pub const TOPICS: &[&str] = &[
     "liveDelay",
     "carrotMan",
     "radarState",
+    // The corner radar objects for the centre line at the end of a left turn.
+    "liveTracks",
     "livePose",
     "carrotNavi",
     // xiaogeVision (Carrot recognizer): the stop line for the turn desire.
@@ -46,6 +48,7 @@ pub struct Inputs<'a> {
     pub delay: live_delay_data::Reader<'a>,
     pub navigation: carrot_man::Reader<'a>,
     pub radar: radar_state::Reader<'a>,
+    pub tracks: radar_data::Reader<'a>,
 }
 
 macro_rules! topic {
@@ -69,6 +72,7 @@ impl<'a> Inputs<'a> {
             delay: topic!(state, "liveDelay", LiveDelay),
             navigation: topic!(state, "carrotMan", CarrotMan),
             radar: topic!(state, "radarState", RadarState),
+            tracks: topic!(state, "liveTracks", LiveTracks),
         })
     }
 

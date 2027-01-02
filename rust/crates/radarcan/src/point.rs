@@ -42,4 +42,6 @@ pub struct Point {
     pub j_lead: f32,
     pub radar_source: Source,
     pub track_state: u8,
+    #[serde(serialize_with = "promoted", deserialize_with = "rounded")]
+    pub heading: f32,
 }

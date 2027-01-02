@@ -1,13 +1,16 @@
 use crate::{
     bus::rotation,
     camera::Image,
-    centre_line::{self, CentreLine, Step, View},
+    centre_line::{self, Car, CentreLine, Step, View},
     recovery_task::background_scheduling,
     state::State,
     wire, Error,
 };
 use openpilot_cereal::{
-    car_capnp::car_state,
+    car_capnp::{
+        car_state,
+        radar_data::{self, radar_point::RadarSource},
+    },
     custom_capnp::carrot_man,
     log_capnp::{event, radar_state},
 };
@@ -46,6 +49,8 @@ pub struct Sources<'a> {
     pub navigation: carrot_man::Reader<'a>,
     pub radar: radar_state::Reader<'a>,
     pub radar_fresh: bool,
+    /// None = nothing new since the last frame.
+    pub tracks: Option<radar_data::Reader<'a>>,
     /// NOO aux head: solid or yellow line on the left, right (NooLaneLineGuard).
     pub noo_line_block: [bool; 2],
     pub lateral_active: bool,
@@ -134,6 +139,21 @@ impl Publication {
         let hand_left =
             sources.car.get_steering_pressed() && sources.car.get_steering_torque() > 0.;
         let edges = &output.prediction.edges;
+        let mut cars = Vec::new();
+        if let Some(tracks) = sources.tracks {
+            for point in tracks.get_points()? {
+                if point.get_radar_source() == Ok(RadarSource::Corner235) {
+                    cars.push(Car {
+                        id: point.get_track_id(),
+                        x: point.get_d_rel().into(),
+                        y: point.get_y_rel().into(),
+                        vx: point.get_v_rel().into(),
+                        vy: point.get_yv_rel().into(),
+                        heading: point.get_heading().into(),
+                    });
+                }
+            }
+        }
         let cut = self.centre_line.step(&Step {
             t: output.timing.timestamp_eof as f64 * 1e-9,
             speed: velocity,
@@ -148,6 +168,7 @@ impl Publication {
                 [DISTANCE[i], -f64::from(edges.mean[66 + 2 * i])]
             }),
             spread: edges.std[66].into(),
+            cars: &cars,
             hand_left,
             active: sources.lateral_active && sources.yaw_rate.is_some(),
         });

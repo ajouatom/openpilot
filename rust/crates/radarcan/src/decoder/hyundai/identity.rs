@@ -13,6 +13,7 @@ pub struct Candidate {
     pub velocity: f64,
     pub lateral_velocity: f64,
     pub acceleration: f64,
+    pub heading: f64,
 }
 
 #[derive(Clone, Copy)]

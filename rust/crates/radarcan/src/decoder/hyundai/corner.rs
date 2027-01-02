@@ -84,6 +84,11 @@ impl Hyundai {
                         velocity,
                         lateral_velocity,
                         acceleration,
+                        // Format B has no room for it.
+                        heading: match corner {
+                            Corner::Radar235 => reader.signal(address, "OBJ_HEADING")?,
+                            Corner::Radar180 => 0.,
+                        },
                     });
                 }
             }
@@ -114,6 +119,7 @@ impl Hyundai {
             point.v_lead = (candidate.velocity + base.v_ego) as f32;
             point.a_rel = candidate.acceleration as f32;
             point.yv_rel = candidate.lateral_velocity as f32;
+            point.heading = candidate.heading as f32;
         }
         Ok(())
     }
@@ -141,4 +147,113 @@ fn clear_point(point: &mut Point, ego: f64) {
     point.v_lead = ego as f32;
     point.a_rel = f32::NAN;
     point.yv_rel = 0.;
+    point.heading = 0.;
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        base::Base,
+        databases::Databases,
+        decoder::{
+            hyundai::{Environment, Hyundai},
+            Config,
+        },
+        settings::Settings,
+        Error,
+    };
+    use openpilot_can::{Frame, Packet};
+    use openpilot_cereal::{car_capnp::radar_data::radar_point::RadarSource, log_capnp::event};
+
+    struct Corners;
+    impl Settings for Corners {
+        fn integer(&mut self, key: &'static str) -> Result<i32, Error> {
+            Ok(i32::from(key == "EnableCornerRadar"))
+        }
+    }
+
+    #[test]
+    fn the_heading_of_real_objects_is_published() {
+        let dbc = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../opendbc_repo/opendbc/dbc"
+        );
+        let mut base = Base::new(0., 0.05).unwrap();
+        let mut radar = Hyundai::new(
+            &Config {
+                candidate: "HYUNDAI_IONIQ_5_PE".into(),
+                brand: None,
+                delay: 0.,
+                period: 0.05,
+                unavailable: false,
+                flags: 1 << 13,
+                ext_flags: 1 << 12,
+                safety_count: 1,
+            },
+            &mut base,
+            Some("hyundai_canfd_generated"),
+            &mut Environment {
+                databases: &mut Databases::new(dbc.into()),
+                clock: &mut || 0,
+                emit: &mut |_: &str| (),
+                settings: &mut Corners,
+            },
+        )
+        .unwrap();
+        // From the car: one that turns left with us, one that comes towards us, an empty slot.
+        let frames = [
+            (
+                0x235,
+                0x4971_7028_ffde_227b_8280_098a_3e22_ea6f_u128,
+                0x0915_a3b1_3e38_ab22_u64,
+            ),
+            (
+                0x238,
+                0x7cef_3123_49b2_1380_48c1_3712_39f3_61af,
+                0xfcdc_2206_3839_e726,
+            ),
+            (
+                0x248,
+                0xb73b_a000_0000_0000_80f3_0300_e803_08f4,
+                0xf13f_3a01_1894_3100,
+            ),
+        ]
+        .map(|(address, object, rest)| Frame {
+            address,
+            data: [&object.to_be_bytes()[..], &rest.to_be_bytes(), &[0; 8]].concat(),
+            bus: 1,
+        });
+        // Published on every fifth batch here.
+        let data = (1..=5)
+            .filter_map(|i| {
+                let packet = Packet {
+                    mono_time: i * 10_000_000,
+                    frames: frames.to_vec(),
+                };
+                radar.update(&mut base, &[packet]).unwrap()
+            })
+            .last()
+            .unwrap();
+        let bytes = crate::wire::encode(&data, true, 1).unwrap();
+        let message = capnp::serialize::read_message(&bytes[..], Default::default()).unwrap();
+        let event::LiveTracks(tracks) = message
+            .get_root::<event::Reader<'_>>()
+            .unwrap()
+            .which()
+            .unwrap()
+        else {
+            panic!("liveTracks expected")
+        };
+        let points = tracks.unwrap().get_points().unwrap();
+        let seen: Vec<_> = points
+            .iter()
+            .filter(|point| point.get_radar_source() == Ok(RadarSource::Corner235))
+            .map(|point| [point.get_d_rel(), point.get_y_rel(), point.get_heading()])
+            .collect();
+        let expected = [[6.5, 1.9, 0.41], [16.4, 11.15, -3.02]];
+        assert_eq!(seen.len(), expected.len(), "{seen:?}");
+        for (value, expected) in seen.as_flattened().iter().zip(expected.as_flattened()) {
+            assert!((value - expected).abs() < 1e-4, "{seen:?}");
+        }
+    }
 }
