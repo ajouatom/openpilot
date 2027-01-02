@@ -88,6 +88,22 @@ def test_sender_uses_saved_secrets_and_excludes_hotspot(monkeypatch):
   assert len(profiles) == 1 and profiles[0]['id'] == uid
 
 
+@pytest.mark.skipif(sys.platform == 'win32', reason='needs an executable script')
+@pytest.mark.parametrize('ssid', ['Example’s iPhone', '한글 wifi'])
+def test_sender_keeps_non_ascii_ssid(tmp_path, monkeypatch, ssid):
+  # nmcli prints through GLib, which replaces what the locale cannot encode with '?'.
+  fake = tmp_path/'nmcli'
+  fake.write_text(f"""#!{sys.executable}
+import os, sys
+ssid = {ascii(ssid)}
+utf8 = os.environ.get('LC_ALL', '').upper().endswith('.UTF-8')
+sys.stdout.buffer.write(ssid.encode() if utf8 else ssid.encode('ascii', 'replace'))
+""", encoding='utf-8')
+  fake.chmod(0o755)
+  monkeypatch.setenv('PATH', str(tmp_path), prepend=os.pathsep)
+  assert sender.nm('-g', '802-11-wireless.ssid', 'connection', 'show') == ssid
+
+
 def test_connected_wifi_is_not_interrupted():
   calls = []
   def nm(*args):

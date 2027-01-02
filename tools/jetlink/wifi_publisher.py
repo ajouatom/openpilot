@@ -17,7 +17,7 @@ from openpilot.common.jetson_model import selected_release
 
 def nm(*args):
   result = subprocess.run(['nmcli', '--escape', 'no', *args], capture_output=True,
-                          text=True, timeout=2, env=dict(os.environ, LC_ALL='C'))
+                          text=True, timeout=2, env=dict(os.environ, LC_ALL='C.UTF-8'))
   if result.returncode:
     raise RuntimeError('NetworkManager query unavailable')
   return result.stdout.rstrip('\n')
