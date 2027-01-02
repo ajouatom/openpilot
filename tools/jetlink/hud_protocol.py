@@ -103,6 +103,7 @@ class SnapshotBuilder:
     from openpilot.common.jetson_model import selected_release
     self.host_release = selected_release(release_file)
     self.camera = None
+    self.lane_pair = None
     self.eyes = None
     from hud_nav_map import NavPreviewPublisher
     self.nav_map = NavPreviewPublisher() if nav_map else None
@@ -112,6 +113,7 @@ class SnapshotBuilder:
   def close(self):
     if self.camera is not None:
       self.camera.close()
+    self.lane_pair = None
     self.network.close()
 
   def camera_previews(self):
@@ -175,6 +177,19 @@ class SnapshotBuilder:
               'external_compute_label': device_badge[0] if device_badge and device_badge[1] == 'active' else '',
               'received': self.sm.recv_time, 'mono': self.sm.logMonoTime,
               'valid': self.sm.valid, 'alive': self.sm.alive, 'cameras': self.camera_previews()}
+    # Optional diagnostics are isolated from modeld and lamp control. Never duplicate a JPEG.
+    try:
+      if (record['cameras'].get('road') and Path('/data/carrot-lane-shadow').is_file() and
+          self.params.get_int('ClusterHud') == 1 and self.params.get_bool('IsOnroad')):
+        if self.lane_pair is None:
+          from openpilot.cereal import messaging
+          from lane_snapshot import RoadPair
+          self.lane_pair = RoadPair(messaging)
+        record['lane_shadow'] = self.lane_pair.update(record['cameras']['road'], time.monotonic())
+      else:
+        self.lane_pair = None
+    except Exception:
+      self.lane_pair = None
     from hud_signal import signal_packet
     record['signal_display'] = signal_packet(now)
     from openpilot.common.indicator_display import current
@@ -199,6 +214,10 @@ def encode_snapshot(record):
     # Older HUD bundles know the driver-indicator origin and turning reason.
     record = dict(record, indicator_display=dict(indicator, origin='manual'))
   data = json.dumps(record, separators=(',', ':')).encode()
+  if len(data) > 96 * 1024 and 'lane_shadow' in record:
+    record = dict(record)
+    record.pop('lane_shadow')
+    data = json.dumps(record, separators=(',', ':')).encode()
   if len(data) > 96 * 1024 and 'gpsLocationExternal' in record.get('events', {}):
     # Optional GPS must not evict DM, camera or navigation data. Leave the cache intact.
     record = dict(record, **{key: {k: v for k, v in record[key].items() if k != 'gpsLocationExternal'}
