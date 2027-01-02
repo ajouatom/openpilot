@@ -158,6 +158,17 @@ def renderer_for(base, *, live=False):
             rl.draw_text_ex(face, text, rl.Vector2(x, y), size, spacing, rl_color(color))
             return x + extent.x, y + extent.y * .8
 
+        def _draw_cruise_gap(self, state):
+            if not state.cruise_gap:
+                return
+            engaged = state.cruise_display_state == "engaged"
+            color = WHITE if state.driver_override else ENGAGED if engaged else DIM
+            target = state.longitudinal_desired_distance_m
+            if engaged and target is not None and 0 < target <= 250:
+                self._type(cr.format_radar_distance(target, self.is_metric), 322, 414, 34, color, align=.5, room=111)
+            for i in range(4):
+                self._rounded_rect(266 + i * 29, 436, 24, 14, 5, color if i < state.cruise_gap else (82, 85, 87))
+
         def _draw_speed_block(self, state, *, tpms_offset_x=0.0):
             if not self._usb_drive:
                 return super()._draw_speed_block(state, tpms_offset_x=tpms_offset_x)
@@ -193,10 +204,7 @@ def renderer_for(base, *, live=False):
                 draw(mode, 81, 435, 43, color or WHITE, heavy=True, room=169)
             else:
                 self._draw_text_with_stroke(self._ellipsize_text(mode, 30, 163),81,435,30,state.carrot_cruise_color or WHITE,INK,2)
-            if state.cruise_gap:
-                gap_color = WHITE if state.driver_override else ENGAGED if engaged else DIM
-                for i in range(4):
-                    self._rounded_rect(266 + i * 29, 428, 24, 14, 5, gap_color if i < state.cruise_gap else (82, 85, 87))
+            self._draw_cruise_gap(state)
             self._draw_speed_sign(state)
             if state.turn_guide is not None:
                 self._draw_turn_guide(*state.turn_guide)

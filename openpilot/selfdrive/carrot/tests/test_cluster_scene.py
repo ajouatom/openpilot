@@ -1274,3 +1274,29 @@ def test_usb_turn_guide_fits_between_signal_and_tpms(monkeypatch, turn):
   renderer.is_metric = False
   renderer._draw_turn_guide(turn, 30)
   assert labels[-1][0] == "98 ft"
+
+
+@pytest.mark.parametrize("metric, target, label", [
+  (True, 42.2, "42 m"), (True, 7.45, "7.5 m"), (False, 10, "33 ft"),
+  (True, 0, None), (True, None, None), (True, -1, None), (True, float("nan"), None),
+  (True, float("inf"), None), (True, 251, None),
+])
+def test_usb_gap_uses_planner_target_above_four_bars(metric, target, label):
+  import modern_usb as usb
+
+  renderer = usb.renderer_for(ClusterUiRenderer)()
+  renderer.is_metric = metric
+  labels, bars = [], []
+  renderer._type = lambda text, x, y, *args, **kwargs: labels.append((text, x, y))
+  renderer._rounded_rect = lambda *args: bars.append(args)
+  state = _cluster_state(cruise_display_state="engaged", cruise_gap=3, longitudinal_desired_distance_m=target)
+  renderer._draw_cruise_gap(state)
+  assert labels == ([(label, 322, 414)] if label else [])
+  assert len(bars) == 4 and all(bar[1] == 436 for bar in bars)
+  assert [bar[-1] == usb.ENGAGED for bar in bars] == [True, True, True, False]
+  labels.clear()
+  bars.clear()
+  renderer._draw_cruise_gap(replace(state, cruise_gap=None))
+  assert not labels and not bars
+  renderer._draw_cruise_gap(replace(state, cruise_display_state="off"))
+  assert not labels and len(bars) == 4

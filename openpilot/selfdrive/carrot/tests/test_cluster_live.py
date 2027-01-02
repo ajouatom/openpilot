@@ -510,32 +510,52 @@ def test_usb_camera_pairs_are_not_mixed_between_sources():
   expired, _ = fresh_carrot_navi(nav, 18.)
   assert cluster_live.speed_camera_info(car, None, expired, True) is None
 
-def test_path_slowdown_needs_fresh_active_longitudinal_control_and_the_2_5_second_sample():
+def test_path_slowdown_needs_fresh_active_longitudinal_control_and_the_2_5_second_sample(monkeypatch):
   source = OpenpilotLiveSource.__new__(OpenpilotLiveSource)
+  source._energy_gauge_label = "fuel"
+  source._carrot_navi_media = None
+  source._current_carrot_navi = lambda now: None
+  monkeypatch.setattr(cluster_live, "time", SimpleNamespace(monotonic=lambda: 10.))
+
   class SM(dict):
     pass
 
-  car = SimpleNamespace(vEgo=20.)
-  plan = SimpleNamespace(speeds=[20.] * 16 + [15., 1.])
+  car = SimpleNamespace(vEgo=20., brakeHoldActive=False, softHoldActive=False, carrotCruise=True)
+  plan = SimpleNamespace(desiredDistance=36.5, hasLead=False, speeds=[20.] * 16 + [15., 1.])
   source.sm = sm = SM(carControl=SimpleNamespace(longActive=True), carState=car, longitudinalPlan=plan)
+  sm["deviceState"] = SimpleNamespace(started=True)
+  sm.logMonoTime = {}
   sm.recv_time = dict.fromkeys(sm, 9.95)
   sm.valid = dict.fromkeys(sm, True)
   sm.alive = dict.fromkeys(sm, True)
-  assert source._path_slowdown(car, 10.) == 18.
-  for name in sm:
+  state = replace(standby_state(), longitudinal_desired_distance_m=99.)
+
+  def hud():
+    result = source._with_live_hud_state(state)
+    return result.path_slowdown_kph, result.longitudinal_desired_distance_m
+
+  assert hud() == (18., 36.5)
+  for name in ("carState", "carControl", "longitudinalPlan"):
     for values, bad in ((sm.valid, False), (sm.alive, False), (sm.recv_time, 9.), (sm.recv_time, 11.)):
       old, values[name] = values[name], bad
-      assert source._path_slowdown(car, 10.) is None
+      assert hud() == (None, None)
       values[name] = old
   sm["carControl"].longActive = False
-  assert source._path_slowdown(car, 10.) is None
+  assert hud() == (None, None)
   sm["carControl"].longActive = True
   car.vEgo = 2.5
-  assert source._path_slowdown(car, 10.) is None
+  assert hud() == (None, 36.5)
   car.vEgo = 20.
   for speeds in ([], [1.] * 16, [float("nan")] * 17):
     plan.speeds = speeds
-    assert source._path_slowdown(car, 10.) is None
+    assert hud() == (None, 36.5)
+  car.vEgo, plan.desiredDistance = 0., 6.3
+  assert hud() == (None, 6.3)
+  sm["deviceState"].started = False
+  assert hud() == (None, None)
+  sm["deviceState"].started = True
+  del plan.desiredDistance
+  assert hud() == (None, None)
 
 
 def test_usb_temperature_color_requires_a_current_device_sample():
