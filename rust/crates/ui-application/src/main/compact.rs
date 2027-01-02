@@ -4,7 +4,43 @@ use crate::mici::{
     onroad::debug_plot::DebugPlot,
     settings::layout::Settings,
 };
-use openpilot_ui_framework::{scroller::Scroller, widget::Property};
+use openpilot_ui_framework::{geometry::MouseEvent, scroller::Scroller, widget::Property};
+/// Lifting a finger to the next touch, at most this long for quick taps, in seconds.
+const TAP_GAP: f64 = 0.3;
+/// Quick taps in a row, the first one on the road.
+#[derive(Default)]
+struct Taps {
+    count: u32,
+    press: Option<f32>,
+    released: f64,
+}
+impl Taps {
+    /// True when the event ends one of these taps.
+    fn event(&mut self, event: &MouseEvent, on_road: bool) -> bool {
+        if event.slot != 0 {
+            return false;
+        }
+        if event.pressed {
+            if event.time - self.released > TAP_GAP {
+                self.count = 0;
+            }
+            self.press = (self.count > 0 || on_road).then_some(event.pos.x);
+        }
+        let Some(x) = self.press else {
+            return false;
+        };
+        // The scroller turns the page from the same distance on.
+        if (event.pos.x - x).abs() > 12.0 {
+            *self = Self::default();
+        } else if event.released {
+            self.count += 1;
+            self.press = None;
+            self.released = event.time;
+            return true;
+        }
+        false
+    }
+}
 pub(super) struct Compact {
     pub scroller: Scroller,
     pub settings: WidgetHandle,
@@ -18,6 +54,9 @@ pub(super) struct Compact {
     show_plot_mode: i32,
     pub in_plot_mode: bool,
     scroll_home: Rc<Cell<bool>>,
+    taps: Taps,
+    /// Quick taps go on: they are not for the home page sliding in under them.
+    tapping: Rc<Cell<bool>>,
     timeout: Rc<Cell<bool>>,
 }
 impl Compact {
@@ -36,6 +75,9 @@ impl Compact {
         }));
         let c = context.clone();
         home.on_carrot_web = Some(Callback::new(move |()| c.open(Page::CarrotWeb)));
+        let tapping = Rc::new(Cell::new(false));
+        let quick = tapping.clone();
+        home.state.touch_valid = Some(Box::new(move || !quick.get()));
         let alerts = WidgetHandle::new(OffroadAlerts::new(context.clone(), canvas)?);
         let settings =
             WidgetHandle::new(Settings::new(context.clone(), canvas, resources)?.navigation());
@@ -85,6 +127,8 @@ impl Compact {
             show_plot_mode: 0,
             in_plot_mode: false,
             scroll_home,
+            taps: Taps::default(),
+            tapping,
             timeout,
         })
     }
@@ -220,6 +264,7 @@ impl Compact {
     }
     pub fn paint(
         &mut self,
+        context: &Context,
         state: &WidgetState,
         frame: &Frame<'_>,
         draw: &mut dyn Draw,
@@ -246,10 +291,93 @@ impl Compact {
             self.setup = true;
         }
         self.scroller.state.enabled = state.enabled.get().into();
+        let (mut tapped, mut bookmark) = (false, false);
+        if state.enabled.get() && context.ui.borrow().started {
+            let road = self
+                .scroller
+                .item(2)
+                .ok_or(Error::Contract("root scroller item missing"))?
+                .state()
+                .rect;
+            for event in frame.events {
+                if self.taps.event(event, road.contains(event.pos)) {
+                    tapped = true;
+                    bookmark |= self.taps.count == 3;
+                }
+            }
+        } else {
+            self.taps = Taps::default();
+        }
+        self.tapping.set(self.taps.count > 0);
         let result = self.scroller.render(frame, draw)?;
-        if self.scroll_home.replace(false) {
+        let home = self.scroll_home.replace(false);
+        // The first tap went home at once; the third one brings the road back.
+        if bookmark {
+            context.actions.push(Action::Bookmark);
+        }
+        if tapped && self.taps.count >= 3 {
+            self.scroll(2)?;
+        } else if home || (tapped && self.taps.count == 2) {
             self.scroll(1)?;
         }
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Touches as (press, release, x, x at the release, on the road): taps seen, bookmarks.
+    fn run(touches: &[(f64, f64, f32, f32, bool)]) -> (Vec<u32>, usize) {
+        let (mut taps, mut counts) = (Taps::default(), Vec::new());
+        for &(press, release, x, end, road) in touches {
+            for (time, x, pressed, released) in [
+                (press, x, true, false),
+                (release - 0.01, end, false, false),
+                (release, end, false, true),
+            ] {
+                let mut event = MouseEvent {
+                    pressed,
+                    released,
+                    down: !released,
+                    time,
+                    ..Default::default()
+                };
+                event.pos.x = x;
+                if taps.event(&event, road) {
+                    counts.push(taps.count);
+                }
+            }
+        }
+        let bookmarks = counts.iter().filter(|count| **count == 3).count();
+        (counts, bookmarks)
+    }
+    fn every(gap: f64, count: u32) -> Vec<(f64, f64, f32, f32, bool)> {
+        (0..count)
+            .map(|index| 10. + f64::from(index) * (gap + 0.08))
+            // Only the first one finds the road still in its place.
+            .map(|time| (time, time + 0.08, 200., 205., time == 10.))
+            .collect()
+    }
+    #[test]
+    fn three_quick_taps_from_the_road_are_one_bookmark() {
+        assert_eq!(run(&every(0.12, 3)), (vec![1, 2, 3], 1));
+        assert_eq!(run(&every(0.29, 3)), (vec![1, 2, 3], 1));
+        assert_eq!(run(&every(0.12, 2)), (vec![1, 2], 0));
+        assert_eq!(run(&every(0.12, 7)).1, 1);
+        // Slow taps are single taps, and the later ones are for the home page.
+        assert_eq!(run(&every(0.35, 3)), (vec![1], 0));
+    }
+    #[test]
+    fn a_swipe_or_a_start_elsewhere_is_no_bookmark() {
+        let mut touches = every(0.12, 3);
+        touches[2].3 = 120.;
+        assert_eq!(run(&touches), (vec![1, 2], 0));
+        touches[2].3 = 200.;
+        touches[1].3 = 120.;
+        assert_eq!(run(&touches), (vec![1], 0));
+        let mut touches = every(0.12, 3);
+        touches[0].4 = false;
+        assert_eq!(run(&touches), (vec![], 0));
     }
 }
