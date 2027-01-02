@@ -10,6 +10,7 @@ from cluster_renderer import rl, rl_color
 WHITE = (247, 245, 242)
 GREEN = (82, 242, 154)
 GOLD = (245, 200, 76)
+GAP_TARGET = (255, 229, 92)
 DANGER = (240, 56, 78)
 ENGAGED = (240, 130, 62)
 DIM = (154, 148, 138)
@@ -165,7 +166,7 @@ def renderer_for(base, *, live=False):
             color = WHITE if state.driver_override else ENGAGED if engaged else DIM
             target = state.longitudinal_desired_distance_m
             if engaged and target is not None and 0 < target <= 250:
-                self._type(cr.format_radar_distance(target, self.is_metric), 322, 414, 34, color, align=.5, room=111)
+                self._type(cr.format_radar_distance(target, self.is_metric), 322, 414, 34, GAP_TARGET, align=.5, room=111)
             for i in range(4):
                 self._rounded_rect(266 + i * 29, 436, 24, 14, 5, color if i < state.cruise_gap else (82, 85, 87))
 
