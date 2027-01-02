@@ -256,7 +256,7 @@ impl Widget for Main {
         let result = match &mut self.layout {
             Layout::Big(big) => big.paint(&self.context, &self.state, frame, draw)?,
             Layout::Compact(compact) => {
-                let result = compact.paint(&self.state, frame, draw)?;
+                let result = compact.paint(&self.context, &self.state, frame, draw)?;
                 // Road paints its S3 status before its own full-width alerts.
                 // Keep the existing badge when the home, graph or settings page is visible.
                 // Use the scroller's live position: a fully hidden child may
