@@ -109,26 +109,27 @@ const FRAME_PRIORITY: i32 = 54;
 /// separate thread does it while the frame thread waits, so it gets the same
 /// priority. As a normal-priority thread it was woken up to 20 ms late on a
 /// busy device (drive 2026-11-11: 6 of 20 slow frames).
-pub fn frame_worker() {
-    if let Err(error) = widen_affinity() {
-        eprintln!("jetlink worker affinity: {error}");
-    }
+/// Return whether it is safe to run CPU camera work on this thread.
+pub fn frame_worker() -> bool {
+    let widened = match widen_affinity() {
+        Ok(()) => true,
+        Err(error) => {
+            eprintln!("jetlink worker affinity: {error}");
+            false
+        }
+    };
     // Only the device grants realtime scheduling; elsewhere keep the default.
     if std::path::Path::new("/TICI").is_file() {
         if let Err(error) = scheduler(Some(FRAME_PRIORITY)) {
             eprintln!("jetlink worker priority: {error}");
         }
     }
+    widened
 }
 fn widen_affinity() -> io::Result<()> {
     let inherited = rustix::thread::sched_getaffinity(None)?;
     let mut all = rustix::thread::CpuSet::new();
-    let mut count = 0;
-    for cpu in 0..1024 {
-        if inherited.is_set(cpu) {
-            count += 1;
-        }
-    }
+    let count = inherited.count();
     for entry in std::fs::read_dir("/sys/devices/system/cpu")? {
         let entry = entry?;
         let name = entry.file_name();
@@ -136,16 +137,17 @@ fn widen_affinity() -> io::Result<()> {
         if let Some(cpu) = name
             .strip_prefix("cpu")
             .and_then(|v| v.parse::<usize>().ok())
-            .filter(|cpu| *cpu < 1024)
+            .filter(|cpu| *cpu < rustix::thread::CpuSet::MAX_CPU)
         {
             if count != 1 || !inherited.is_set(cpu) {
                 all.set(cpu);
             }
         }
     }
-    if (0..1024).any(|cpu| all.is_set(cpu)) {
-        rustix::thread::sched_setaffinity(None, &all)?;
+    if all.count() == 0 {
+        return Err(io::Error::other("no other CPU available"));
     }
+    rustix::thread::sched_setaffinity(None, &all)?;
     Ok(())
 }
 #[cfg(test)]

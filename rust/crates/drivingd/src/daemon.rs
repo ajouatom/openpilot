@@ -223,10 +223,15 @@ pub fn run(
         .map_err(|_| Error::Contract("invalid SIMULATION"))?
         != 0;
     let mut navigation_input = openpilot_driving_modeld::navigation::NavigationInput::default();
-    let mut external =
-        openpilot_jetlink::runtime::Runtime::new(Path::new("/dev/shm/carrot-jetlink.sock"))?;
+    let extra_len = extra
+        .as_ref()
+        .and_then(|source| source.client.layout())
+        .map_or(0, |layout| layout.len);
+    let mut external = openpilot_jetlink::runtime::Runtime::with_camera_worker(
+        Path::new("/dev/shm/carrot-jetlink.sock"),
+        worldview_cam::WorldViewCamPrep::new(layout.len, extra_len),
+    )?;
     let mut external_stored = None;
-    let mut native_warp = worldview_cam::NativeWarp::default();
     // Carrot's Springbock with Parallax: local head for phone v3, host head for Jetson v2.
     let mut parallax: Option<Parallax> = None;
     let mut parallax_kind: Option<bool> = None;
@@ -536,7 +541,7 @@ pub fn run(
                 turn,
                 host_parallax_tail,
             },
-            |mode, warped| {
+            |mode, camera| {
                 use openpilot_jetlink::Error as LinkError;
                 let road = &frame.buffer;
                 let wide = &extra_frame.buffer;
@@ -544,40 +549,25 @@ pub fn run(
                 let native_error = |error: Error| LinkError::Native(error.to_string());
                 match mode {
                     WorldViewMode::None | WorldViewMode::UnifiedV1 => {
-                        *warped = runtime
+                        camera.warped = runtime
                             .warp_for_jetlink(road, wide, transforms)
                             .map_err(native_error)?;
                     }
                     WorldViewMode::DualWideV2 => {
                         let n = openpilot_jetlink::contract::WARPED_BYTES;
-                        warped.resize(n + worldview_cam::ROI_BYTES, 0);
-                        let (ls2, roi) = warped.split_at_mut(n);
                         runtime
-                            .warp_for_jetlink_into(road, wide, transforms, ls2)
+                            .warp_for_jetlink_into(road, wide, transforms, &mut camera.warped[..n])
                             .map_err(native_error)?;
                         // A wide-only input has no calibrated road ROI.
-                        worldview_cam::crop_roi_c_tri384(
-                            road.nv12(),
-                            calibrated.filter(|_| !main_wide),
-                            roi,
-                        );
+                        camera.capture(road, None, calibrated.filter(|_| !main_wide));
                     }
-                    WorldViewMode::NativeRgbV3 { height, width } => {
+                    WorldViewMode::NativeRgbV3 { .. } => {
                         if main_wide || extra.is_none() {
                             return Err(LinkError::Contract(
                                 "native RGB requires road and wide cameras",
                             ));
                         }
-                        native_warp
-                            .warp_native_rgb(
-                                road.nv12(),
-                                wide.nv12(),
-                                calibrated,
-                                height,
-                                width,
-                                warped,
-                            )
-                            .map_err(LinkError::Contract)?;
+                        camera.capture(road, Some(wide), calibrated);
                     }
                 }
                 Ok(())

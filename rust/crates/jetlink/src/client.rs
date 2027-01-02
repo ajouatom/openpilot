@@ -1762,7 +1762,7 @@ fn orin_contract_mismatch(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::collections::VecDeque;
     struct WireFixture {
@@ -1963,6 +1963,68 @@ mod tests {
         assert_eq!(flags & 4, 0);
         Ok(())
     }
+    /// A connected v3 peer for Runtime tests. Use the real frame encoder and
+    /// token rejection path without touching a running worldviewd's SHM.
+    pub(crate) fn worldview_peer(
+        session: crate::session_contract::SessionContract,
+        tokens: Option<std::path::PathBuf>,
+    ) -> impl Backend {
+        use crate::{session_contract::SessionContract, worldview_u1 as u1};
+        struct Peer {
+            client: Client<AppWire>,
+            tokens: Option<std::path::PathBuf>,
+        }
+        impl Backend for Peer {
+            fn connect(&mut self) -> Result<Identity, Error> {
+                Ok(Identity::new())
+            }
+            fn session_contract(&self) -> &SessionContract {
+                self.client.session_contract()
+            }
+            fn infer(
+                &mut self,
+                frame: u32,
+                warped: &[u8],
+                packed: &[f32],
+                deadline: Deadline,
+                reset: bool,
+            ) -> Result<Vec<f32>, Error> {
+                let tokens = |now| match &self.tokens {
+                    Some(path) => u1::read_token_snapshot(path, now, u1::SHM_TTL_NS)
+                        .map(|(_, block, _)| block),
+                    None => Some(u1::zero_block()),
+                };
+                let result = self
+                    .client
+                    .infer_with_tokens(frame, warped, packed, deadline, reset, tokens);
+                if result.is_err() {
+                    self.client.close();
+                    assert!(self.client.transport.sent.is_empty());
+                } else {
+                    assert_eq!(warped[contract::WARPED_BYTES], 42);
+                }
+                result
+            }
+            fn dead(&self) -> bool {
+                self.client.dead()
+            }
+            fn close(&mut self) {
+                self.client.close();
+            }
+        }
+        let [start, end] = session.spec.range("hidden_state").unwrap();
+        let values = vec![0.; session.output_count().unwrap() - (end - start)];
+        let mut client = Client::new(AppWire {
+            version: wire::Version::V3,
+            replies: vec![reply(1, 1, 0, &values)].into(),
+            sent: Vec::new(),
+            closed: false,
+        });
+        client.session = Some(session);
+        client.ready = true;
+        Peer { client, tokens }
+    }
+
     #[test]
     fn unified_graphs_send_one_complete_request_only_with_fresh_tokens() -> Result<(), Error> {
         use crate::{session_contract::SessionContract, worldview_u1 as u1};

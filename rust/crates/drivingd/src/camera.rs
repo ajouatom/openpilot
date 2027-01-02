@@ -22,6 +22,21 @@ pub struct Image {
 }
 
 impl Image {
+    #[cfg(test)]
+    pub(crate) fn with_test_pixels(
+        layout: VisionMetadata,
+        pixels: &[u8],
+        test: impl FnOnce(&Self),
+    ) {
+        assert_eq!(layout.len, pixels.len());
+        test(&Self {
+            layout,
+            address: pixels.as_ptr() as usize,
+            bytes: OnceCell::new(),
+            spare: Rc::default(),
+        });
+    }
+
     /// Pixels in place; mapped until the camera generation ends, which ends
     /// this process.
     pub fn address(&self) -> usize {
@@ -36,13 +51,27 @@ impl Image {
         self.layout.len == 0
     }
 
-    pub fn nv12(&self) -> crate::worldview_cam::Nv12<'_> {
-        crate::worldview_cam::Nv12 {
-            pixels: self.bytes(),
-            width: self.layout.width,
-            height: self.layout.height,
-            stride: self.layout.stride,
-            uv_offset: self.layout.uv_offset,
+    /// Copy straight into an owned worker buffer. Calling bytes() here would
+    /// first make another full NV12 copy on the realtime thread.
+    pub(crate) fn snapshot_into(&self, bytes: &mut Vec<u8>) {
+        bytes.resize(self.len(), 0);
+        if let Some(cached) = self.bytes.get() {
+            bytes.copy_from_slice(cached);
+        } else {
+            self.copy_pixels(bytes);
+        }
+    }
+
+    fn copy_pixels(&self, bytes: &mut [u8]) {
+        assert_eq!(bytes.len(), self.layout.len);
+        // SAFETY: the VisionIPC mapping holds layout.len bytes for this
+        // frame's lifetime. The destination is a separate owned allocation.
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                self.address as *const u8,
+                bytes.as_mut_ptr(),
+                bytes.len(),
+            );
         }
     }
 
@@ -60,16 +89,7 @@ impl Image {
                     .take()
                     .unwrap_or_else(|| vec![0; self.layout.len])
             };
-            // SAFETY: the VisionIPC mapping holds `layout.len` pixel bytes at
-            // `address` for the client's lifetime, which outlives this frame.
-            // Like the source API, the producer may recycle the buffer.
-            unsafe {
-                std::ptr::copy_nonoverlapping(
-                    self.address as *const u8,
-                    bytes.as_mut_ptr(),
-                    self.layout.len,
-                );
-            }
+            self.copy_pixels(&mut bytes);
             bytes
         })
     }

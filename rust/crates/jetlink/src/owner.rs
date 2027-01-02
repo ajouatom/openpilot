@@ -204,6 +204,33 @@ impl FrameTimes {
     }
 }
 
+fn shutdown_connection(slot: &Mutex<Option<UnixStream>>) -> Result<(), Error> {
+    let stream = slot
+        .lock()
+        .map_err(|_| Error::Contract("connection mutex poisoned"))?
+        .take();
+    if let Some(stream) = stream {
+        if let Err(error) = stream.shutdown(Shutdown::Both) {
+            if error.kind() != std::io::ErrorKind::NotConnected {
+                return Err(error.into());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The cancellation handle is a second open descriptor. Retire it on every
+/// exit from the connection loop, before backend cleanup or supervisor stop.
+struct ActiveConnection<'a>(&'a Mutex<Option<UnixStream>>);
+
+impl Drop for ActiveConnection<'_> {
+    fn drop(&mut self) {
+        if let Err(error) = shutdown_connection(self.0) {
+            eprintln!("jetlink owner connection shutdown: {error}");
+        }
+    }
+}
+
 pub struct Server {
     stop: Arc<AtomicBool>,
     connection: Arc<Mutex<Option<UnixStream>>>,
@@ -268,18 +295,7 @@ impl Server {
     pub fn stop(&mut self, timeout: Duration) -> Result<(), Error> {
         self.stop_invoked = true;
         self.stop.store(true, Ordering::Release);
-        if let Some(connection) = self
-            .connection
-            .lock()
-            .map_err(|_| Error::Contract("connection mutex poisoned"))?
-            .take()
-        {
-            if let Err(error) = connection.shutdown(Shutdown::Both) {
-                if error.kind() != std::io::ErrorKind::NotConnected {
-                    return Err(error.into());
-                }
-            }
-        }
+        shutdown_connection(&self.connection)?;
         if self.worker.is_none() {
             return Ok(());
         }
@@ -355,6 +371,10 @@ fn serve(
         *connection
             .lock()
             .map_err(|_| Error::Contract("connection mutex poisoned"))? = Some(stream.try_clone()?);
+        let _active = ActiveConnection(connection);
+        if stop.load(Ordering::Acquire) {
+            break;
+        }
         let hello = rpc::recv_packet(&mut stream, Deadline::after(Duration::from_millis(500))?);
         if matches!(hello.as_deref(), Ok(b"H")) {
             backend.session_start()?;
@@ -455,9 +475,6 @@ fn serve(
                 }
             }
         }
-        *connection
-            .lock()
-            .map_err(|_| Error::Contract("connection mutex poisoned"))? = None;
     }
     Ok(())
 }

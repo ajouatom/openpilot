@@ -1,9 +1,133 @@
 //! CPU camera paths for the extended WorldView graphs. Keep the VisionIPC stride
 //! and UV offset separate: both planes can be padded on the device.
+use crate::camera::Image;
+use openpilot_jetlink::{
+    contract::WARPED_BYTES, model_spec::WorldViewMode, runtime::CameraWorker, Error,
+};
+use openpilot_msgq::VisionMetadata;
 use std::thread;
 
 pub const ROI_BYTES: usize = 3 * 384 * 512 + 4;
 type Rgb = [u8; 3];
+
+struct Snapshot {
+    pixels: Vec<u8>,
+    layout: Option<VisionMetadata>,
+}
+
+impl Snapshot {
+    fn new(len: usize) -> Self {
+        // Touch the pages on the RPC worker before the first camera copy.
+        Self {
+            pixels: vec![128; len],
+            layout: None,
+        }
+    }
+
+    fn capture(&mut self, image: &Image) {
+        image.snapshot_into(&mut self.pixels);
+        self.layout = Some(image.layout);
+    }
+
+    fn nv12(&self) -> Result<Nv12<'_>, Error> {
+        let layout = self
+            .layout
+            .ok_or(Error::Contract("missing NV12 snapshot"))?;
+        Ok(Nv12 {
+            pixels: &self.pixels,
+            width: layout.width,
+            height: layout.height,
+            stride: layout.stride,
+            uv_offset: layout.uv_offset,
+        })
+    }
+}
+
+/// Only owned pixels and per-frame metadata cross the thread boundary.
+pub struct CameraFrame {
+    pub warped: Vec<u8>,
+    main: Snapshot,
+    extra: Snapshot,
+    calibrated: Option<[f64; 3]>,
+}
+
+impl AsRef<[u8]> for CameraFrame {
+    fn as_ref(&self) -> &[u8] {
+        &self.warped
+    }
+}
+
+impl CameraFrame {
+    pub fn capture(&mut self, main: &Image, extra: Option<&Image>, calibrated: Option<[f64; 3]>) {
+        self.calibrated = calibrated;
+        self.main.capture(main);
+        if let Some(extra) = extra {
+            self.extra.capture(extra);
+        } else {
+            self.extra.layout = None;
+        }
+    }
+}
+
+pub struct WorldViewCamPrep {
+    main_len: usize,
+    extra_len: usize,
+    native: NativeWarp,
+}
+
+impl WorldViewCamPrep {
+    pub fn new(main_len: usize, extra_len: usize) -> Self {
+        Self {
+            main_len,
+            extra_len,
+            native: NativeWarp::default(),
+        }
+    }
+}
+
+impl CameraWorker for WorldViewCamPrep {
+    type Frame = CameraFrame;
+
+    fn allocate(&self, mode: WorldViewMode, warped_bytes: usize) -> CameraFrame {
+        let (main, extra, warped) = match mode {
+            WorldViewMode::None | WorldViewMode::UnifiedV1 => (0, 0, 0),
+            WorldViewMode::DualWideV2 => (self.main_len, 0, warped_bytes),
+            WorldViewMode::NativeRgbV3 { .. } => (self.main_len, self.extra_len, warped_bytes),
+        };
+        CameraFrame {
+            warped: vec![0; warped],
+            main: Snapshot::new(main),
+            extra: Snapshot::new(extra),
+            calibrated: None,
+        }
+    }
+
+    fn warp(&mut self, mode: WorldViewMode, frame: &mut CameraFrame) -> Result<(), Error> {
+        match mode {
+            WorldViewMode::None | WorldViewMode::UnifiedV1 => {}
+            WorldViewMode::DualWideV2 => {
+                crop_roi_c_tri384(
+                    frame.main.nv12()?,
+                    frame.calibrated,
+                    &mut frame.warped[WARPED_BYTES..],
+                );
+            }
+            WorldViewMode::NativeRgbV3 { height, width } => {
+                self.native
+                    .warp_native_rgb(
+                        frame.main.nv12()?,
+                        frame.extra.nv12()?,
+                        frame.calibrated,
+                        height,
+                        width,
+                        &mut frame.warped,
+                    )
+                    .map_err(Error::Contract)?;
+            }
+        }
+        Ok(())
+    }
+}
 
 #[derive(Clone, Copy)]
 pub struct Nv12<'a> {
@@ -208,6 +332,8 @@ struct Sample {
 
 #[derive(Default)]
 struct CameraWarp {
+    #[cfg(test)]
+    trace: Option<worker_tests::Trace>,
     geometry: Option<Geometry>,
     samples: Vec<Sample>,
     rgb: Vec<Rgb>,
@@ -273,7 +399,11 @@ impl CameraWarp {
     }
 
     fn run(&mut self, frame: Nv12<'_>, g: Geometry, dest: &mut [u8]) {
+        #[cfg(test)]
+        let started = std::time::Instant::now();
         self.project(g);
+        #[cfg(test)]
+        let cpu = rustix::thread::sched_getcpu();
         let [x0, y0, x1, y1] = self.bounds;
         for y in y0..y1 {
             let base = (y + 1) * self.stride + x0 + 1;
@@ -313,6 +443,15 @@ impl CameraWarp {
             red[i] = channel(0);
             green[i] = channel(1);
             blue[i] = channel(2);
+        }
+        #[cfg(test)]
+        {
+            self.trace = Some(worker_tests::Trace {
+                started,
+                cpu,
+                ended: std::time::Instant::now(),
+                mask: rustix::thread::sched_getaffinity(None).unwrap(),
+            });
         }
     }
 }
@@ -359,6 +498,8 @@ impl NativeWarp {
         dest.resize(6 * height * width, 0);
         let (first, second) = dest.split_at_mut(3 * height * width);
         thread::scope(|scope| {
+            // Inherit jetlink-rpc's already widened mask. Widening a second
+            // time here would add the excluded realtime frame core back.
             let worker = thread::Builder::new()
                 .spawn_scoped(scope, || self.wide.run(wide, b, second))
                 .map_err(|_| "native wide warp unavailable")?;
@@ -367,6 +508,9 @@ impl NativeWarp {
         })
     }
 }
+
+#[cfg(test)]
+mod worker_tests;
 
 #[cfg(test)]
 mod tests {

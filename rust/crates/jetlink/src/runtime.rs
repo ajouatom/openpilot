@@ -1,5 +1,5 @@
-//! Single RPC worker at the frame thread's priority; native execution stays on
-//! the frame thread.
+//! Single RPC worker at the frame thread's priority. CPU camera preparation
+//! runs there too, leaving the frame thread free to run the internal model.
 use crate::{
     adapter::Adapter,
     contract,
@@ -19,31 +19,51 @@ use std::{
     time::{Duration, Instant},
 };
 
-struct Model {
+/// Per-session camera buffers travel with the model. The frame thread writes
+/// snapshots and GPU results, the RPC worker completes the wire image in place.
+/// Only the worker owns the processor (including any LUTs and scratch space).
+pub trait CameraWorker: Send + 'static {
+    type Frame: AsRef<[u8]> + Send + 'static;
+    fn allocate(&self, mode: WorldViewMode, warped_bytes: usize) -> Self::Frame;
+    fn warp(&mut self, mode: WorldViewMode, camera: &mut Self::Frame) -> Result<(), Error>;
+}
+
+/// Clients that supply an already warped image via `Runtime::new`.
+impl CameraWorker for () {
+    type Frame = Vec<u8>;
+    fn allocate(&self, _: WorldViewMode, _: usize) -> Self::Frame {
+        Vec::new()
+    }
+    fn warp(&mut self, _: WorldViewMode, _: &mut Self::Frame) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+struct Model<F> {
     client: ProxyClient,
-    // Travels back with each reply so multi-MB RGB frames reuse their storage.
-    warped: Vec<u8>,
+    camera: F,
     adapter: Adapter,
     /// carrot's Springbock NOO v8 only.
     noo: Option<NooV8>,
 }
-enum Work {
+enum Work<F> {
     Connect(PathBuf),
     Infer {
-        model: Box<Model>,
+        model: Box<Model<F>>,
+        mode: WorldViewMode,
         packed: Vec<f32>,
         frame: u32,
         source_sof: u64,
         turn: Turn,
         deadline: Deadline,
         started: Instant,
-        /// When the frame thread handed the warped frame to the worker.
+        /// When the frame thread handed its buffers to the worker.
         prepared: Instant,
     },
 }
-/// Where one peer frame spent its time, in the order it happened: camera warp
-/// and input packing on the frame thread, the wait for the RPC worker, the
-/// request/reply with the daemon (USB and the peer's inference), and parsing.
+/// Warp combines frame-thread preparation and worker-side camera processing.
+/// Handoff counts only the wait for the RPC worker. Roundtrip includes USB
+/// and the peer's inference.
 /// carrot's model.py reports the same split for a slow frame.
 #[derive(Clone, Copy, Debug)]
 struct Stages {
@@ -68,10 +88,10 @@ fn slow_frame_line(frame: u32, stages: &Stages) -> String {
         ms(stages.parse),
     )
 }
-enum Complete {
-    Connected(Box<Model>),
+enum Complete<F> {
+    Connected(Box<Model<F>>),
     Inferred {
-        model: Box<Model>,
+        model: Box<Model<F>>,
         output: Box<DrivingPrediction>,
         /// All of a Parallax graph's outputs, for the frame thread.
         row: Option<Row>,
@@ -185,16 +205,16 @@ impl WorldViewSlices {
     }
 }
 
-pub struct Runtime {
-    work: Option<SyncSender<Work>>,
-    results: Receiver<Result<Complete, Error>>,
+pub struct Runtime<F = Vec<u8>> {
+    work: Option<SyncSender<Work<F>>>,
+    results: Receiver<Result<Complete<F>, Error>>,
     worker: Option<JoinHandle<()>>,
     identity: Option<contract::Identity>,
     selected_sha: String,
     abandoned: bool,
     path: PathBuf,
     transition: Transition,
-    model: Option<Box<Model>>,
+    model: Option<Box<Model<F>>>,
     pending: bool,
     connecting: bool,
     cancel: Option<UnixStream>,
@@ -232,16 +252,26 @@ pub struct Runtime {
     pub detail: String,
 }
 impl Runtime {
-    /// Construct before assigning the realtime frame thread's scheduler/affinity.
     pub fn new(path: &Path) -> Result<Self, Error> {
-        let (work_tx, work_rx) = mpsc::sync_channel::<Work>(1);
+        Self::with_camera_worker(path, ())
+    }
+}
+impl<F> Runtime<F> {
+    pub fn with_camera_worker(
+        path: &Path,
+        mut camera: impl CameraWorker<Frame = F>,
+    ) -> Result<Self, Error>
+    where
+        F: Send + 'static,
+    {
+        let (work_tx, work_rx) = mpsc::sync_channel::<Work<F>>(1);
         let (result_tx, results) = mpsc::sync_channel(1);
         let worker = thread::Builder::new()
             .name("jetlink-rpc".into())
             .spawn(move || {
-                crate::platform::frame_worker();
+                let off_core = crate::platform::frame_worker();
                 while let Ok(work) = work_rx.recv() {
-                    let result = execute(work);
+                    let result = execute(work, &mut camera, off_core);
                     if result_tx.send(result).is_err() {
                         break;
                     }
@@ -298,7 +328,7 @@ impl Runtime {
             detail: String::new(),
         })
     }
-    fn send(&self, work: Work) -> Result<(), Error> {
+    fn send(&self, work: Work<F>) -> Result<(), Error> {
         self.work
             .as_ref()
             .ok_or(Error::Closed)?
@@ -336,7 +366,7 @@ impl Runtime {
         self.retry_at = Instant::now() + Duration::from_secs(5);
         // A cancelled worker is drained before any new work is submitted.
     }
-    fn collect(&mut self, result: Result<Complete, Error>) -> Option<DrivingPrediction> {
+    fn collect(&mut self, result: Result<Complete<F>, Error>) -> Option<DrivingPrediction> {
         let was_connecting = self.connecting;
         self.pending = false;
         self.connecting = false;
@@ -489,8 +519,10 @@ impl Runtime {
     pub fn begin(
         &mut self,
         input: FrameInput,
-        warp: impl FnOnce(WorldViewMode, &mut Vec<u8>) -> Result<(), Error>,
-    ) {
+        prepare: impl FnOnce(WorldViewMode, &mut F) -> Result<(), Error>,
+    ) where
+        F: AsRef<[u8]>,
+    {
         let FrameInput {
             controls,
             frame,
@@ -568,11 +600,15 @@ impl Runtime {
         // took longer than a frame period, and the published path shook.
         let _ = prepare_only;
         // collect() above may have just installed a different session.
-        let prepared = warp(self.worldview_mode(), &mut model.warped).and_then(|()| {
+        let mode = self.worldview_mode();
+        let prepared = prepare(mode, &mut model.camera).and_then(|()| {
+            // Packing only checks the negotiated byte count. The worker fills
+            // in any deferred pixels before ProxyClient can read them.
+            let warped = model.camera.as_ref();
             let packed = if let Some(mode) = model.client.session.host_parallax {
                 let tail = host_parallax_tail.unwrap_or_else(|| vec![0.0; mode.wire_floats()]);
                 model.adapter.prepare_host_parallax(
-                    &model.warped,
+                    warped,
                     desire,
                     traffic,
                     action,
@@ -581,7 +617,7 @@ impl Runtime {
                 )?
             } else {
                 model.adapter.prepare_session(
-                    &model.warped,
+                    warped,
                     desire,
                     traffic,
                     action,
@@ -595,6 +631,7 @@ impl Runtime {
             Ok(packed) => {
                 match self.send(Work::Infer {
                     model,
+                    mode,
                     packed,
                     frame,
                     source_sof,
@@ -685,25 +722,42 @@ impl Runtime {
         self.lost(reason);
     }
 }
-fn execute(work: Work) -> Result<Complete, Error> {
+fn execute<C: CameraWorker>(
+    work: Work<C::Frame>,
+    camera: &mut C,
+    off_core: bool,
+) -> Result<Complete<C::Frame>, Error> {
     match work {
         Work::Connect(path) => {
             let client = ProxyClient::connect(&path)?;
+            let mode = client.session.spec.worldview_mode();
+            // If Linux refused the affinity change, keep serving the existing
+            // GPU-only graphs, but never run an extended warp on the pinned CPU.
+            if !off_core
+                && matches!(
+                    mode,
+                    WorldViewMode::DualWideV2 | WorldViewMode::NativeRgbV3 { .. }
+                )
+            {
+                return Err(Error::Contract("off-core camera worker unavailable"));
+            }
             let adapter = Adapter::for_session(&client.session)?;
             let noo = if client.session.host_parallax.is_some() {
                 None
             } else {
                 NooV8::for_spec(&client.session.spec)?
             };
+            let buffers = camera.allocate(mode, client.session.warped_bytes());
             Ok(Complete::Connected(Box::new(Model {
                 client,
-                warped: Vec::new(),
+                camera: buffers,
                 adapter,
                 noo,
             })))
         }
         Work::Infer {
             mut model,
+            mode,
             packed,
             frame,
             source_sof,
@@ -713,10 +767,13 @@ fn execute(work: Work) -> Result<Complete, Error> {
             prepared,
         } => {
             let picked_up = Instant::now();
+            camera.warp(mode, &mut model.camera)?;
+            let warped = Instant::now();
+            let worker_warp = warped.duration_since(picked_up);
             model.client.set_source_sof(source_sof);
             let mut values = model.client.infer(
                 frame,
-                &model.warped,
+                model.camera.as_ref(),
                 &packed,
                 deadline,
                 model.adapter.reset_next(),
@@ -742,16 +799,16 @@ fn execute(work: Work) -> Result<Complete, Error> {
                 row,
                 frame,
                 stages: Stages {
-                    warp: prepared.saturating_duration_since(started),
+                    warp: prepared.saturating_duration_since(started) + worker_warp,
                     handoff: picked_up.saturating_duration_since(prepared),
-                    roundtrip: replied.saturating_duration_since(picked_up),
+                    roundtrip: replied.saturating_duration_since(warped),
                     parse: replied.elapsed(),
                 },
             })
         }
     }
 }
-impl Drop for Runtime {
+impl<F> Drop for Runtime<F> {
     fn drop(&mut self) {
         self.cancel();
         self.work.take();
@@ -784,6 +841,124 @@ impl Drop for Runtime {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        client::tests::worldview_peer, owner::Server, session_contract::SessionContract,
+        wire::Version, worldview_contract_tests::SPECS,
+    };
+
+    fn connected<C: CameraWorker>(
+        path: &Path,
+        camera: C,
+        tokens: Option<PathBuf>,
+    ) -> (Server, Runtime<C::Frame>) {
+        let spec = serde_json::from_slice(SPECS[1].0).unwrap();
+        let session = SessionContract::parse(spec, Version::V3).unwrap();
+        let server = Server::spawn(worldview_peer(session, tokens), path).unwrap();
+        let until = Instant::now() + Duration::from_secs(2);
+        while !server.ready.load(std::sync::atomic::Ordering::Acquire) {
+            assert!(Instant::now() < until, "{}", server.error.lock().unwrap());
+            thread::sleep(Duration::from_millis(1));
+        }
+        let mut runtime = Runtime::with_camera_worker(path, camera).unwrap();
+        runtime.begin(input(), |_, _| unreachable!());
+        let connected = runtime
+            .results
+            .recv_timeout(Duration::from_secs(1))
+            .unwrap();
+        runtime.collect(connected);
+        assert!(runtime.model.is_some(), "{}", runtime.detail);
+        for _ in 0..3 {
+            runtime.count_native_output();
+        }
+        (server, runtime)
+    }
+
+    fn input() -> FrameInput {
+        FrameInput {
+            controls: ControlState {
+                join_allowed: true,
+                warm_join: false,
+            },
+            frame: 1,
+            source_sof: 0,
+            prepare_only: false,
+            camera_ready: true,
+            desire: [0.; 8],
+            traffic: [1., 0.],
+            action: [0.; 2],
+            navigation: [0.; crate::model_spec::NAVIGATION_FLOATS],
+            turn: Turn::default(),
+            host_parallax_tail: None,
+        }
+    }
+
+    #[test]
+    fn missing_tokens_close_active_proxy_before_owner_stop() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("owner.sock");
+        let (mut server, mut runtime) = connected(&path, (), Some(dir.path().join("missing.wvu1")));
+        // Start on an active frame, as after a successful shadow streak.
+        runtime.probe_passed = true;
+        let mut pixels = vec![0; SPECS[1].2];
+        let start = Instant::now();
+        runtime.begin(input(), |_, warped| {
+            std::mem::swap(warped, &mut pixels);
+            Ok(())
+        });
+        assert!(runtime.awaiting_frame());
+        assert!(runtime.finish(None).is_none());
+        let elapsed = start.elapsed();
+        assert_eq!(runtime.detail, Error::Closed.to_string());
+        assert_eq!(runtime.status.decision.source, Source::Native);
+        assert_eq!(runtime.status.decision.phase, Phase::Lost);
+        assert!(dir.path().join("carrot-jetlink-fault").is_file());
+        eprintln!("missing WVU1 to native fallback: {elapsed:?}");
+        assert!(elapsed < Duration::from_millis(20));
+        server.stop(Duration::from_secs(1)).unwrap();
+        assert!(server
+            .error
+            .lock()
+            .unwrap()
+            .contains("tokens missing or stale"));
+    }
+
+    #[test]
+    fn speed_gate_counts_camera_work_on_the_rpc_thread() {
+        struct SlowCamera;
+        impl CameraWorker for SlowCamera {
+            type Frame = Vec<u8>;
+            fn allocate(&self, _: WorldViewMode, len: usize) -> Vec<u8> {
+                vec![0; len]
+            }
+            fn warp(&mut self, mode: WorldViewMode, pixels: &mut Vec<u8>) -> Result<(), Error> {
+                assert_eq!(mode, WorldViewMode::DualWideV2);
+                assert_eq!(thread::current().name(), Some("jetlink-rpc"));
+                thread::sleep(Duration::from_millis(55));
+                pixels[contract::WARPED_BYTES] = 42;
+                Ok(())
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, mut runtime) = connected(&dir.path().join("owner.sock"), SlowCamera, None);
+        for _ in 1..SpeedGate::JOIN_FRAMES {
+            runtime.speed.record(SpeedGate::JOIN_MEAN_MS);
+        }
+        runtime.begin(input(), |_, _| Ok(()));
+        assert!(!runtime.awaiting_frame());
+        let result = runtime
+            .results
+            .recv_timeout(Duration::from_secs(1))
+            .unwrap();
+        assert!(runtime.collect(result).is_some(), "{}", runtime.detail);
+        let [warp, handoff, rpc, parse] = runtime.frame_stages_ms().unwrap();
+        let total = runtime.status.execution_ms;
+        eprintln!("worker warp {warp:.3} ms, RPC {rpc:.3} ms, total {total:.3} ms");
+        assert!(warp >= 55. && handoff + rpc + parse < SpeedGate::JOIN_MEAN_MS);
+        assert!((total - (warp + handoff + rpc + parse)).abs() < 1e-6);
+        assert!(runtime.speed.mean(SpeedGate::JOIN_FRAMES).unwrap() > SpeedGate::JOIN_MEAN_MS);
+        assert!(!runtime.speed.may_join() && !runtime.probe_passed);
+    }
+
     #[test]
     fn speed_gate_keeps_a_fast_peer_and_benches_a_slow_one() {
         let mut gate = SpeedGate::default();
