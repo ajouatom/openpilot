@@ -4,7 +4,7 @@ from types import SimpleNamespace as NS
 import pytest
 
 from openpilot.cereal import car, log
-from openpilot.selfdrive.car.parallax_auto import CROSSING, CURVE, OFF, READY, SECTION, STOPPED_LEAD, ParallaxAuto
+from openpilot.selfdrive.car.parallax_auto import CROSSING, CURVE, OFF, READY, SECTION, SECTION_LONG, STOPPED_LEAD, ParallaxAuto
 from openpilot.selfdrive.controls.lib.carrot_cruise import candidate, longitudinal_targets, uses_steering
 from openpilot.selfdrive.modeld.parallax import policy
 
@@ -193,8 +193,10 @@ def test_signal_stop_then_green_and_no_false_entry():
     assert not any([sm.step() for _ in range(8)])
   plan.trafficState, plan.xState = 1, 3
   sm.enter()
+  assert sm.step() == SECTION_LONG
+  assert not uses_steering(NS(parallaxMode=3, parallaxSection=SECTION_LONG))
   plan.xState = 5
-  assert sm.step() == 1
+  assert sm.step() == SECTION_LONG
   plan.trafficState = 2
   assert not sm.step()
 
@@ -432,3 +434,16 @@ def test_selected_axes_and_late_replies(monkeypatch, section):
     sm['longitudinalPlan'].aTarget = 0.
   cs.parallaxAutoState = SECTION if section != SECTION else CURVE
   assert candidate(sm, cs, True, sm.now, params) is None
+
+
+def test_turn_has_priority_over_signal_and_loses_steering_on_signal_only():
+  sm = Scene()
+  p = sm['longitudinalPlan']
+  p.trafficState, p.xState = 1, 3
+  sm.enter()
+  assert sm.step() == SECTION_LONG
+  sm['carrotMan'].xDistToTurn = 50
+  assert sm.step() == SECTION
+  assert sm.step(stale='carrotMan') == SECTION_LONG
+  sm['carState'].brakePressed = True
+  assert not sm.step()

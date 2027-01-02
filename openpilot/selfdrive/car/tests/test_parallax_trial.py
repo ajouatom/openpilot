@@ -193,8 +193,10 @@ def test_signal_stop_then_green_and_no_false_entry():
     assert not any([sm.step() for _ in range(8)])
   plan.trafficState, plan.xState = 1, 3
   sm.enter()
+  assert sm.step() == SECTION_LONG
+  assert not uses_steering(NS(parallaxMode=3, parallaxSection=SECTION_LONG))
   plan.xState = 5
-  assert sm.step() == 1
+  assert sm.step() == SECTION_LONG
   plan.trafficState = 2
   assert not sm.step()
 
@@ -824,3 +826,63 @@ def test_frozen_tbt_has_an_approach_deadline():
   for _ in range(162):
     sm.step()
   assert not sm.auto.active
+
+
+def test_turn_has_priority_over_signal_and_loses_steering_on_signal_only():
+  sm = Scene()
+  p = sm['longitudinalPlan']
+  p.trafficState, p.xState = 1, 3
+  sm.enter()
+  assert sm.step() == SECTION_LONG
+  sm['carrotMan'].xDistToTurn = 50
+  assert sm.step() == SECTION
+  assert sm.step(stale='carrotMan') == SECTION_LONG
+  sm['carState'].brakePressed = True
+  assert not sm.step()
+
+
+def test_manual_section_not_reclassified_by_signal():
+  sm = Scene()
+  sm.auto.steering_mode = 2
+  sm['longitudinalPlan'].trafficState, sm['longitudinalPlan'].xState = 1, 3
+  sm.enter()
+  sm.auto.manual = True
+  assert sm.step() == SECTION
+  sm.auto.manual = False
+  assert sm.step() == SECTION_LONG
+
+
+@pytest.mark.parametrize('mode', [0, 1, 2])
+def test_signal_only_rejects_late_turn_and_preserves_braking(monkeypatch, mode):
+  from openpilot.selfdrive.controls.lib.parallax_steering import ParallaxSteering
+  sm = Scene()
+  sm.auto = ParallaxAuto(mode)
+  sm.auto.toggle_pause()
+  plan, cs, model = sm['longitudinalPlan'], sm['carState'], sm['modelV2']
+  plan.trafficState, plan.xState = 1, 3
+  sm.enter()
+  cs.parallaxAutoState = sm.auto.state(cs, sm, sm.now, True)
+  assert cs.parallaxAutoState == SECTION_LONG
+  model.timestampEof = int((sm.now - .05) * 1e9)
+  meta = NS(frame_id=42, timestamp_eof=model.timestampEof, timestamp_sof=model.timestampEof)
+  params = NS(get_int=lambda _: 3)
+  monkeypatch.setattr(policy, 'time', NS(monotonic=lambda: sm.now))
+  assert policy.request(3, sm, meta, meta, True, sm.now)[0] == 1
+  for reply in [(2, -.6, .001, 1), (1, -.6, .001, 1)]:
+    policy.publish({'_parallax': reply}, model.action, 3, sm, meta, meta, True, sm.now)
+    assert candidate(sm, cs, True, sm.now, params) is None
+  policy.publish({'_parallax': (1, -.6, 0., 1)}, model.action, 3, sm, meta, meta, True, sm.now)
+  action = candidate(sm, cs, True, sm.now, params)
+  assert action is not None and action.parallaxShouldStop
+  selector = ParallaxSteering()
+  selector.active = True
+  assert not selector.select(sm.now, cs, model.meta, action, True)
+  assert not selector.active
+  assert longitudinal_targets(action, 15., -1., 14., False) == (-1., 14., True)
+  assert longitudinal_targets(action, 15., 0., 15., False)[0] == pytest.approx(-.6)
+  for key in ('gasPressed', 'brakePressed', 'steeringPressed'):
+    setattr(cs, key, True)
+    assert candidate(sm, cs, True, sm.now, params) is None
+    setattr(cs, key, False)
+  cs.parallaxAutoState = SECTION
+  assert candidate(sm, cs, True, sm.now, params) is None

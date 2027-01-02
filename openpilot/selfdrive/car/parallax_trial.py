@@ -498,4 +498,8 @@ class ParallaxAuto:
       self.since = now
     # Debounce entry, but never extend a stale or canceled request.
     self.active = self.active or now - self.since >= .2
-    return SECTION if self.active else 0
+    # A signal-only stop has no lateral guidance. Preserve the distinct echo
+    # so that a late turn response cannot supply steering during this request.
+    if not self.active:
+      return 0
+    return SECTION_LONG if source == 'signal' else SECTION
