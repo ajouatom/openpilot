@@ -1,0 +1,7 @@
+{
+  "sha256": "68e10d328fecc9705e8d4864913ceaf3d8b4183f49e6eca54d3fc052e3dd201c",
+  "nbytes": 778526903,
+  "input_shapes": {"new_img": [2, 6, 128, 256], "desire": [8], "traffic_convention": [1, 2], "action_t": [1, 2], "state_img_q": [2, 5, 6, 128, 256], "state_desire_q": [132, 1, 8], "state_wv_vis_q": [32, 1, 512], "wv_lane": [1, 96, 56], "wv_agent": [1, 32, 52], "wv_element": [1, 16, 14], "wv_route": [1, 16, 12], "wv_ego": [1, 1, 68], "wv_mask": [1, 161]},
+  "output_shapes": {"outputs": [1, 20257], "next_state_img_q": [2, 5, 6, 128, 256], "next_state_desire_q": [132, 1, 8], "next_state_wv_vis_q": [32, 1, 512]},
+  "output_slices": {"lane_lines": [0, 528], "lane_lines_prob": [528, 536], "road_edges": [536, 800], "meta": [800, 855], "desire_pred": [855, 887], "pose": [887, 899], "wide_from_device_euler": [899, 905], "road_transform": [905, 917], "plan": [917, 1907], "lead": [1907, 2051], "lead_prob": [2051, 2054], "desire_state": [2054, 2062], "action": [2062, 2066], "hidden_state": [2066, 18450], "pad": [18450, 18452], "noo_aux": [18452, 18469], "wv_traj": [18469, 19621], "wv_mode_logits": [19621, 19645], "wv_costs": [19645, 19837], "wv_intent": [19837, 19843], "wv_stop_reason": [19843, 19849], "wv_ctrl": [19849, 20257]}
+}

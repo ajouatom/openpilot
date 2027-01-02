@@ -7,7 +7,7 @@ use std::{
     path::Path,
     time::Duration,
 };
-pub const MAX_PACKET: usize = 1 << 20;
+pub const MAX_PACKET: usize = 8 << 20;
 pub const REQUEST_BYTES: usize = 29;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Hello {
@@ -154,6 +154,7 @@ impl ProxyClient {
             if hello.shared_input && SHARED_INPUT.load(std::sync::atomic::Ordering::Relaxed) {
                 match crate::shared_input::Writer::request(
                     &mut stream,
+                    session.warped_bytes(),
                     session.packed_count(),
                     deadline,
                 ) {

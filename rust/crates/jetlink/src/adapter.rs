@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 pub struct Adapter {
     previous_desire: [f32; 8],
+    warped_bytes: usize,
     reset_next: bool,
     slices: BTreeMap<String, [usize; 2]>,
     output_count: usize,
@@ -43,13 +44,15 @@ impl Adapter {
         if let Some(section) = slices.get_mut("action") {
             section[1] = section[0] + 2;
         }
+        let state_loop = spec.uses_state_loop();
         Ok(Self {
-            hidden: if spec.stateful() {
+            warped_bytes: spec.warped_bytes(),
+            hidden: if state_loop {
                 None
             } else {
                 Some(spec.range("hidden_state")?)
             },
-            previous_features: if spec.stateful() {
+            previous_features: if state_loop {
                 Vec::new()
             } else {
                 vec![0.; spec.range("hidden_state")?[1] - spec.range("hidden_state")?[0]]
@@ -83,7 +86,7 @@ impl Adapter {
             self.reset();
             return Ok(None);
         }
-        if warped.len() != contract::WARPED_BYTES {
+        if warped.len() != self.warped_bytes {
             return Err(Error::Contract("warped camera shape"));
         }
         desire[0] = 0.0;
@@ -100,7 +103,9 @@ impl Adapter {
         }
         packed[8..10].copy_from_slice(&traffic);
         packed[10..12].copy_from_slice(&action);
-        contract::check_input(warped, &packed)?;
+        if !packed.iter().all(|v| v.is_finite()) {
+            return Err(Error::Contract("input shape/finite"));
+        }
         // Only accepted inputs consume a rising desire pulse.
         self.previous_desire = desire;
         Ok(Some(packed))

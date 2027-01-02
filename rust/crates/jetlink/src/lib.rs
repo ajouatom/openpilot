@@ -32,6 +32,8 @@ pub mod transition;
 pub mod wifi;
 pub mod wire;
 pub mod worldview;
+#[cfg(test)]
+mod worldview_contract_tests;
 pub mod worldview_u1;
 
 use std::time::Duration;

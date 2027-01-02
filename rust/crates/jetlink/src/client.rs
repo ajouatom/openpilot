@@ -108,7 +108,7 @@ impl<T: Transport> Client<T> {
         let contract = self.session_contract();
         // Parallax reads the camera features in it.
         (contract.version == wire::Version::V3
-            && contract.spec.stateful()
+            && contract.spec.uses_state_loop()
             && !contract.spec.parallax())
         .then(|| contract.spec.range("hidden_state").ok())
         .flatten()
@@ -1193,9 +1193,9 @@ impl<T: Transport> Client<T> {
         let is_worldview_unified = session.spec.worldview();
         let ready_sha = session.spec.sha256.clone();
         let packed = session.resting_packed()?;
+        let warped = vec![0u8; session.warped_bytes()];
         self.session = Some(session);
         self.ready = true;
-        let warped = vec![0; contract::WARPED_BYTES];
         self.report("loading", "warmup", None, Some(&state));
         if let Some(mode) = host_parallax {
             let predictions = self.warm_parallax(mode)?;
@@ -1331,7 +1331,7 @@ impl<T: Transport> Client<T> {
     /// Upstream `noo_v8.py::warm_parallax`: exercise V4.2.25 before serving IPC
     /// with 36 contiguous synthetic frames and confirm the reset frame clears it.
     fn warm_parallax(&mut self, mode: crate::parallax_wire::Mode) -> Result<u32, Error> {
-        let warped = vec![0u8; contract::WARPED_BYTES];
+        let warped = vec![0u8; self.session_contract().warped_bytes()];
         let mut packed = vec![0.0f32; mode.ipc_packed_floats()];
         let strips = vec![0u8; crate::parallax_wire::SIDE_BYTES];
         packed[8] = 1.0;
@@ -1393,6 +1393,25 @@ impl<T: Transport> Client<T> {
         packed: &[f32],
         deadline: Deadline,
         reset: bool,
+    ) -> Result<Vec<f32>, Error> {
+        self.infer_with_tokens(
+            frame,
+            warped,
+            packed,
+            deadline,
+            reset,
+            crate::worldview_u1::latest_wvu1,
+        )
+    }
+
+    fn infer_with_tokens(
+        &mut self,
+        frame: u32,
+        warped: &[u8],
+        packed: &[f32],
+        deadline: Deadline,
+        reset: bool,
+        tokens: impl FnOnce(u64) -> Option<[u8; crate::worldview_u1::BLOCK_BYTES]>,
     ) -> Result<Vec<f32>, Error> {
         if !self.ready || self.dead {
             return Err(Error::Closed);
@@ -1484,7 +1503,7 @@ impl<T: Transport> Client<T> {
                 // Fail closed when worldviewd SHM is absent or stale: sending a
                 // zeroed WVU1 block feeds wv_ego=0 m/s and collapses model plans.
                 Some(
-                    crate::worldview_u1::latest_wvu1(crate::now_ns())
+                    tokens(crate::now_ns())
                         .ok_or(Error::Contract("worldviewd tokens missing or stale"))?,
                 )
             } else {
@@ -1944,6 +1963,57 @@ mod tests {
         assert_eq!(flags & 4, 0);
         Ok(())
     }
+    #[test]
+    fn unified_graphs_send_one_complete_request_only_with_fresh_tokens() -> Result<(), Error> {
+        use crate::{session_contract::SessionContract, worldview_u1 as u1};
+        let block =
+            u1::pack_block(&[u1::HALF_ONE; u1::TOKEN_FLOATS], &[true; u1::MASK_COUNT]).unwrap();
+        for (spec, _, size) in crate::worldview_contract_tests::SPECS {
+            let session = SessionContract::parse(serde_json::from_slice(spec)?, wire::Version::V3)?;
+            let [start, end] = session.spec.range("hidden_state")?;
+            let mut values = vec![0.; session.output_count()? - (end - start)];
+            *values.last_mut().unwrap() = 3.25;
+            let mut client = Client::new(AppWire {
+                version: wire::Version::V3,
+                replies: vec![reply(1, 42, 0, &values)].into(),
+                sent: Vec::new(),
+                closed: false,
+            });
+            client.session = Some(session);
+            client.ready = true;
+            let mut camera = vec![0x7b; size];
+            if size == 983_044 {
+                camera[393_216..983_040].fill(0x69);
+                camera[983_040..].copy_from_slice(&[1, 0, 0, 0]);
+            }
+            let packed = [0.25; 12];
+            let deadline = Deadline::after(Duration::from_secs(2))?;
+            assert!(matches!(
+                client.infer_with_tokens(42, &camera, &packed, deadline, true, |_| None),
+                Err(Error::Contract("worldviewd tokens missing or stale"))
+            ));
+            assert!(client.transport.sent.is_empty());
+            let result =
+                client.infer_with_tokens(42, &camera, &packed, deadline, true, |_| Some(block))?;
+            assert_eq!(result[20_256], 3.25);
+            assert_eq!(client.transport.sent.len(), 1);
+            let sent = &client.transport.sent[0];
+            let header = Header::decode_version(
+                sent[..wire::HEADER_SIZE].try_into().unwrap(),
+                wire::Version::V3,
+            )?;
+            assert_eq!(header.kind, 8);
+            assert_eq!(header.length as usize, 8 + size + 48 + 15_386);
+            let body = &sent[wire::HEADER_SIZE..][..header.length as usize];
+            assert_eq!(wire::word(body, 0), 42);
+            assert_eq!(wire::word(body, 4), 1);
+            assert_eq!(&body[8..8 + size], camera);
+            assert_eq!(rpc::decode_floats(&body[8 + size..8 + size + 48])?, packed);
+            assert_eq!(&body[8 + size + 48..], block);
+        }
+        Ok(())
+    }
+
     fn json_reply(kind: u16, sequence: u32, value: Value) -> Message {
         let payload = serde_json::to_vec(&value).unwrap();
         Message {

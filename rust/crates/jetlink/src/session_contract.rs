@@ -9,6 +9,7 @@ pub struct SessionContract {
     pub host_parallax: Option<crate::parallax_wire::Mode>,
     raw: Value,
     packed: usize,
+    warped: usize,
 }
 impl SessionContract {
     pub fn native_default() -> &'static Self {
@@ -43,6 +44,7 @@ impl SessionContract {
             spec.packed_count(version)?
         };
         Ok(Self {
+            warped: spec.warped_bytes(),
             spec,
             version,
             host_parallax,
@@ -52,6 +54,9 @@ impl SessionContract {
     }
     pub fn raw(&self) -> &Value {
         &self.raw
+    }
+    pub fn warped_bytes(&self) -> usize {
+        self.warped
     }
     pub fn packed_count(&self) -> usize {
         self.packed
@@ -72,7 +77,7 @@ impl SessionContract {
         Ok(packed)
     }
     pub fn check_input(&self, warped: &[u8], packed: &[f32]) -> Result<(), Error> {
-        if warped.len() != contract::WARPED_BYTES
+        if warped.len() != self.warped_bytes()
             || packed.len() != self.packed
             || !packed.iter().all(|v| v.is_finite())
         {

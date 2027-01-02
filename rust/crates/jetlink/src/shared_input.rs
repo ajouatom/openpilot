@@ -6,7 +6,7 @@
 //! it and sends a small token instead of the frame. One matching reply ends
 //! the frame. Any failure retires the whole connection: a late reader still
 //! sees the old mapping, and no slot is ever reused by another connection.
-use crate::{contract, rpc, Deadline, Error};
+use crate::{rpc, Deadline, Error};
 use rustix::{
     fd::{AsFd, OwnedFd},
     fs::{MemfdFlags, SealFlags},
@@ -28,7 +28,7 @@ pub const SETUP: &[u8] = b"JETLINK_RAM_INPUT_V1";
 pub const TOKEN_KIND: u8 = b'T';
 /// `T` + the 29-byte frame header + nonce, sequence, ready time, source SOF.
 pub const TOKEN_BYTES: usize = 1 + rpc::REQUEST_BYTES + 16 + 8 + 8 + 8;
-const MAX_BYTES: usize = 1 << 20;
+const MAX_BYTES: usize = 8 << 20;
 /// carrot rejects a token older than this.
 const MAX_AGE_NS: u64 = 150_000_000;
 
@@ -36,9 +36,12 @@ fn seals() -> SealFlags {
     SealFlags::GROW | SealFlags::SHRINK | SealFlags::SEAL
 }
 
-pub fn size_for(packed_count: usize) -> Result<usize, Error> {
-    let size = contract::WARPED_BYTES + packed_count * 4;
-    if size == 0 || size > MAX_BYTES || !contract::WARPED_BYTES.is_multiple_of(4) {
+pub fn size_for(warped_bytes: usize, packed_count: usize) -> Result<usize, Error> {
+    let size = packed_count
+        .checked_mul(4)
+        .and_then(|bytes| warped_bytes.checked_add(bytes))
+        .ok_or(Error::Contract("shared input overflow"))?;
+    if warped_bytes == 0 || size > MAX_BYTES || !warped_bytes.is_multiple_of(4) {
         return Err(Error::Contract("invalid shared input size"));
     }
     Ok(size)
@@ -91,16 +94,16 @@ pub struct Reader {
     mapping: Mapping,
     nonce: [u8; 16],
     sequence: u64,
-    packed_count: usize,
 }
 impl Reader {
     /// Creates the slot and sends it to the modeld that asked for it.
     pub fn offer(
         stream: &mut UnixStream,
+        warped_bytes: usize,
         packed_count: usize,
         deadline: Deadline,
     ) -> Result<Self, Error> {
-        let size = size_for(packed_count)?;
+        let size = size_for(warped_bytes, packed_count)?;
         let fd = rustix::fs::memfd_create(
             "jetlink-input",
             MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING,
@@ -133,7 +136,6 @@ impl Reader {
             mapping,
             nonce,
             sequence: 0,
-            packed_count,
         })
     }
     /// Turns a token into the same request bytes a copied frame would carry.
@@ -153,7 +155,7 @@ impl Reader {
             return Err(Error::Contract("stale or foreign shared input"));
         }
         self.sequence = sequence;
-        let size = size_for(self.packed_count)?;
+        let size = self.mapping.len;
         let mut request = Vec::with_capacity(1 + rpc::REQUEST_BYTES + size + 8);
         request.push(b'I');
         request.extend_from_slice(header);
@@ -170,6 +172,7 @@ pub struct Writer {
     mapping: Mapping,
     nonce: [u8; 16],
     sequence: u64,
+    warped_bytes: usize,
     packed_count: usize,
 }
 impl Writer {
@@ -177,10 +180,11 @@ impl Writer {
     /// any error, since the stream position is then unknown.
     pub fn request(
         stream: &mut UnixStream,
+        warped_bytes: usize,
         packed_count: usize,
         deadline: Deadline,
     ) -> Result<Self, Error> {
-        let size = size_for(packed_count)?;
+        let size = size_for(warped_bytes, packed_count)?;
         rpc::send_packet(stream, SETUP, deadline)?;
         stream.set_read_timeout(Some(deadline.remaining()?))?;
         let mut first = [0u8; 1];
@@ -229,6 +233,7 @@ impl Writer {
             mapping: Mapping::new(&fd, size, true)?,
             nonce,
             sequence: 0,
+            warped_bytes,
             packed_count,
         })
     }
@@ -241,7 +246,7 @@ impl Writer {
         source_sof: u64,
     ) -> Result<Vec<u8>, Error> {
         if header.len() != rpc::REQUEST_BYTES
-            || warped.len() != contract::WARPED_BYTES
+            || warped.len() != self.warped_bytes
             || packed.len() != self.packed_count
         {
             return Err(Error::Contract("shared input does not fit this frame"));
@@ -266,6 +271,7 @@ impl Writer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::contract;
     use std::time::Duration;
 
     #[test]
@@ -275,10 +281,10 @@ mod tests {
         let offer = std::thread::spawn(move || {
             let packet = rpc::recv_packet(&mut daemon, deadline).unwrap();
             assert_eq!(packet, SETUP);
-            let reader = Reader::offer(&mut daemon, 12, deadline).unwrap();
+            let reader = Reader::offer(&mut daemon, contract::WARPED_BYTES, 12, deadline).unwrap();
             (reader, daemon)
         });
-        let mut writer = Writer::request(&mut model, 12, deadline).unwrap();
+        let mut writer = Writer::request(&mut model, contract::WARPED_BYTES, 12, deadline).unwrap();
         let (mut reader, _daemon) = offer.join().unwrap();
 
         let warped: Vec<u8> = (0..contract::WARPED_BYTES)

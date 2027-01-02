@@ -1,7 +1,4 @@
-use crate::{
-    contract::{self, Identity},
-    rpc, Deadline, Error,
-};
+use crate::{contract::Identity, rpc, Deadline, Error};
 use openpilot_logging::{
     log_site, producer::Factory, runtime::RuntimeDiagnostics, Fields, Number, Value,
 };
@@ -95,8 +92,9 @@ pub fn infer_request(
     generation: [u8; 16],
     payload: &[u8],
 ) -> Result<(Vec<u8>, Deadline, Duration), Error> {
+    let warped_bytes = backend.session_contract().warped_bytes();
     let packed_count = backend.session_contract().packed_count();
-    let base = 1 + rpc::REQUEST_BYTES + contract::WARPED_BYTES + packed_count * 4;
+    let base = 1 + rpc::REQUEST_BYTES + warped_bytes + packed_count * 4;
     if ![base, base + 8].contains(&payload.len()) || payload[0] != b'I' {
         return Err(Error::Contract("inference request"));
     }
@@ -117,8 +115,8 @@ pub fn infer_request(
         return Err(Error::Contract("frame budget exceeds the modeld limit"));
     }
     let offset = 1 + rpc::REQUEST_BYTES;
-    let warped = &payload[offset..offset + contract::WARPED_BYTES];
-    let packed = rpc::decode_floats(&payload[offset + contract::WARPED_BYTES..base])?;
+    let warped = &payload[offset..offset + warped_bytes];
+    let packed = rpc::decode_floats(&payload[offset + warped_bytes..base])?;
     let source_sof = if payload.len() == base + 8 {
         u64::from_le_bytes(
             payload[base..]
@@ -397,6 +395,7 @@ fn serve(
                         first_request = false;
                         match crate::shared_input::Reader::offer(
                             &mut stream,
+                            backend.session_contract().warped_bytes(),
                             backend.session_contract().packed_count(),
                             Deadline::after(Duration::from_millis(500))?,
                         ) {

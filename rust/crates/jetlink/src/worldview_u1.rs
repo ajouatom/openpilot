@@ -1,4 +1,4 @@
-//! Unified single-ONNX WorldView-LS2 (`wvls2-1`) wire block and local SHM transport.
+//! WorldView wire block and local SHM transport shared by wvls2-1, wvls2-2 and wvls2-3.
 //!
 //! Wire block (`WVU1`, 15,386 B) rides at the end of `INFER_REQ` after the 12 f32 scalars:
 //! - `0..4`:   magic `b"WVU1"`
@@ -32,7 +32,7 @@ pub const HALF_ONE: u16 = 0x3C00;
 pub const SHM_TOKENS_PATH: &str = "/dev/shm/worldview-tokens-v1.bin";
 /// Atomic shared-memory report written by `drivingd` at 20 Hz for `worldviewd` publication.
 pub const SHM_PLAN_PATH: &str = "/dev/shm/worldview-unified-plan-v1.bin";
-/// Maximum age of SHM tokens attached to `INFER_REQ` before falling back to ego-only masked zero.
+/// Maximum age of SHM tokens attached to `INFER_REQ` before the driving request fails closed.
 pub const SHM_TTL_NS: u64 = 150_000_000;
 /// Maximum age of SHM tokens used by `drivingd` safety filtering after a round-trip.
 pub const FILTER_TTL_NS: u64 = 250_000_000;
@@ -108,7 +108,7 @@ pub fn pack_block(
 }
 
 /// Valid ego-only masked zero block (`mask[160] = 1.0`, all other masks and tokens `0.0`),
-/// used during warmup or whenever `worldviewd` tokens are stale/absent.
+/// for offline tests. Driving requests must fail closed without fresh tokens.
 pub fn zero_block() -> [u8; BLOCK_BYTES] {
     static ZERO: std::sync::LazyLock<[u8; BLOCK_BYTES]> = std::sync::LazyLock::new(|| {
         let tokens = [0u16; TOKEN_FLOATS];

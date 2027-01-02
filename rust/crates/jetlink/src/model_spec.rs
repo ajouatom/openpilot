@@ -15,6 +15,20 @@ const EXTRA_INPUT_VALUES: [(&str, f32); 1] = [("behavior_cond", 1.0)];
 /// An extra input is conditioning, a few floats a frame; a bigger one needs
 /// code that knows what it is.
 const MAX_EXTRA_FLOATS: usize = 64;
+
+/// Camera layout and WorldView tail negotiated by the session's model spec.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WorldViewMode {
+    #[default]
+    None,
+    UnifiedV1,
+    DualWideV2,
+    NativeRgbV3 {
+        height: usize,
+        width: usize,
+    },
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct ModelSpec {
     pub sha256: String,
@@ -58,6 +72,7 @@ impl ModelSpec {
         value.validate()?;
         Ok(value)
     }
+    /// Legacy new_img discriminator. Use uses_state_loop for recurrent staging.
     pub fn stateful(&self) -> bool {
         self.input_shapes.contains_key("new_img")
     }
@@ -66,22 +81,130 @@ impl ModelSpec {
     pub fn navigation(&self) -> bool {
         self.input_shapes.contains_key("nav_map") || self.input_shapes.contains_key("navigation")
     }
-    /// Standalone unified WorldView-LS2 (`wvls2-1`) driving graph: 6 FP16 world-view
-    /// token inputs + 6 `wv_*` policy outputs + `noo_aux` inside one driving ONNX.
+    /// Both the new_img and native RGB graphs maintain their own recurrent state.
+    pub fn uses_state_loop(&self) -> bool {
+        self.stateful() || matches!(self.worldview_mode(), WorldViewMode::NativeRgbV3 { .. })
+    }
+
     pub fn worldview(&self) -> bool {
-        self.stateful()
-            && !self.navigation()
-            && crate::worldview_u1::INPUT_SHAPES
+        self.worldview_mode() != WorldViewMode::None
+    }
+
+    pub fn warped_bytes(&self) -> usize {
+        match self.worldview_mode() {
+            WorldViewMode::DualWideV2 => crate::contract::WARPED_BYTES + 3 * 384 * 512 + 4,
+            WorldViewMode::NativeRgbV3 { height, width } => 6 * height * width,
+            _ => crate::contract::WARPED_BYTES,
+        }
+    }
+
+    fn extended_camera(&self) -> bool {
+        [
+            "roi_img",
+            "roi_valid",
+            "state_roi_hist",
+            "road_img",
+            "wide_img",
+        ]
+        .iter()
+        .any(|k| self.input_shapes.contains_key(*k))
+    }
+
+    pub fn worldview_mode(&self) -> WorldViewMode {
+        use WorldViewMode::*;
+        let input = |name: &str| self.input_shapes.get(name).map(Vec::as_slice);
+        let output = |name: &str| self.output_shapes.get(name).map(Vec::as_slice);
+        if self.navigation()
+            || !crate::worldview_u1::INPUT_SHAPES
                 .iter()
-                .all(|(name, shape)| {
-                    self.input_shapes
-                        .get(*name)
-                        .is_some_and(|got| got.as_slice() == *shape)
-                })
-            && crate::worldview_u1::OUTPUT_WIDTHS
+                .all(|(k, shape)| input(k) == Some(*shape))
+            || !crate::worldview_u1::OUTPUT_WIDTHS
                 .iter()
                 .all(|(name, width)| self.has(name, *width))
-            && self.has("noo_aux", crate::worldview_u1::NOO_AUX_WIDTH)
+            || !self.has("noo_aux", crate::worldview_u1::NOO_AUX_WIDTH)
+        {
+            return None;
+        }
+        // Never downgrade a partial extension to the old 393216-byte contract.
+        if !self.extended_camera() {
+            return if self.stateful() { UnifiedV1 } else { None };
+        }
+        if !self.extra_inputs.is_empty()
+            || output("outputs") != Some(&[1, 20257])
+            || input("traffic_convention") != Some(&[1, 2])
+            || input("action_t") != Some(&[1, 2])
+        {
+            return None;
+        }
+        let mode = if self.stateful() {
+            if input("new_img") != Some(&[2, 6, 128, 256])
+                || input("desire").is_none_or(|shape| count(shape).ok() != Some(8))
+                || input("roi_img") != Some(&[1, 3, 384, 512])
+                || input("roi_valid") != Some(&[1, 6])
+                || input("state_roi_hist") != Some(&[1, 5, 32, 64])
+                || output("next_state_roi_hist") != input("state_roi_hist")
+            {
+                return None;
+            }
+            DualWideV2
+        } else {
+            let Some(&[1, 3, height, width]) = input("road_img") else {
+                return None;
+            };
+            if input("wide_img") != input("road_img")
+                || input("desire") != Some(&[8])
+                || !(256..=640).contains(&height)
+                || !height.is_multiple_of(2)
+                || width != 2 * height
+            {
+                return None;
+            }
+            NativeRgbV3 { height, width }
+        };
+        if self.valid_state_pairs(mode) {
+            mode
+        } else {
+            None
+        }
+    }
+
+    fn valid_state_pairs(&self, mode: WorldViewMode) -> bool {
+        let mut pairs = 0;
+        for name in self.input_shapes.keys() {
+            let camera = match mode {
+                WorldViewMode::NativeRgbV3 { .. } => {
+                    matches!(name.as_str(), "road_img" | "wide_img")
+                }
+                WorldViewMode::DualWideV2 => {
+                    matches!(name.as_str(), "new_img" | "roi_img" | "roi_valid")
+                }
+                _ => name == "new_img",
+            };
+            if camera
+                || matches!(
+                    name.as_str(),
+                    "desire" | "traffic_convention" | "action_t" | "nav_map" | "navigation"
+                )
+                || (mode != WorldViewMode::None && crate::worldview_u1::is_worldview_input(name))
+                || self.extra_inputs.contains(name)
+            {
+                continue;
+            }
+            if !name.starts_with("state_") {
+                return false;
+            }
+            pairs += 1;
+        }
+        // Match in the reverse direction so checking a live session does not
+        // allocate a temporary next_state_* string for each state tensor.
+        pairs > 0
+            && self.output_shapes.len() == pairs + 1
+            && self.output_shapes.iter().all(|(name, shape)| {
+                name == "outputs"
+                    || name.strip_prefix("next_").is_some_and(|state| {
+                        state.starts_with("state_") && self.input_shapes.get(state) == Some(shape)
+                    })
+            })
     }
     /// The graph also returns the camera features Parallax reads.
     pub fn parallax(&self) -> bool {
@@ -174,14 +297,17 @@ impl ModelSpec {
         Ok(result)
     }
     pub fn packed_count(&self, version: Version) -> Result<usize, Error> {
-        if self.stateful() && version == Version::V2 && !crate::jetson_pick::supports_v2(self) {
+        if version == Version::V2
+            && self.uses_state_loop()
+            && (self.extended_camera() || !crate::jetson_pick::supports_v2(self))
+        {
             return Err(Error::Contract("stateful graph requires protocol 3"));
         }
         let extra = self.extra_floats()?.len();
         if extra > 0 && version == Version::V2 {
             return Err(Error::Contract("extra model inputs require protocol 3"));
         }
-        if version == Version::V3 || self.stateful() {
+        if version == Version::V3 || self.uses_state_loop() {
             return Ok(12
                 + extra
                 + if self.navigation() {
@@ -194,7 +320,8 @@ impl ModelSpec {
             .input_shapes
             .get("features_buffer")
             .ok_or(Error::Contract("features missing"))?;
-        count(&shape[2..]).and_then(|v| v.checked_add(12).ok_or(Error::Contract("packed size")))
+        count(shape.get(2..).ok_or(Error::Contract("features shape"))?)
+            .and_then(|v| v.checked_add(12).ok_or(Error::Contract("packed size")))
     }
     pub fn validate(&self) -> Result<(), Error> {
         if self.sha256.len() != 64
@@ -224,6 +351,11 @@ impl ModelSpec {
         let extra = |name: &str| self.extra_inputs.iter().any(|v| v == name);
         if [
             "new_img",
+            "road_img",
+            "wide_img",
+            "roi_img",
+            "roi_valid",
+            "state_roi_hist",
             "desire",
             "img",
             "big_img",
@@ -249,8 +381,13 @@ impl ModelSpec {
         {
             return Err(Error::Contract("extra model input names"));
         }
-        if self.stateful() {
-            if !shape("new_img", &[2, 6, 128, 256])
+        let mode = self.worldview_mode();
+        let native = matches!(mode, WorldViewMode::NativeRgbV3 { .. });
+        if self.extended_camera() && mode == WorldViewMode::None {
+            return Err(Error::Contract("invalid extended camera contract"));
+        }
+        if self.stateful() || native {
+            if (!native && !shape("new_img", &[2, 6, 128, 256]))
                 || self
                     .input_shapes
                     .get("desire")
@@ -272,37 +409,12 @@ impl ModelSpec {
                 .output_slices
                 .keys()
                 .any(|k| crate::worldview_u1::is_worldview_output(k));
-            if (has_any_wv_input || has_any_wv_output) && !self.worldview() {
+            if (has_any_wv_input || has_any_wv_output) && mode == WorldViewMode::None {
                 return Err(Error::Contract(
                     "incomplete or invalid WorldView-LS2 contract",
                 ));
             }
-            let wv = self.worldview();
-            let states = self
-                .input_shapes
-                .keys()
-                .filter(|k| {
-                    ![
-                        "new_img",
-                        "desire",
-                        "traffic_convention",
-                        "action_t",
-                        "nav_map",
-                        "navigation",
-                    ]
-                    .contains(&k.as_str())
-                        && !(wv && crate::worldview_u1::is_worldview_input(k))
-                        && !extra(k)
-                })
-                .collect::<Vec<_>>();
-            if states.is_empty()
-                || states.iter().any(|name| {
-                    !name.starts_with("state_")
-                        || self.output_shapes.get(&format!("next_{name}"))
-                            != self.input_shapes.get(*name)
-                })
-                || self.output_shapes.len() != states.len() + 1
-            {
+            if !self.valid_state_pairs(mode) {
                 return Err(Error::Contract("graph state contract"));
             }
         } else {
