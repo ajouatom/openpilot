@@ -186,8 +186,6 @@ public:
   void screen_screenshot(rust::Str path) const;
   void rectangle_lines(int32_t x,int32_t y,int32_t width,int32_t height,uint32_t color);
   bool should_close() const;
-  void target_fps(int32_t fps);
-  float frame_time() const;
   double time() const;
   Sample sample(int32_t slot) const;
   float wheel() const;

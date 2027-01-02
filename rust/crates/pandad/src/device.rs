@@ -116,10 +116,13 @@ impl<T: Transport> Device<T> {
 
     pub fn serial_read(&self, port: u16) -> Result<Vec<u8>, Error<T::Error>> {
         let mut result = Vec::new();
-        loop {
+        // panda.cc: at most one debug ring (0x400 bytes) per call. Unbounded, a panda printing
+        // faster than this drains kept the loop and the heartbeat behind it stuck for seconds
+        // -> panda SILENT (TUCSON 4TH GEN, 2026-11-11).
+        for _ in 0..0x400 / 64 {
             let (count, bytes) = self.read::<64>(Control::new(0xe0, port, 0))?;
             if count <= 0 {
-                return Ok(result);
+                break;
             }
             let length = usize::try_from(count).map_err(|_| Error::ReadLength {
                 returned: count,
@@ -127,6 +130,7 @@ impl<T: Transport> Device<T> {
             })?;
             result.extend_from_slice(&bytes[..length]);
         }
+        Ok(result)
     }
 
     pub fn firmware_signature(&self) -> Result<Option<[u8; 128]>, Error<T::Error>> {
@@ -169,5 +173,60 @@ impl<T: Transport> Device<T> {
             return Err(Error::FirmwareOutdated);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    /// A debug ring holding `left` bytes, handed out at most `chunk` bytes per control read.
+    struct Ring {
+        chunk: i32,
+        left: Cell<i32>,
+        reads: Cell<u32>,
+    }
+    impl Transport for Ring {
+        type Error = ();
+        fn control_read(&self, command: Control, output: &mut [u8]) -> Result<i32, ()> {
+            assert_eq!((command.request, command.value), (0xe0, 0));
+            self.reads.set(self.reads.get() + 1);
+            let count = self.chunk.min(self.left.get()).min(output.len() as i32);
+            self.left.set(self.left.get() - count);
+            Ok(count)
+        }
+        fn control_write(&self, _: Control) -> Result<i32, ()> {
+            unreachable!("serial_read only reads")
+        }
+    }
+    fn panda(chunk: i32, left: i32) -> Device<Ring> {
+        Device {
+            transport: Ring {
+                chunk,
+                left: Cell::new(left),
+                reads: Cell::new(0),
+            },
+            hardware_type: 0,
+            bus_offset: 0,
+        }
+    }
+
+    #[test]
+    fn a_flooding_panda_is_drained_one_debug_ring_per_call() {
+        let panda = panda(64, i32::MAX);
+        assert_eq!(panda.serial_read(0).unwrap().len(), 0x400);
+        assert_eq!(panda.transport.reads.get(), 16);
+        assert_eq!(panda.serial_read(0).unwrap().len(), 0x400);
+        assert_eq!(panda.transport.reads.get(), 32);
+    }
+
+    #[test]
+    fn a_short_ring_ends_at_the_first_empty_read() {
+        let panda = panda(64, 100);
+        assert_eq!(panda.serial_read(0).unwrap().len(), 100);
+        assert_eq!(panda.transport.reads.get(), 3);
+        assert!(panda.serial_read(0).unwrap().is_empty());
+        assert_eq!(panda.transport.reads.get(), 4);
     }
 }

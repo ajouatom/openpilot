@@ -8,6 +8,7 @@
 //! reaches the App. The car standing in P, stopped, with openpilot not engaged
 //! is as safe a moment: during the upload and the App's build the comma drives
 //! on its own model, and the App's model joins only by the usual gate.
+use crate::platform::SignalMask;
 use openpilot_cereal::{car_capnp::car_state, log_capnp::event};
 use openpilot_messaging::{runtime::SubMaster, state::Options};
 use std::{
@@ -57,9 +58,12 @@ fn watch() -> Result<(), String> {
     let mut sub = SubMaster::for_runtime(&["carState", "selfdriveState"], Options::default())
         .map_err(|e| e.to_string())?;
     let mut seen = Seen::default();
+    // Readers look once a second at most: no wake for each of the 200 messages
+    // a second, nor for the signal each one sends this thread.
+    let _mask = SignalMask::block_all().map_err(|e| e.to_string())?;
     loop {
-        sub.update(Duration::from_millis(100))
-            .map_err(|e| e.to_string())?;
+        thread::sleep(Duration::from_millis(100));
+        sub.update(Duration::ZERO).map_err(|e| e.to_string())?;
         let now = Instant::now();
         let car = sub.state.topic("carState").map_err(|e| e.to_string())?;
         if car.updated && car.valid {

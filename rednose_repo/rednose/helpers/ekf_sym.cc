@@ -116,6 +116,31 @@ std::optional<Estimate> EKFSym::predict_and_update_batch(double t, int kind, std
   return res;
 }
 
+std::vector<Estimate> EKFSym::predict_and_update_same_time(double t, std::vector<Observation> batch) {
+  std::deque<Observation> rewound;
+  if (!std::isnan(this->filter_time) && t < this->filter_time) {
+    if (this->rewind_t.empty() || t < this->rewind_t.front() || t < this->rewind_t.back() - this->max_rewind_age) {
+      LOGD("observation too old at %f with filter at %f, ignoring!", t, this->filter_time);
+      return {};
+    }
+    rewound = this->rewind(t);
+  }
+
+  std::vector<Estimate> res;
+  for (Observation& obs : batch) {
+    // the dt=0 predict between entries is not a no-op, it rounds the state again
+    res.push_back(this->predict_and_update_batch(obs, false));
+  }
+
+  // optional fast forward
+  while (!rewound.empty()) {
+    this->predict_and_update_batch(rewound.front(), false);
+    rewound.pop_front();
+  }
+
+  return res;
+}
+
 void EKFSym::reset_rewind() {
   this->rewind_obscache.clear();
   this->rewind_t.clear();

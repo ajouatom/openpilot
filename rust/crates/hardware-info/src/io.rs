@@ -24,6 +24,7 @@ pub struct HardwarePaths {
     pub max_brightness: PathBuf,
     pub brightness: PathBuf,
     pub gpu_busy: PathBuf,
+    pub gpu_device: PathBuf,
     pub route: PathBuf,
     pub thermal: PathBuf,
     pub nm_connections: [PathBuf; 2],
@@ -47,6 +48,7 @@ impl HardwarePaths {
             max_brightness: path("/sys/class/backlight/panel0-backlight/max_brightness"),
             brightness: path("/sys/class/backlight/panel0-backlight/brightness"),
             gpu_busy: path("/sys/class/kgsl/kgsl-3d0/gpubusy"),
+            gpu_device: path("/dev/kgsl-3d0"),
             route: path("/proc/net/route"),
             thermal: path("/sys/devices/virtual/thermal"),
             nm_connections: [

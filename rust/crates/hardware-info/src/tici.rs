@@ -1,5 +1,6 @@
 use crate::{
     default_network_metered, get_cmdline, get_default_route_iface,
+    gpu::Gpu,
     io::{monotonic, read_integer, read_integer_default, read_text, sudo_read},
     keyfile::{ssid_bytes, Keyfile},
     networks, numeric, value, wpa_supplicant_cmd, Commands, Error, HardwareInfo, HardwarePaths,
@@ -25,6 +26,7 @@ pub struct Tici<C = NativeCommands> {
     /// None uses Params::for_runtime on every access, matching Params().
     pub params_root: Option<PathBuf>,
     pub params_prefix: String,
+    pub(crate) gpu: Mutex<Option<Gpu>>,
 }
 impl Default for Tici {
     fn default() -> Self {
@@ -39,6 +41,7 @@ impl Tici {
             wpa_timeout: Duration::from_millis(200),
             params_root: None,
             params_prefix: "d".into(),
+            gpu: Mutex::new(None),
         }
     }
 }
@@ -150,6 +153,14 @@ impl<C: Commands> Tici<C> {
             Err(openpilot_params::Error::Io(_)) => Ok(false),
             Err(error) => Err(error.into()),
         }
+    }
+    /// Wakes a sleeping GPU, so the caller must not poll it while parked.
+    fn gpu_counter_percent(&self) -> Option<f64> {
+        let mut gpu = self.gpu.lock().ok()?;
+        if gpu.is_none() {
+            *gpu = Some(Gpu::open(&self.paths.gpu_device).ok()?);
+        }
+        gpu.as_mut()?.percent(monotonic().ok()?)
     }
     pub fn booted_at(&self, uptime: f64) -> bool {
         !(sudo_read(&self.commands, &self.paths.encoder_state).contains("Core state: 0")
@@ -378,6 +389,9 @@ impl<C: Commands> HardwareInfo for Tici<C> {
         }
     }
     fn get_gpu_usage_percent(&self) -> Result<Number, Error> {
+        if let Some(percent) = self.gpu_counter_percent() {
+            return Ok(Number::Float(percent));
+        }
         let read = || -> Result<Number, Error> {
             let text = read_text(&self.paths.gpu_busy)?;
             let parts: Vec<_> = text
@@ -416,5 +430,35 @@ impl<C: Commands> HardwareInfo for Tici<C> {
     }
     fn has_internal_panda(&self) -> bool {
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gpu_load_uses_the_counter_and_falls_back_to_sysfs() {
+        let root = tempfile::tempdir().unwrap();
+        let tici = Tici::with_paths(HardwarePaths::under(root.path()));
+        let load = || tici.get_gpu_usage_percent().unwrap().to_f64().unwrap();
+        assert_eq!(load(), 0.); // no GPU at all
+
+        let sysfs = root.path().join("sys/class/kgsl/kgsl-3d0");
+        std::fs::create_dir_all(&sysfs).unwrap();
+        std::fs::write(sysfs.join("gpubusy"), "      1     100\n").unwrap();
+        assert_eq!(load(), 1.); // no device node
+        std::fs::create_dir_all(root.path().join("dev")).unwrap();
+        std::fs::write(&tici.paths.gpu_device, "").unwrap();
+        assert_eq!(load(), 1.); // the node refuses the request
+        assert!(tici.gpu.lock().unwrap().is_none()); // so the next call tries again
+
+        let ticks = std::sync::atomic::AtomicU64::new(0);
+        *tici.gpu.lock().unwrap() = Some(Gpu::new(Box::new(move || {
+            Ok(ticks.fetch_add(1_000, std::sync::atomic::Ordering::Relaxed))
+        })));
+        assert_eq!(load(), 1.); // the first sample has nothing to compare with
+        std::thread::sleep(Duration::from_millis(10)); // at least 192 000 ticks
+        assert!((1e-9..0.6).contains(&load()));
     }
 }

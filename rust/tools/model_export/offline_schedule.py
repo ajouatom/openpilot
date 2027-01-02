@@ -26,6 +26,7 @@ from .offline_devices import host_build
 from .offline_model import InitializedBuffer as InitializedBuffer, OfflineModel
 from .qcom import BufferArgument, CopyCall, ImageArgument, Kernel, KernelCall, Manifest
 from .schema import Binding, Entrypoint, ExportError, entrypoint_version
+from .work_groups import tune
 
 if TYPE_CHECKING:
     from .offline_pipeline import OfflinePipeline
@@ -202,7 +203,9 @@ def emit_schedule(schedule: Emission, compiler: OfflineQcomCompiler, destination
         (destination / f"kernel-{index}.cl").write_text(source)
         (destination / f"kernel-{index}.bin").write_bytes(binary)
     (destination / "weights.bin").write_bytes(weights)
-    (destination / "graph.json").write_text(json.dumps(serialized, indent=2) + "\n")
+    tuned, files = tune((json.dumps(serialized, indent=2) + "\n").encode(), sources)
+    for name, content in {"graph.json": tuned, **files}.items():
+        (destination / name).write_bytes(content)
     return OfflineCompilation(manifest, tuple(programs), weights)
 
 

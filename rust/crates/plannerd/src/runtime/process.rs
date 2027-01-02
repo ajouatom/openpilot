@@ -83,6 +83,10 @@ impl Planner {
         output: &mut impl Output,
     ) -> Result<Tick, Error> {
         let views = Views(state);
+        // From the messages of this very cycle: out of Park the solvers run at once.
+        let parked = openpilot_messaging::parked(state);
+        self.longitudinal.mpc.parked = parked;
+        self.lateral.mpc.parked = parked;
         let radar_state = views.radar()?;
         let radar = radar_decode::radar(radar_state)?;
         let radar_topic = state.topic("radarState")?;

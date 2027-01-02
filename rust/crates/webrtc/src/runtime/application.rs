@@ -16,7 +16,7 @@ use std::{
     rc::Rc,
     time::{Duration, Instant},
 };
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Notify};
 
 impl Application {
     pub(super) fn new(profile: Profile, network: Network) -> Result<Self, Error> {
@@ -25,6 +25,7 @@ impl Application {
             debug: profile.debug,
             network,
             streams: RefCell::new(Vec::new()),
+            added: Notify::new(),
             stream_lock: Mutex::new(()),
             publishers: RefCell::new(Publishers::default()),
             params: if profile.carrot {
@@ -175,6 +176,7 @@ impl Application {
             value: Mutex::new(session),
         });
         self.streams.borrow_mut().push(Rc::clone(&session));
+        self.added.notify_one();
         let answer = match self.sync_active_camera() {
             Ok(()) => session.value.lock().await.answer(&self.network).await,
             Err(error) => Err(error),
@@ -204,6 +206,10 @@ impl Application {
         let mut buffer = vec![0_u8; 65_536].into_boxed_slice();
         let mut prune = Instant::now();
         loop {
+            // A camera still marked active is switched off by the once a second prune below.
+            while self.streams.borrow().is_empty() && self.active_camera.get().is_none() {
+                self.added.notified().await;
+            }
             interval.tick().await;
             let should_prune = prune.elapsed() >= Duration::from_secs(1);
             if should_prune {
@@ -264,5 +270,61 @@ impl Application {
         if let Err(error) = self.write_active_camera(None) {
             eprintln!("WebRTC Params cleanup failed: {error}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{future::Future, net::Ipv4Addr};
+
+    const OFFER: &str = "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\na=ice-ufrag:abcd\r\na=ice-pwd:abcdefghijklmnopqrstuvwx\r\na=fingerprint:sha-256 00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF\r\na=setup:actpass\r\na=mid:0\r\na=sctp-port:5000\r\n";
+
+    /// Only `maintain` starts a session's transport and drops a closed one.
+    #[tokio::test]
+    async fn maintenance_sleeps_without_a_session_and_wakes_for_each_new_one() -> Result<(), Error>
+    {
+        let app = Application::new(
+            Profile {
+                carrot: false,
+                debug: false,
+            },
+            Network::owned(vec![Ipv4Addr::LOCALHOST.into()], None),
+        )?;
+        let request = serde_json::json!({"sdp": OFFER, "cameras": []}).to_string();
+        let remote = SocketAddr::from((Ipv4Addr::LOCALHOST, 1));
+        let sessions = async {
+            for _ in 0..2 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                assert_eq!(app.stream(&request, remote).await.status(), StatusCode::OK);
+                let session = Rc::clone(&app.streams.borrow()[0]);
+                while !session.value.lock().await.peers[0].active {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+                session.value.lock().await.close().await;
+                while !app.streams.borrow().is_empty() {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+            }
+        };
+        let mut maintain = std::pin::pin!(app.maintain());
+        tokio::select! {
+            () = &mut maintain => {}
+            done = tokio::time::timeout(Duration::from_secs(5), sessions) => {
+                assert!(done.is_ok(), "maintenance slept through a session");
+            }
+        }
+        let mut polls = 0;
+        let counted = std::future::poll_fn(|cx| {
+            polls += 1;
+            maintain.as_mut().poll(cx)
+        });
+        let idle = tokio::time::timeout(Duration::from_millis(200), counted).await;
+        // Its 5 ms loop would be polled about 40 times.
+        assert!(
+            idle.is_err() && polls < 10,
+            "{polls} polls without a session"
+        );
+        Ok(())
     }
 }
