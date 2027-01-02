@@ -1287,11 +1287,11 @@ def test_usb_gap_uses_planner_target_above_four_bars(metric, target, label):
   renderer = usb.renderer_for(ClusterUiRenderer)()
   renderer.is_metric = metric
   labels, bars = [], []
-  renderer._type = lambda text, x, y, *args, **kwargs: labels.append((text, x, y))
+  renderer._type = lambda text, x, y, size, color, **kwargs: labels.append((text, x, y, color))
   renderer._rounded_rect = lambda *args: bars.append(args)
   state = _cluster_state(cruise_display_state="engaged", cruise_gap=3, longitudinal_desired_distance_m=target)
   renderer._draw_cruise_gap(state)
-  assert labels == ([(label, 322, 414)] if label else [])
+  assert labels == ([(label, 322, 414, (255, 229, 92))] if label else [])
   assert len(bars) == 4 and all(bar[1] == 436 for bar in bars)
   assert [bar[-1] == usb.ENGAGED for bar in bars] == [True, True, True, False]
   labels.clear()
