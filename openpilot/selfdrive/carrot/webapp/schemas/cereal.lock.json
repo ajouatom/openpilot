@@ -25,7 +25,7 @@
       ]
     },
     "opendbc_repo/opendbc/car/car.capnp": {
-      "sha256": "26161094bb686d302a0cd31a2a1eaf419c4f1fa0136a3be21d6628848098dd5f",
+      "sha256": "6da046bdee6e17783cd4ada1a6adf8a3e83a558059120737777cf9a21cc7789c",
       "imports": [
         "/include/c++.capnp"
       ]

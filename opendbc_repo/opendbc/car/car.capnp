@@ -512,6 +512,7 @@ struct RadarData @0x888ad6581cf0aacb {
     jLead @9 :Float32; # m/s^3
     radarSource @10 :RadarSource;
     trackState @11 :UInt8; # radar-native object state; 0 when unavailable
+    heading @12 :Float32; # rad, where the object faces, left positive; 0 is ahead or unknown (corner235 only)
 
     enum RadarSource {
       frontRadar @0;

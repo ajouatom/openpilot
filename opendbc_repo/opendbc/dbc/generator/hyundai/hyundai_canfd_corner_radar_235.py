@@ -55,6 +55,7 @@ BO_ {addr} {name}: 32 RADAR
  SG_ OBJ_REL_VEL_X : 91|12@1+ (0.05,-100) [-100|104.75] "m/s" XXX
  SG_ OBJ_REL_VEL_Y : 104|10@1+ (0.05,-25) [-25|26.15] "m/s" XXX
  SG_ OBJ_REL_ACCEL_X : 115|9@1- (0.05,0) [-12.8|12.75] "m/s^2" XXX
+ SG_ OBJ_HEADING : 151|10@1+ (0.01,-3.14) [-3.14|7.09] "rad" XXX
 """)
 
   f.write(f"""CM_ BO_ {addr} "Corner radar object payload on bus 1.";
