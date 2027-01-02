@@ -130,7 +130,8 @@ def run(directory=DIRECTORY, duration=None, comparison_override=None):
   if not requested(directory) or not tracking_requested(directory):
     return
   directory.mkdir(parents=True, exist_ok=True)
-  with (directory / 'worker.lock').open('w') as lock:
+  from contextlib import ExitStack
+  with (directory / 'worker.lock').open('w') as lock, ExitStack() as cleanup:
     try:
       fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
@@ -185,6 +186,8 @@ def run(directory=DIRECTORY, duration=None, comparison_override=None):
         park = park_pause()
       except Exception:
         cloudlog.event('signalParkPauseUnavailable')
+    review = None
+    review_failed = False
     paused = False
     previous_id = None
     last_file = 0.
@@ -343,6 +346,23 @@ def run(directory=DIRECTORY, duration=None, comparison_override=None):
           brake_observer.update(rgb, frame_id, eof / 1e9, session_id, work_start, cloudlog.event)
         except Exception:
           cloudlog.exception('leadBrakeLightsFailed')
+      # Only after normal publication. The optional child can acknowledge a free
+      # image slot, but cannot send predictions back to the signal tracker.
+      if single and native and rust and park is not None and not review_failed:
+        try:
+          from openpilot.selfdrive.carrot.signal_mode import signal_mode
+          if signal_mode() == 2 and sm.valid['carState'] and sm['carState'].gearShifter == 'drive':
+            if review is None:
+              from tools.signal_analysis.review.transport import Channel  # noqa: TID251
+              review = Channel()
+              cleanup.callback(review.close)
+            if time.monotonic() - work_start < .035:
+              review.offer(rgb, control, stopped)
+        except Exception:
+          review_failed = True
+          if review is not None:
+            review.close()
+          cloudlog.exception('signalReviewUnavailable')
       # A late result is unusable by the consumer's unchanged 200 ms age gate.
       # Do not erase object identity merely because computation ran late: the
       # next camera timestamp still has to pass the tracker's bounded gap and
