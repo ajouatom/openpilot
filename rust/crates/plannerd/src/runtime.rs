@@ -20,7 +20,7 @@ pub use daemon::run;
 pub use process::Tick;
 pub use signals::Inputs as SignalInputs;
 
-pub const SERVICES: [&str; 12] = [
+pub const SERVICES: [&str; 13] = [
     "carControl",
     "carState",
     "controlsState",
@@ -34,6 +34,8 @@ pub const SERVICES: [&str; 12] = [
     "carrotNavi",
     // drivingd NOO auxiliary head: light and stop line (NooSignalStop).
     "nooAux",
+    // World-View direct longitudinal & flashing-red plan (`worldviewd`).
+    "worldViewPlan",
 ];
 pub const PUBLICATIONS: [&str; 4] = [
     "longitudinalPlan",
@@ -183,7 +185,7 @@ fn options(live_tracks: bool) -> Options {
         } else {
             Poll::One("modelV2".into())
         },
-        ignore_frequency: vec!["radarState".into()],
+        ignore_frequency: vec!["radarState".into(), "worldViewPlan".into()],
         ..Options::default()
     }
 }

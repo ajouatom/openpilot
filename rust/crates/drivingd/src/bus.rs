@@ -25,6 +25,8 @@ pub const TOPICS: &[&str] = &[
     "carrotNavi",
     // xiaogeVision (Carrot recognizer): the stop line for the turn desire.
     "customReservedRawData0",
+    // World-View direct lateral & lane-change plan (`worldviewd`).
+    "worldViewPlan",
 ];
 pub const OUTPUTS: &[&str] = &[
     "modelV2",

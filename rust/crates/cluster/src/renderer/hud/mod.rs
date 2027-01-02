@@ -10,6 +10,7 @@ mod signal_draw;
 mod signals;
 mod speed;
 mod status;
+pub(crate) mod tesla;
 
 pub use plot::PlotHistory;
 pub use replay::{format_time, ReplayControls};

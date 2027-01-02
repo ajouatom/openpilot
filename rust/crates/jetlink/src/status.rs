@@ -173,6 +173,12 @@ pub fn model_name(sha256: &str) -> String {
     }
     match sha256 {
         "09d080f36965bb2a0790500452bd328aa03c484d0222aa79d1ad9f021a522aec" => "Cinque v2".into(),
+        "13765f9b67465340d345c3084f7ab45c8e9779228243ae5bc6793971b5acf6ba" => {
+            "WorldView-LS2 v1.1".into()
+        }
+        "d9c0d705f7f4667b95d974fbd66061c34610dfe903940242d6069557d57de738" => {
+            "WorldView-LS2 v1".into()
+        }
         crate::contract::SHA256 => "Native Cinque v3".into(),
         _ => format!("App model {}", sha256.chars().take(12).collect::<String>()),
     }

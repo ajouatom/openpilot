@@ -139,6 +139,57 @@ impl Projection {
             }
             "carParams" => self.car_params(value),
             "navInstruction" | "navInstructionCarrot" => self.navigation(value, time),
+            "worldViewState" => {
+                self.state.worldview_connected = value.flag("connected", false);
+                self.state.worldview_align =
+                    u8::try_from(value.field("alignState").int().unwrap_or(2)).unwrap_or(2);
+                self.state.worldview_flash_state =
+                    u8::try_from(value.field("flashState").int().unwrap_or(0)).unwrap_or(0);
+                self.state.worldview_n_lanes =
+                    u8::try_from(value.field("nLanes").int().unwrap_or(0)).unwrap_or(0);
+                self.state.worldview_n_agents =
+                    u8::try_from(value.field("nAgents").int().unwrap_or(0)).unwrap_or(0);
+            }
+            "worldViewPlan" => {
+                let ok = valid && value.flag("valid", false);
+                self.state.worldview_active = ok
+                    && (value.flag("activeLat", false)
+                        || value.flag("activeLon", false)
+                        || value.flag("activeLaneChange", false));
+                self.state.worldview_intent =
+                    u8::try_from(value.field("intent").int().unwrap_or(0)).unwrap_or(0);
+                self.state.worldview_stop_reason =
+                    u8::try_from(value.field("stopReason").int().unwrap_or(0)).unwrap_or(0);
+                self.state.worldview_infer_ms =
+                    value.field("inferUs").float().unwrap_or(0.0) / 1000.0;
+                self.state.worldview_traj_x = value.field("trajX").numbers(16, -20.0, 220.0);
+                self.state.worldview_traj_y = value.field("trajY").numbers(16, -40.0, 40.0);
+            }
+            "nooAux" => {
+                if valid {
+                    self.state.noo_light =
+                        u8::try_from(value.field("light").int().unwrap_or(0)).unwrap_or(0);
+                    self.state.noo_left_arrow =
+                        value.field("leftArrowProb").float().unwrap_or(0.0) >= 0.5;
+                    self.state.noo_stop_line_m = value
+                        .field("stopLineDistance")
+                        .float()
+                        .filter(|&d| d > 0.5 && d < 120.0);
+                    let cw_prob = value.field("crosswalkProb").float().unwrap_or(0.0);
+                    self.state.noo_crosswalk_m = if cw_prob >= 0.45 {
+                        value
+                            .field("crosswalkDistance")
+                            .float()
+                            .filter(|&d| d > 0.5 && d < 120.0)
+                    } else {
+                        None
+                    };
+                    self.state.noo_left_line =
+                        u8::try_from(value.field("leftLine").int().unwrap_or(0)).unwrap_or(0);
+                    self.state.noo_right_line =
+                        u8::try_from(value.field("rightLine").int().unwrap_or(0)).unwrap_or(0);
+                }
+            }
             _ => (),
         }
     }

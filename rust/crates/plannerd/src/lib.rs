@@ -59,6 +59,8 @@ pub mod traffic_stop;
 pub mod turn_accel;
 pub mod types;
 pub mod window;
+#[cfg(feature = "native-skip-miri")]
+pub mod worldview;
 
 #[cfg_attr(
     feature = "native-skip-miri",

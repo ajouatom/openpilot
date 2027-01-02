@@ -3,7 +3,8 @@ use super::{
     CLUSTER_SCREEN_MODE_DEBUG, CLUSTER_SCREEN_MODE_DEBUG_GRAPH,
     CLUSTER_SCREEN_MODE_DEBUG_GRAPH_RIGHT, CLUSTER_SCREEN_MODE_DEBUG_SYSTEM,
     CLUSTER_SCREEN_MODE_DEFAULT, CLUSTER_SCREEN_MODE_FULLSCREEN_3D, CLUSTER_SCREEN_MODE_NAVI,
-    CLUSTER_SCREEN_MODE_NAV_MODEL, CLUSTER_SCREEN_MODE_TRIP_REPORT,
+    CLUSTER_SCREEN_MODE_NAV_MODEL, CLUSTER_SCREEN_MODE_TESLA_WORLDVIEW,
+    CLUSTER_SCREEN_MODE_TRIP_REPORT,
 };
 use openpilot_ui_core::typed_text::integer_text;
 
@@ -53,6 +54,9 @@ pub fn normalize_cluster_screen_mode(value: &str) -> i64 {
         }
         "navi" | "navigation" => CLUSTER_SCREEN_MODE_NAVI,
         "nav-model" => CLUSTER_SCREEN_MODE_NAV_MODEL,
+        "tesla" | "tesla-worldview" | "tesla_worldview" | "worldview" => {
+            CLUSTER_SCREEN_MODE_TESLA_WORLDVIEW
+        }
         _ => integer_text(&normalized)
             .and_then(|v| v.parse::<i64>().ok())
             .filter(|value| {
@@ -66,6 +70,7 @@ pub fn normalize_cluster_screen_mode(value: &str) -> i64 {
                     CLUSTER_SCREEN_MODE_TRIP_REPORT,
                     CLUSTER_SCREEN_MODE_NAVI,
                     CLUSTER_SCREEN_MODE_NAV_MODEL,
+                    CLUSTER_SCREEN_MODE_TESLA_WORLDVIEW,
                 ]
                 .contains(value)
             })
@@ -89,6 +94,14 @@ mod tests {
         );
         assert_eq!(
             normalize_cluster_screen_mode("8"),
+            CLUSTER_SCREEN_MODE_TESLA_WORLDVIEW
+        );
+        assert_eq!(
+            normalize_cluster_screen_mode(" tesla-worldview "),
+            CLUSTER_SCREEN_MODE_TESLA_WORLDVIEW
+        );
+        assert_eq!(
+            normalize_cluster_screen_mode("9"),
             CLUSTER_SCREEN_MODE_DEFAULT
         );
     }

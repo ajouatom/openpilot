@@ -8,13 +8,14 @@ pub(super) fn specification<'a>(
 ) -> (Vec<&'a str>, Options) {
     let mut names = BASE_TOPICS.to_vec();
     names.extend(cameras.iter().map(String::as_str));
-    names.extend(["accelerometer", "gyroscope", gps]);
+    names.extend(["accelerometer", "gyroscope", gps, "worldViewCanWatchdog"]);
     let mut ignore = vec![
         "accelerometer".into(),
         "gyroscope".into(),
         gps.to_owned(),
         "alertDebug".into(),
         "liveTracks".into(),
+        "worldViewCanWatchdog".into(),
     ];
     if mode.simulation {
         ignore.extend(["driverCameraState".into(), "managerState".into()]);

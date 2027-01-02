@@ -248,7 +248,7 @@ impl ClusterUiRenderer {
         self.trip_cache.invalidate();
     }
     pub fn set_screen_mode(&mut self, mode: i64) {
-        self.screen_mode = if (-1..=6).contains(&mode) { mode } else { 0 };
+        self.screen_mode = if (-1..=8).contains(&mode) { mode } else { 0 };
         self.trip_cache.invalidate();
     }
     pub fn set_panel_layout(&mut self, mode: i64) {
@@ -275,7 +275,7 @@ impl ClusterUiRenderer {
     }
     #[must_use]
     pub fn panel_swap_active(&self) -> bool {
-        self.panel_layout == 1 && !matches!(self.screen_mode, 3 | 6 | 7)
+        self.panel_layout == 1 && !matches!(self.screen_mode, 3 | 6 | 7 | 8)
     }
     #[must_use]
     pub fn information_panel_x(&self, x: f64) -> f64 {

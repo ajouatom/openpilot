@@ -2831,6 +2831,7 @@ dependencies = [
  "openpilot-parallax",
  "openpilot-params",
  "openpilot-usbgpu",
+ "openpilot-worldviewd",
  "rustix",
  "serde",
  "serde_json",
@@ -2955,6 +2956,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "capnp",
+ "crc32fast",
  "libc",
  "openpilot-blink",
  "openpilot-cereal",
@@ -4295,6 +4297,27 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "uuid",
+]
+
+[[package]]
+name = "openpilot-worldviewd"
+version = "0.1.0"
+dependencies = [
+ "capnp",
+ "crc32fast",
+ "flate2",
+ "openpilot-cereal",
+ "openpilot-jetlink",
+ "openpilot-messaging",
+ "openpilot-parallax",
+ "openpilot-params",
+ "rustix",
+ "serde_json",
+ "sha2",
+ "signal-hook",
+ "tar",
+ "ureq",
+ "zstd",
 ]
 
 [[package]]

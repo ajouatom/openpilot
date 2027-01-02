@@ -79,12 +79,15 @@ pub fn settings(params: &Params) -> Result<Settings, Error> {
 }
 
 pub fn desire_config(params: &Params) -> Result<Config, Error> {
+    let wv = crate::worldview::Policy::read(params);
     Ok(Config {
         need_torque: integer(params, "LaneChangeNeedTorque")?,
         bsd: integer(params, "LaneChangeBsd")?,
         // default 0: without BSD seen this drive, an ATC change into an existing lane
         // waits for the driver's nudge; cars without BSD set 1 (driver watches).
-        atc_without_bsd: integer(params, "AtcLaneChangeNoBsd")? == 1,
+        // WorldViewAllowNoBsd=1 with WorldViewDirectControl=1 also permits no-BSD lane changes.
+        atc_without_bsd: integer(params, "AtcLaneChangeNoBsd")? == 1
+            || (wv.direct_control && wv.allow_no_bsd),
         line_check: integer(params, "LaneLineCheck")?,
         // default 0: on the 12-09 drive the NOO model read "solid" on 70-100 % of
         // automatic lane change requests and held them (00000d14)

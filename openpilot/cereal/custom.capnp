@@ -331,13 +331,76 @@ struct NooStop @0xa5cd762cd951a455 {
 	vEgo @10 :Float32;
 }
 
-struct CustomReserved6 @0xf98d843bfd7004a3 {
+struct WorldViewState @0xf98d843bfd7004a3 {
+  connected @0 :Bool;
+  negotiated @1 :Bool;
+  alignState @2 :Alignment;
+  mapHash @3 :UInt64;
+  linkRow @4 :Int32;
+  laneProb @5 :UInt8;
+  latStdCm @6 :UInt16;
+  lonStdCm @7 :UInt16;
+  flashState @8 :Flash;
+  nLanes @9 :UInt8;
+  nAgents @10 :UInt8;
+  nElements @11 :UInt8;
+  activeMode @12 :UInt8;
+  rejectReason @13 :Text;
+  frameId @14 :UInt32;
+  session @15 :UInt32;
+  enum Alignment { locked @0; coarse @1; lost @2; }
+  enum Flash { idle @0; approach @1; check @2; proceed @3; }
 }
 
-struct CustomReserved7 @0xb86e6369214c01c8 {
+struct WorldViewPlan @0xb86e6369214c01c8 {
+  valid @0 :Bool;
+  activeLat @1 :Bool;
+  activeLon @2 :Bool;
+  activeLaneChange @3 :Bool;
+  frameId @4 :UInt32;
+  inferUs @5 :UInt32;
+  backendCode @6 :UInt8;
+  bestMode @7 :UInt8;
+  intent @8 :Intent;
+  stopReason @9 :UInt8;
+  desiredCurvature @10 :Float32;
+  desiredAccel @11 :Float32;
+  trajX @12 :List(Float32);
+  trajY @13 :List(Float32);
+  trajV @14 :List(Float32);
+  safetyBlocked @15 :Bool;
+  rejectReason @16 :Text;
+  captureNs @17 :UInt64;
+  enum Intent { keep @0; lcLeft @1; lcRight @2; turnLeft @3; turnRight @4; stopYield @5; }
 }
 
-struct CustomReserved8 @0xf416ec09499d9d19 {
+struct WorldViewCanWatchdog @0xf416ec09499d9d19 {
+  longActive @0 :Bool;
+  latActive @1 :Bool;
+  planATarget @2 :Float32;
+  ctrlAccel @3 :Float32;
+  canAReqValue @4 :Float32;
+  canAReqRaw @5 :Float32;
+  canAddr @6 :UInt32;
+  aEgo @7 :Float32;
+  dvDt @8 :Float32;
+  brakeIgnored @9 :Bool;
+  resumeIgnored @10 :Bool;
+  steerIgnored @11 :Bool;
+  steerOpposite @12 :Bool;
+  unexpectedBrake @13 :Bool;
+  aEgoSuspect @14 :Bool;
+  brakeLagMs @15 :UInt32;
+  alertsMask @16 :UInt32;
+  brakeSuspect @17 :Bool;
+  canTime @18 :UInt64;
+  canBus @19 :UInt8;
+  canMode @20 :UInt8;
+  stopReq @21 :Bool;
+  fresh @22 :Bool;
+  vEgo @23 :Float32;
+  curvature @24 :Float32;
+  desiredCurvature @25 :Float32;
 }
 
 struct CustomReserved9 @0xa1680744031fdb2d {

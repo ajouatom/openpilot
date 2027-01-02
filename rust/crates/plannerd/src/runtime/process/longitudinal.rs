@@ -90,6 +90,31 @@ impl Planner {
             &mut || clock.monotonic(),
             Some(&mut signals),
         )?;
+        let reset = (if self.config.longitudinal.longitudinal_control {
+            input.control_state == LongControlState::Off
+        } else {
+            !input.enabled
+        }) || decoded.car.v_cruise == 255.
+            || self.carrot.soft_hold_active != 0;
+        if !reset
+            && !decoded.car.gas_pressed
+            && !decoded.car.brake_pressed
+            && !input.force_deceleration
+        {
+            if let Some(sample) = crate::worldview::read(state, clock.message_time()?) {
+                if parameters.integer("WorldViewDirectControl").unwrap_or(0) != 0 {
+                    let cruise_mps =
+                        (self.longitudinal.cruise_kph / 3.6) * self.longitudinal.cluster_ratio;
+                    crate::worldview::apply(
+                        &mut self.longitudinal,
+                        &sample,
+                        decoded.car.v_ego,
+                        parameters.stopping_speed()?,
+                        cruise_mps,
+                    );
+                }
+            }
+        }
         if let Some(status) = warning {
             output.warning(format!("Long mpc reset, solution_status: {status}"))?;
         }

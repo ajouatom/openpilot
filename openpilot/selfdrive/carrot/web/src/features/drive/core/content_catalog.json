@@ -25,6 +25,13 @@
       "supportedSlots": ["primary", "secondary"],
       "supportedSources": ["live", "replay"],
       "singleton": true
+    },
+    {
+      "id": "tesla_worldview",
+      "labelKey": "web_drive_layout_content_tesla_worldview",
+      "supportedSlots": ["primary", "secondary"],
+      "supportedSources": ["live", "replay"],
+      "singleton": true
     }
   ]
 }

@@ -479,6 +479,15 @@ The final `ClusterHudScreenMode` layout is:
 - `5` always shows the driving report.
 - `6` shows external navigation fullscreen.
 - `7` keeps the driving view on the left and the grayscale Nav model map on the right. It preserves the camera/3D view, speed, steering information and alerts while reusing the shared map image. Missing route, GPS, or map data produces a black image or waiting message. The display refreshes at most twice per second; this setting does not select the driving model.
+- `8` shows the Tesla WorldView screen, placing speed, gear, power/regen bar, and WorldView status on the left, the 3D WorldView road, overhead signal gantry, stop bar, and predicted path in the center, and the unified navigation card on the right.
+
+### WorldView Test (NOO)
+
+All settings under `Driving > Steering > WorldView Test (NOO)` default to `0` (off) and are opt-in experimental controls:
+
+- `WorldViewDirectControl` (default `0`): when `0`, WorldView only logs diagnostics and does not actuate the vehicle or download the offline map bundle. When `1`, experimental WorldView lateral, longitudinal, and flashing-red control plus automatic Korean official map download (281 MB) are enabled.
+- `WorldViewAllowNoBsd` (default `0`): when `WorldViewDirectControl=1`, allows WorldView automatic lane changes on vehicles without blind-spot detection (BSD); the driver must verify mirrors directly.
+- `WorldViewAllowCoarseTurn` (default `0`): when `WorldViewDirectControl=1`, allows WorldView lateral and turn control while map alignment is `COARSE` instead of `LOCKED`.
 
 `ClusterHudScreenMode=5` shows a live driving report in the information panel. In default screen mode (`0`), the same report is shown automatically while no live navigation is being received, and the navigation panel returns when reception starts. The report background, cards, outlines, primary text, secondary text, and unavailable-value colors follow the active `ClusterHudTheme`, including Auto, Dark, and Light modes. Its large card summarizes driving time, distance, average and maximum speed, the automated-driving ratio, maximum acceleration/deceleration, and hard acceleration/braking/corner counts. The small card presents CPU load, temperature, memory, and disk use as a 2×2 set of circular gauges. Its lower target plots the stored device pitch (P) vertically and yaw (Y) horizontally relative to the calibrated center while retaining the numeric angles. The driving area retains the branch, network address, and frame-rate status; the core-usage text is omitted when it would overlap the report. In road-camera view, detected vehicles are enclosed by transparent rounded frames whose border retains the existing detection color; ungrouped radar detections use smaller transparent rounded markers in their source color. Vehicle frames use one lightweight outline, and frames that would be partially projected at the screen edge or stretched by a noisy radar heading are omitted.
 

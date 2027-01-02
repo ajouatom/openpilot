@@ -405,7 +405,7 @@ def test_external_hud_brightness_and_orientation_use_catalog_controls(settings, 
     "Info left / driving right",
   ]
   screen_mode = by_name["ClusterHudScreenMode"]
-  assert (screen_mode["min"], screen_mode["max"], screen_mode["default"]) == (-1, 5, 0)
+  assert (screen_mode["min"], screen_mode["max"], screen_mode["default"]) == (-1, 8, 0)
   assert screen_mode["descr"].startswith("-1: 3D 전체화면\n0: 기본(내비/주행 리포트)")
   assert screen_mode["edescr"].startswith("-1: 3D fullscreen\n0: Default (navigation/driving report)")
   assert screen_mode["cdescr"].startswith("-1: 3D全屏\n0: 默认(导航/驾驶报告)")
@@ -587,3 +587,22 @@ def test_carrot_vision_camera_defaults_to_road_and_follows_enable_switch(setting
   items = next(section["items"] for category in categories for group in category["groups"]
                for section in group["sections"] if "CarrotVisionEnabled" in section["items"])
   assert items.index("CarrotVisionCamera") == items.index("CarrotVisionEnabled") + 1
+
+
+def test_worldview_settings_are_opt_in_by_default(settings, params):
+  by_name = {p["name"]: p for p in params}
+  registry = PARAMS_KEYS_PATH.read_text(encoding="utf-8")
+  expected = (
+    ("WorldViewDirectControl", "high"),
+    ("WorldViewAllowNoBsd", "high"),
+    ("WorldViewAllowCoarseTurn", "medium"),
+  )
+  for name, risk in expected:
+    item = by_name[name]
+    assert (item["control"], item["min"], item["max"], item["default"]) == ("toggle", 0, 1, 0)
+    assert item["risk"] == risk
+    assert f'{{"{name}", {{PERSISTENT, INT, "0"}}}}' in registry
+  driving = next(category for category in settings["menu"] if category["id"] == "DRIVING")
+  steering = next(group for group in driving["groups"] if group["id"] == "STEER")
+  wv = next(group for group in steering["groups"] if group["id"] == "STEER_WORLDVIEW")
+  assert wv["params"] == [name for name, _ in expected]

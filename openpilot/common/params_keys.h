@@ -527,4 +527,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"DriverMonitoringMode", {PERSISTENT, INT, "0"}},
     {"CarrotVisionEnabled", {PERSISTENT, BOOL, "0"}},
     {"CarrotVisionCamera", {PERSISTENT, INT, "0"}},
+    {"WorldViewDirectControl", {PERSISTENT, INT, "0"}},
+    {"WorldViewAllowNoBsd", {PERSISTENT, INT, "0"}},
+    {"WorldViewAllowCoarseTurn", {PERSISTENT, INT, "0"}},
 };

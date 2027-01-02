@@ -5,6 +5,9 @@ use std::{path::Path, time::Instant};
 #[derive(Default)]
 pub struct WorldResources {
     pub(super) model: Option<ModelResource>,
+    pub(super) tesla_ego: Option<(String, Option<ModelResource>)>,
+    pub(super) tesla_traffic: Option<ModelResource>,
+    pub(super) tesla_traffic_attempted: bool,
     pub(super) strips: PointCache<PointBuffer3D>,
     attempted: bool,
 }
@@ -61,6 +64,9 @@ impl WorldResources {
     }
     pub fn close_resources(&mut self) {
         self.model = None;
+        self.tesla_ego = None;
+        self.tesla_traffic = None;
+        self.tesla_traffic_attempted = false;
         self.strips.clear();
         self.attempted = false;
     }

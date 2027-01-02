@@ -585,6 +585,8 @@ window.CarrotTranslations.register("en", {
     web_drive_layout_content_vision: "Carrot Vision",
     web_drive_layout_content_navigation: "Carrot Navi",
     web_drive_layout_content_drive_insights: "Drive Insights",
+    web_drive_layout_content_tesla_worldview: "Tesla WorldView",
+    web_tesla_wv_fullscreen: "Fullscreen",
     web_drive_layout_swap: "Swap area content",
     web_drive_layout_reset_hint: "Reset both orientations to fullscreen Carrot Vision in Area 1.",
     drive_content_status_preparing: "Preparing",

@@ -617,6 +617,8 @@ window.CarrotTranslations.register("ko", {
     web_drive_layout_content_vision: "당근비전",
     web_drive_layout_content_navigation: "당근네비",
     web_drive_layout_content_drive_insights: "주행정보",
+    web_drive_layout_content_tesla_worldview: "테슬라 월드뷰",
+    web_tesla_wv_fullscreen: "전체화면",
     web_drive_layout_swap: "영역 콘텐츠 바꾸기",
     web_drive_layout_reset_hint: "가로·세로 화면을 영역 1 전체에 당근비전이 보이도록 초기화함.",
     drive_content_status_preparing: "준비 중",

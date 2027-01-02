@@ -157,6 +157,32 @@ impl SpeedGate {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorldViewSlices {
+    pub traj: [usize; 2],
+    pub mode_logits: [usize; 2],
+    pub costs: [usize; 2],
+    pub intent: [usize; 2],
+    pub stop_reason: [usize; 2],
+    pub ctrl: [usize; 2],
+}
+
+impl WorldViewSlices {
+    pub fn from_spec(spec: &crate::model_spec::ModelSpec) -> Option<Self> {
+        if !spec.worldview() {
+            return None;
+        }
+        Some(Self {
+            traj: spec.range("wv_traj").ok()?,
+            mode_logits: spec.range("wv_mode_logits").ok()?,
+            costs: spec.range("wv_costs").ok()?,
+            intent: spec.range("wv_intent").ok()?,
+            stop_reason: spec.range("wv_stop_reason").ok()?,
+            ctrl: spec.range("wv_ctrl").ok()?,
+        })
+    }
+}
+
 pub struct Runtime {
     work: Option<SyncSender<Work>>,
     results: Receiver<Result<Complete, Error>>,
@@ -189,6 +215,8 @@ pub struct Runtime {
     parallax_model: bool,
     noo_v8: bool,
     kr47: bool,
+    /// Standalone unified WorldView-LS2 (`wvls2-1`) driving graph.
+    worldview_slices: Option<WorldViewSlices>,
     /// Negotiated Jetson-hosted Parallax/NOO v8 v2 wire mode, if any.
     host_parallax: Option<crate::parallax_wire::Mode>,
     /// The last collected frame's outputs, for a Parallax graph.
@@ -245,6 +273,7 @@ impl Runtime {
             parallax_model: false,
             noo_v8: false,
             kr47: false,
+            worldview_slices: None,
             host_parallax: None,
             row: None,
             speed: SpeedGate::default(),
@@ -295,6 +324,7 @@ impl Runtime {
         self.cancel();
         self.model = None;
         self.kr47 = false;
+        self.worldview_slices = None;
         self.row = None;
         self.identity = None;
         self.abandoned = true;
@@ -328,6 +358,7 @@ impl Runtime {
                 // A named slice is a versioned opt-in, independent of the
                 // filename. Do not inject history into N16 or NOO v8.
                 let spec = &model.client.session.spec;
+                self.worldview_slices = WorldViewSlices::from_spec(spec);
                 self.kr47 = self.navigation_model
                     && !self.parallax_model
                     && !self.noo_v8
@@ -423,6 +454,14 @@ impl Runtime {
     /// Whether it is Springbock NOO v8, which needs the maneuver command.
     pub fn noo_v8(&self) -> bool {
         self.noo_v8
+    }
+    /// Whether the connected graph is a standalone unified WorldView-LS2 (`wvls2-1`) model.
+    pub fn worldview_model(&self) -> bool {
+        self.worldview_slices.is_some()
+    }
+    /// Output slice ranges of a connected unified WorldView-LS2 (`wvls2-1`) model.
+    pub fn worldview_slices(&self) -> Option<WorldViewSlices> {
+        self.worldview_slices
     }
     /// Negotiated Jetson-hosted Parallax/NOO v8 mode, when Parallax runs on the peer.
     pub fn host_parallax(&self) -> Option<crate::parallax_wire::Mode> {
@@ -628,6 +667,11 @@ impl Runtime {
         }
         !(self.status.decision.loss_latched && crate::now_ns() > self.deadline.0)
     }
+    /// Reject a Jetlink output that violates physical sanity (e.g. `velocity.x[0]`
+    /// contradicts `carState.vEgo`), triggering immediate fallback to the native model.
+    pub fn reject_output(&mut self, reason: impl std::fmt::Display) {
+        self.lost(reason);
+    }
 }
 fn execute(work: Work) -> Result<Complete, Error> {
     match work {
@@ -672,7 +716,8 @@ fn execute(work: Work) -> Result<Complete, Error> {
             };
             let output = Box::new(model.adapter.parse(&values, deadline)?);
             let row = (model.client.session.spec.parallax()
-                || model.client.session.host_parallax.is_some())
+                || model.client.session.host_parallax.is_some()
+                || model.client.session.spec.worldview())
             .then_some(Row {
                 frame,
                 values,

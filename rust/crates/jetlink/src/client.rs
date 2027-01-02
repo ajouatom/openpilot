@@ -77,6 +77,7 @@ pub struct Client<T: Transport> {
     aux: Option<std::sync::Arc<crate::aux::Hub>>,
     /// The App said `carrot_aux_v1` and the session is up: the hub is live.
     aux_live: bool,
+    world: Option<crate::worldview::Link>,
     /// When `after_reply` last looked for a pick made in P (ns).
     pick_checked_at: u64,
     pub status: std::sync::Arc<std::sync::Mutex<Value>>,
@@ -124,6 +125,10 @@ impl<T: Transport> Client<T> {
         let mut client = serde_json::Map::new();
         client.insert("name".into(), json!("jetlinkd-rs"));
         client.insert("nonce".into(), json!(nonce));
+        client.insert(
+            crate::worldview::KEY.into(),
+            json!(crate::worldview::SCHEMA),
+        );
         if let Some(mode) = parallax_offer {
             client.insert(
                 mode.capability().into(),
@@ -158,6 +163,7 @@ impl<T: Transport> Client<T> {
             client_nonce: None,
             aux: None,
             aux_live: false,
+            world: None,
             pick_checked_at: 0,
             status: std::sync::Arc::new(std::sync::Mutex::new(json!({}))),
             hello_complete: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -346,7 +352,13 @@ impl<T: Transport> Client<T> {
         )?;
         Ok(())
     }
-    fn deliver_aux(&self, message: &Message) -> bool {
+    fn deliver_aux(&mut self, message: &Message) -> bool {
+        if message.header.kind == wire::WV_RESP {
+            if let Some(hub) = &mut self.world {
+                hub.deliver(&message.payload);
+            }
+            return true;
+        }
         if !crate::aux::is_aux(message.header.kind) {
             return false;
         }
@@ -1178,6 +1190,7 @@ impl<T: Transport> Client<T> {
         );
         let output_count = session.output_count()?;
         let has_noo_aux = session.spec.output_slices.contains_key("noo_aux");
+        let is_worldview_unified = session.spec.worldview();
         let ready_sha = session.spec.sha256.clone();
         let packed = session.resting_packed()?;
         self.session = Some(session);
@@ -1205,6 +1218,9 @@ impl<T: Transport> Client<T> {
         }
         // Held until the device is parked; see idle_inner.
         self.app_request_pending = follows_app;
+        if !is_worldview_unified && self.aux.is_some() && crate::worldview::offered(&hello) {
+            self.world = crate::worldview::Link::open().ok();
+        }
         if aux_offered {
             if let Some(hub) = &self.aux {
                 hub.set_link(true, aux_compact);
@@ -1464,13 +1480,25 @@ impl<T: Transport> Client<T> {
                 | if map.is_some() { NAV_MAP_FLAG } else { 0 };
             let map_sent = map.is_some();
             let image = map.as_deref().unwrap_or_default();
+            let wv_block = if self.session_contract().spec.worldview() {
+                // Fail closed when worldviewd SHM is absent or stale: sending a
+                // zeroed WVU1 block feeds wv_ego=0 m/s and collapses model plans.
+                Some(
+                    crate::worldview_u1::latest_wvu1(crate::now_ns())
+                        .ok_or(Error::Contract("worldviewd tokens missing or stale"))?,
+                )
+            } else {
+                None
+            };
+            let wv_bytes = wv_block.as_ref().map_or(&[][..], |b| b.as_slice());
             // The v2 codec expects compact map pixels before the navigation vector.
             let (controls, navigation) = if v2_map && map_sent {
                 packed.split_at(12)
             } else {
                 (packed, &packed[..0])
             };
-            let size = 8 + warped.len() + std::mem::size_of_val(packed) + image.len();
+            let size =
+                8 + warped.len() + std::mem::size_of_val(packed) + image.len() + wv_bytes.len();
             let seq = self.send_with(8, size, deadline, |bytes| {
                 bytes.extend(frame.to_le_bytes());
                 bytes.extend(flags.to_le_bytes());
@@ -1482,6 +1510,7 @@ impl<T: Transport> Client<T> {
                 for value in navigation {
                     bytes.extend(value.to_le_bytes());
                 }
+                bytes.extend_from_slice(wv_bytes);
             })?;
             (seq, map_sent, omitted)
         };
@@ -1579,7 +1608,15 @@ impl<T: Transport> Backend for Client<T> {
                 return Err(Error::Contract("Orin model picked on the comma"));
             }
         }
-        self.pump_aux()
+        self.pump_aux()?;
+        if let Some(body) = self.world.as_mut().and_then(|h| h.next_request()) {
+            let result = Deadline::after(Duration::from_millis(3))
+                .and_then(|deadline| self.send(wire::WV_REQ, &body, deadline));
+            if result.is_err() {
+                self.world = None;
+            }
+        }
+        Ok(())
     }
     fn idle(&mut self) -> Result<(), Error> {
         Client::idle(self)
@@ -1630,6 +1667,7 @@ impl<T: Transport> Backend for Client<T> {
         self.dead
     }
     fn close(&mut self) {
+        self.world = None;
         if self.aux_live {
             self.aux_live = false;
             if let Some(hub) = &self.aux {
@@ -1753,6 +1791,26 @@ mod tests {
         client.ready = true;
         client
     }
+    #[test]
+    fn worldview_response_never_satisfies_or_discards_the_driving_reply() {
+        let values = vec![0.25; contract::OUTPUT_FLOATS];
+        let mut wv = reply(1, 42, 0, &[]);
+        wv.header.kind = wire::WV_RESP;
+        let mut client = client(vec![wv, reply(1, 42, 0, &values)]);
+        let answer = client
+            .infer(
+                42,
+                &vec![0; contract::WARPED_BYTES],
+                &[0.; 12],
+                Deadline::after(Duration::from_secs(1)).unwrap(),
+                true,
+            )
+            .unwrap();
+        assert_eq!(answer, values);
+        assert!(!client.dead());
+        assert_eq!(client.transport.sent, 1);
+    }
+
     #[test]
     fn sequence_exhaustion_closes_before_sending() {
         // Given the final safe wire sequence has already been used.

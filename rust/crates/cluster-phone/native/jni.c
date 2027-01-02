@@ -13,6 +13,7 @@
 void *carrot_hud_new(const char *root, const char *params_dir, int width, int height);
 int carrot_hud_feed(void *handle, const uint8_t *data, size_t len);
 int carrot_hud_navi(void *handle, const uint8_t *data, size_t len);
+int carrot_hud_set_screen_mode(void *handle, int mode);
 int carrot_hud_render(void *handle, int utc_offset_seconds, uint8_t *out, size_t capacity);
 const char *carrot_hud_error(void);
 void carrot_hud_free(void *handle);
@@ -112,6 +113,12 @@ jint FN(nativeNavi)(JNIEnv *env, jclass cls, jlong handle, jbyteArray data, jint
   int result = carrot_hud_navi((void *)(intptr_t)handle, (const uint8_t *)bytes, (size_t)len);
   (*env)->ReleaseByteArrayElements(env, data, bytes, JNI_ABORT);
   return result;
+}
+
+jboolean FN(nativeSetScreenMode)(JNIEnv *env, jclass cls, jlong handle, jint mode) {
+  (void)env;
+  (void)cls;
+  return carrot_hud_set_screen_mode((void *)(intptr_t)handle, (int)mode) == 0 ? JNI_TRUE : JNI_FALSE;
 }
 
 jboolean FN(nativeRender)(JNIEnv *env, jclass cls, jlong handle,

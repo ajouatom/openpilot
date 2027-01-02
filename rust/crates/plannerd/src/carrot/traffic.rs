@@ -45,7 +45,10 @@ impl CarrotPlanner {
         let model_v = self.velocity_filter.mean()?;
         let start = model_v > 5. || model_v > first_v + 2.;
         let speed_kph = input.car.v_ego * 3.6;
-        let stop = if speed_kph < 1. {
+        let speed_mismatch = input.car.v_ego > 3. && (first_v - input.car.v_ego).abs() > 2.5;
+        let stop = if speed_mismatch {
+            false
+        } else if speed_kph < 1. {
             model_x < 20. && model_v < 10.
         } else if speed_kph < 82. {
             // joongyu01: a paddle stop looks for the light past a moving lead.

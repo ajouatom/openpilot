@@ -1,7 +1,7 @@
 use super::{compact, Mode, Spec};
 use crate::{http::RequestBody, Value};
 use hyper::{Request, StatusCode};
-const RAW: [&str; 23] = [
+const RAW: [&str; 26] = [
     "selfdriveState",
     "carState",
     "controlsState",
@@ -25,6 +25,9 @@ const RAW: [&str; 23] = [
     "cameraOdometry",
     "livePose",
     "carrotNavi",
+    "worldViewState",
+    "worldViewPlan",
+    "nooAux",
 ];
 fn strip(value: &str) -> &str {
     value.trim_matches(|c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c))
