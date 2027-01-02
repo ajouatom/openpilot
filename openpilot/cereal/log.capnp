@@ -742,6 +742,7 @@ struct RadarState @0x9a185389d6fdd05f {
   leadsRight2 @20 : List(LeadData);
   leadsCutIn @21 : List(LeadData);
   leadCutInRisk @22 : LeadData;
+  leadNext @23 : LeadData;  # front radar only: the car in our lane ahead of leadOne (logged, nothing drives on it)
 
   struct LeadData {
     dRel @0 :Float32;

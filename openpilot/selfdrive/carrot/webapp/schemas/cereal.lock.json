@@ -4,7 +4,7 @@
   "services_sha256": "00c260b684d3d094a81597ecd85f30850e63a87175b3e75eac81d84fe608b90a",
   "schemas": {
     "openpilot/cereal/log.capnp": {
-      "sha256": "f0cc819e051bb4c90ece7d530eacde8261d43b91e1fc5c59f7dfe340c94f9383",
+      "sha256": "9a5bc14b47bdff24f064ff382a02f3e1b7294b641b72c35480ed96889ea02d25",
       "imports": [
         "/include/c++.capnp",
         "/car.capnp",

@@ -81,6 +81,10 @@ pub fn publication(
         radar.reborrow().init_lead_cut_in_risk(),
         &output.lead_cutin_risk.unwrap_or_default(),
     )?;
+    lead(
+        radar.reborrow().init_lead_next(),
+        &output.lead_next.unwrap_or_default(),
+    )?;
     leads(
         radar
             .reborrow()

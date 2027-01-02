@@ -34,6 +34,17 @@ fn pick_two(leads: &[Lead]) -> Vec<Lead> {
     }
     result
 }
+/// The nearest moving front-radar point in our lane beyond the lead. Not from
+/// `leads_center`: that list has the corner radars, whose far points are too
+/// noisy in acceleration, and no front points that we close in on fast.
+fn next_in_lane<'a>(points: &'a [Point], path: &Path, lead: &Lead) -> Option<(&'a Point, f64)> {
+    points
+        .iter()
+        .filter(|p| p.source == "frontRadar" && p.v_lead > 2. && p.d_rel > lead.d_rel + 6.)
+        .map(|point| (point, path.project(point.d_rel, point.y_rel).d_path))
+        .filter(|(_, d_path)| d_path.abs() < 1.3)
+        .min_by(|(a, _), (b, _)| a.d_rel.total_cmp(&b.d_rel))
+}
 fn candidate(lead: Lead, point: &Point) -> Candidate {
     Candidate {
         lead,
@@ -626,6 +637,11 @@ impl<P: crate::predictor::CutOutPredictor> Controller<P> {
         if scc_lead.is_some_and(|scc| lead_two.is_none_or(|lead| scc.d_rel < lead.d_rel)) {
             lead_two = scc_lead;
         }
+        let lead_next = lead_one
+            .filter(|lead| lead.radar)
+            .and_then(|lead| next_in_lane(&points, &path, &lead))
+            // only logged, so a failure here must not cost the leads above
+            .and_then(|(point, d_path)| self.radar_lead(point, d_path, 0.03, 0.).ok());
         confirmed_leads.sort_by(|a, b| a.d_rel.total_cmp(&b.d_rel));
         Ok(Output {
             lead_one,
@@ -639,6 +655,7 @@ impl<P: crate::predictor::CutOutPredictor> Controller<P> {
             leads_right,
             leads_cutin: confirmed_leads,
             lead_cutin_risk,
+            lead_next,
         })
     }
 }
@@ -646,6 +663,35 @@ impl<P: crate::predictor::CutOutPredictor> Controller<P> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_next_car_is_a_moving_front_point_in_our_lane_beyond_the_lead() -> Result<(), Error> {
+        let path = Path::new(&[[0., 0.], [100., 0.]])?;
+        let point = |track_id, source: &str, d_rel, y_rel, v_lead| Point {
+            track_id: TrackId(track_id),
+            source: source.into(),
+            d_rel,
+            y_rel,
+            v_lead,
+            ..Point::default()
+        };
+        let lead = Lead {
+            d_rel: 20.,
+            ..Lead::default()
+        };
+        let points = [
+            point(1, "frontRadar", 60., 0., 15.),
+            point(2, "frontRadar", 50., 0.5, 15.),
+            point(3, "corner235", 40., 0., 15.),
+            point(4, "frontRadar", 40., 2., 15.),
+            point(5, "frontRadar", 40., 0., 0.5),
+            point(6, "frontRadar", 25., 0., 15.),
+        ];
+        let next = next_in_lane(&points, &path, &lead);
+        assert_eq!(next.map(|(p, _)| p.track_id), Some(TrackId(2)));
+        assert!(next_in_lane(&points[2..], &path, &lead).is_none());
+        Ok(())
+    }
 
     #[test]
     fn duplicate_track_ids_keep_separate_visibility_and_projection() -> Result<(), Error> {
