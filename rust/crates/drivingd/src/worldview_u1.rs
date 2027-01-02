@@ -614,9 +614,7 @@ mod tests {
         // Constant left turn (k = +0.02 1/m, v0 = 10 m/s, dv = 0):
         // WorldView left turn must map to NEGATIVE openpilot Y, yaw, and action[0]!
         let mut ctrl = [0.0f32; 17];
-        for i in 8..17 {
-            ctrl[i] = 0.02;
-        }
+        ctrl[8..].fill(0.02);
         let mut plan = [[0.0f32; 15]; 33];
         let (act, k_op) = synthesize_from_ctrl(&ctrl, 10.0, 0.2, 0.3, &mut plan);
         // k_op = -0.02 (right-positive openpilot), act[0] = -0.02 * 100 = -2.0 m/s^2.

@@ -290,12 +290,15 @@ impl ForecastLaneMovement {
         } else {
             (old_right, -old_left)
         };
-        if !finite(&[now, left, right, car.v_ego])
-            || !(now - stamp > 0. && now - stamp <= 0.15)
-            || car.steering_pressed
-            || !(left < 0. && 0. < right)
-            || !(2.5 < right - left && right - left < 5.5)
-            || car.v_ego < 30. / 3.6
+        if !(finite(&[now, left, right, car.v_ego])
+            && now - stamp > 0.
+            && now - stamp <= 0.15
+            && !car.steering_pressed
+            && left < 0.
+            && 0. < right
+            && 2.5 < right - left
+            && right - left < 5.5
+            && car.v_ego >= 30. / 3.6)
         {
             m.reason = "cancelled";
             return false;

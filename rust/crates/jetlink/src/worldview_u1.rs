@@ -7,7 +7,7 @@
 //! - `8..12`:  body_len `u32 = 15370` (LE)
 //! - `12..16`: IEEE CRC32 `u32` over bytes `16..15386`
 //! - `16..15064`: FP16 tokens in order `lane(96x56)`, `agent(32x52)`, `element(16x14)`,
-//!                `route(16x12)`, `ego(1x68)` (7,524 f16 = 15,048 B)
+//!   `route(16x12)`, `ego(1x68)` (7,524 f16 = 15,048 B)
 //! - `15064..15386`: FP16 `wv_mask[161]` (`0x0000` or `0x3C00`, 322 B)
 use std::{
     fs, io,

@@ -113,7 +113,7 @@ impl Buffer {
         self.alerts.update(t, sound);
     }
     pub fn push(&mut self, t: u64, bytes: &[u8]) {
-        if bytes.is_empty() || bytes.len() % 2 != 0 || bytes.len() > 2 * KEEP {
+        if bytes.is_empty() || !bytes.len().is_multiple_of(2) || bytes.len() > 2 * KEEP {
             self.reset();
             return;
         }
@@ -143,7 +143,7 @@ impl Buffer {
             return None;
         }
         let count = FRAMES.min(1 + (h.pcm.len() - WIN) / HOP);
-        let keep = if h.added % HOP == 0 {
+        let keep = if h.added.is_multiple_of(HOP) {
             count.saturating_sub(h.added / HOP).min(h.frames.len())
         } else {
             0

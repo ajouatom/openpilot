@@ -36,8 +36,7 @@ impl Observation {
     }
     fn agent(&mut self, x: f32, y: f32, v: f32, vy: f32, radar: bool, p: f32) {
         if ![x, y, v, vy, p].into_iter().all(f32::is_finite)
-            || x < -15.
-            || x > 150.
+            || !(-15. ..=150.).contains(&x)
             || y.abs() > 40.
             || p < 0.5
         {

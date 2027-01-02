@@ -448,6 +448,10 @@ impl Readout {
 
     /// The curvature to steer while a right turn is under way, else None.
     /// `parallax` is Parallax's own request when it steers.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Keep the existing Parallax readout API"
+    )]
     pub fn select(
         &mut self,
         frame: u64,
@@ -508,6 +512,10 @@ impl Readout {
         (self.phase != 0 && request.is_finite()).then_some(request)
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Keep each turn signal explicit at the readout call"
+    )]
     fn turn(
         &mut self,
         v: f64,

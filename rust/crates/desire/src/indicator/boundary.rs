@@ -225,8 +225,9 @@ impl BoundaryIndicator {
         let left = *model.lane_lines[1].first()?;
         let right = *model.lane_lines[2].first()?;
         let probs = [model.lane_line_probs[1], model.lane_line_probs[2]];
-        if !finite(&[left, right, probs[0], probs[1], car.steering_torque])
-            || !(left < 0. && 0. < right)
+        if !(finite(&[left, right, probs[0], probs[1], car.steering_torque])
+            && left < 0.
+            && 0. < right)
         {
             self.reset_geometry();
             return Some(());

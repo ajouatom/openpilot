@@ -187,7 +187,7 @@ const U8_TO_F32: [f32; 256] = {
 /// `input` (float32 bytes) as uint8 when every value is a byte / 255, as
 /// xiaoge prepares its images; None when any is not, so it goes as float32.
 fn exact_u8(input: &[u8]) -> Option<Vec<u8>> {
-    if input.len() % 4 != 0 {
+    if !input.len().is_multiple_of(4) {
         return None;
     }
     let mut out = Vec::with_capacity(input.len() / 4);

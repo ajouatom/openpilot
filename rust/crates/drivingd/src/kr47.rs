@@ -186,6 +186,10 @@ impl History {
 
 impl Kr47 {
     /// Only the previous accepted publication may influence these inputs.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Keep the existing KR47 frame preparation API"
+    )]
     pub fn prepare(
         &mut self,
         v: &mut Vector,

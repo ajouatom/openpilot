@@ -346,6 +346,10 @@ impl ObservationFeedback {
         self.value.get("tap").cloned().unwrap_or(Value::Null)
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Keep the existing observation and acknowledgement API"
+    )]
     pub fn activation(
         &mut self,
         now: f64,

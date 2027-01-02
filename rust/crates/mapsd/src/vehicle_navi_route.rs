@@ -892,7 +892,8 @@ pub fn route_curves(route: &[[f64; 2]]) -> Vec<(f64, f64, [f64; 2])> {
     let heading = unwrap(&d.iter().map(|v| v[0].atan2(v[1])).collect::<Vec<_>>());
     let half = ((RAMP_CURVE_WINDOW_M / RAMP_CURVE_SAMPLE_M / 2.).round() as usize).max(1);
     let mut curves = Vec::new();
-    let mut run: Option<(usize, (f64, f64, [f64; 2]))> = None;
+    type Apex = (f64, f64, [f64; 2]);
+    let mut run: Option<(usize, Apex)> = None;
     // The total heading change across the run (window edges included)
     // separates real curves from junction kinks.
     let close = |curves: &mut Vec<_>, start: usize, end: usize, apex| {
@@ -1059,7 +1060,8 @@ struct Straight {
 }
 
 fn advance(gps: &NavigationPosition, now: f64) -> f64 {
-    (gps.speed * (now - gps.time).max(0.).min(0.5)).max(0.)
+    let elapsed = (now - gps.time).max(0.);
+    (gps.speed * elapsed.min(0.5)).max(0.)
 }
 
 /// Stateful local route synthesizer with temporal junction lock-on for stock navi.

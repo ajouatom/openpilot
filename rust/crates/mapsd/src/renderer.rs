@@ -236,6 +236,7 @@ impl RenderResult {
 
 /// Decoded segments per tile; a small LRU. The decoded roads of the few
 /// tiles around the car are kept apart for `view_roads`.
+#[derive(Default)]
 pub struct MapRenderer {
     cache: HashMap<(u64, u64), Option<Vec<Segment>>>,
     order: VecDeque<(u64, u64)>,
@@ -243,16 +244,8 @@ pub struct MapRenderer {
     decoded_order: VecDeque<(u64, u64)>,
 }
 
-impl Default for MapRenderer {
-    fn default() -> Self {
-        Self {
-            cache: HashMap::new(),
-            order: VecDeque::new(),
-            decoded: HashMap::new(),
-            decoded_order: VecDeque::new(),
-        }
-    }
-}
+type VisibleRoad<'a> = (Vec<[f64; 2]>, &'a Road);
+type ProjectedSegment = ([f64; 2], [f64; 2], f64, i8, [bool; 2]);
 
 impl MapRenderer {
     fn roads(
@@ -351,7 +344,7 @@ impl MapRenderer {
         source: &mut dyn TileSource,
         longitude: f64,
         latitude: f64,
-    ) -> Result<(Vec<(Vec<[f64; 2]>, &Road)>, bool), Error> {
+    ) -> Result<(Vec<VisibleRoad<'_>>, bool), Error> {
         let (wanted, mut complete) = Self::view_tiles(longitude, latitude);
         for &key in &wanted {
             if let Some(index) = self.decoded_order.iter().position(|&tile| tile == key) {
@@ -426,7 +419,7 @@ impl MapRenderer {
                 interpolate_width(style_zoom, casing),
             ]
         });
-        let mut projected: Vec<([f64; 2], [f64; 2], f64, i8, [bool; 2])> = Vec::new();
+        let mut projected: Vec<ProjectedSegment> = Vec::new();
         for (x, y) in wanted {
             match self.roads(source, x, y)? {
                 None => complete = false,

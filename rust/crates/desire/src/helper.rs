@@ -582,6 +582,8 @@ impl DesireHelper {
             self.tesla.lane_direction = if atc == 1 { 1 } else { 2 };
         }
         if permitted && direction == 0 && !self.tesla.journey.consumed {
+            // max also supplies the minimum lookahead for NaN speeds.
+            let lookahead = (car.v_ego * 8. + 20.).max(40.);
             if self.tesla.lane_direction != 0 {
                 direction = self.tesla.lane_direction;
             } else if !self.tesla.lane_completed
@@ -590,7 +592,7 @@ impl DesireHelper {
                 && matches!(self.atc_type.as_str(), "atc left" | "atc right")
                 && matches!(nav.x_turn_info, 1 | 2)
                 && 0. < nav.x_dist_to_turn
-                && nav.x_dist_to_turn <= (car.v_ego * 8. + 20.).max(40.).min(250.)
+                && nav.x_dist_to_turn <= lookahead.min(250.)
             {
                 direction = if nav.x_turn_info == 1 { 1 } else { 2 };
             }

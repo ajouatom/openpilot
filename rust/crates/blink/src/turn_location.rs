@@ -50,7 +50,7 @@ impl TurnLocation {
         else {
             return this;
         };
-        if !heading.is_finite() || !distance.is_finite() || !(distance > 0. && distance <= 150.) {
+        if !(heading.is_finite() && distance.is_finite() && distance > 0. && distance <= 150.) {
             return this;
         }
         let (east, north) = offset((target.0, target.1), (position.0, position.1));

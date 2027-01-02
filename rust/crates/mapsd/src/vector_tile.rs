@@ -119,7 +119,7 @@ fn decode_value(data: &[u8]) -> Result<Value<'_>, Error> {
 
 fn string<'a>(value: Option<&Value<'a>>) -> Cow<'a, str> {
     match value {
-        Some(Value::Text(t)) => String::from_utf8_lossy(*t),
+        Some(Value::Text(t)) => String::from_utf8_lossy(t),
         _ => Cow::Borrowed(""),
     }
 }

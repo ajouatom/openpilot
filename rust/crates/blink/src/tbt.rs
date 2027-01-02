@@ -190,9 +190,10 @@ impl TbtBlinker {
             .last_time
             .is_some_and(|t| !(0. ..=0.35).contains(&(i.now - t)));
         self.last_time = Some(i.now);
-        if !i.enabled
-            || !i.distance_limit.is_finite()
-            || !(0. < i.distance_limit && i.distance_limit <= f64::from(RIGHT_LANE_CHANGE_MAX_M))
+        if !(i.enabled
+            && i.distance_limit.is_finite()
+            && 0. < i.distance_limit
+            && i.distance_limit <= f64::from(RIGHT_LANE_CHANGE_MAX_M))
         {
             self.phase = "idle";
             self.ready_since = None;

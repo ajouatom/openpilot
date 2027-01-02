@@ -148,7 +148,7 @@ impl Reader {
         let age = crate::now_ns().checked_sub(ready);
         if tail[..16] != self.nonce
             || sequence != self.sequence.wrapping_add(1)
-            || !age.is_some_and(|age| age <= MAX_AGE_NS)
+            || age.is_none_or(|age| age > MAX_AGE_NS)
         {
             return Err(Error::Contract("stale or foreign shared input"));
         }

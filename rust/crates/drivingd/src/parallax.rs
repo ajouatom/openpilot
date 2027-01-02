@@ -48,6 +48,10 @@ pub struct Frame {
     pub right_hand_drive: bool,
 }
 
+#[expect(
+    clippy::large_enum_variant,
+    reason = "Keep frame predictions on the stack without a per-frame allocation"
+)]
 enum Prediction {
     Local(Forecast, Action, f64),
     Host(HostAction, Option<HostScene>),
@@ -526,7 +530,7 @@ impl Parallax {
         out.set_noo_curvature(answer.noo_curvature.unwrap_or_default() as f32);
         out.set_execution_ms((self.spent.as_secs_f64() * 1e3) as f32);
         match &answer.prediction {
-            None => return Ok(()),
+            None => Ok(()),
             Some(Prediction::Host(own, scene)) => {
                 if let Some(scene) = scene.as_ref().filter(|_| request.is_some()) {
                     let mut display = out.reborrow().init_scene();
@@ -555,7 +559,7 @@ impl Parallax {
                 out.set_acceleration(own.acceleration);
                 out.set_curvature(own.curvature);
                 out.set_should_stop(own.should_stop);
-                return Ok(());
+                Ok(())
             }
             Some(Prediction::Local(forecast, own, speed)) => {
                 if let Some(scene) = forecast.output.scene.as_ref().filter(|_| request.is_some()) {
@@ -597,7 +601,7 @@ impl Parallax {
                     |side: usize| -> [f32; 6] { forecast.output.blinkers.map(|both| both[side]) };
                 out.set_left_blinker(&lamp(0)[..])?;
                 out.set_right_blinker(&lamp(1)[..])?;
-                return Ok(());
+                Ok(())
             }
         }
     }

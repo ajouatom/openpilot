@@ -293,17 +293,17 @@ fn candidate(
     let mut back = 0.;
     let mut edge = 0.;
     let mut leave = false;
-    for j in 0..2 {
+    for (j, &distance) in far.iter().enumerate() {
         let l = if j == 0 { r.l } else { -r.l };
         let out =
-            !r.turn[j] && far[j] + l > (r.w * 0.5 - 0.945 + 0.15).max(l + 0.1) || id / 4 == j + 1;
+            !r.turn[j] && distance + l > (r.w * 0.5 - 0.945 + 0.15).max(l + 0.1) || id / 4 == j + 1;
         leave |= out;
         if out && r.blocked[j] {
-            back += 100. * far[j];
+            back += 100. * distance;
             q.lat = true
         }
         if r.ok && !r.neighbors[j] && !r.turn[j] {
-            edge += (far[j] + l - (r.w * 0.5 - 0.945 - 0.1).max(l + 0.05)).max(0.)
+            edge += (distance + l - (r.w * 0.5 - 0.945 - 0.1).max(l + 0.05)).max(0.)
         }
     }
     let mut pen = 0.;
