@@ -72,7 +72,8 @@ import { setWebSettingByKey, setWebSettingsByKeys } from "./state.js";
         selectedIds: [],
       });
       return (Array.isArray(descriptors) ? descriptors : [])
-        .filter((descriptor) => descriptor?.id && descriptor?.labelKey);
+        // the 3D driving view takes Carrot Vision's place by its own button, for one browser
+        .filter((descriptor) => descriptor?.id && descriptor?.labelKey && descriptor.id !== "drive_3d");
     } catch (_) {
       return [];
     }

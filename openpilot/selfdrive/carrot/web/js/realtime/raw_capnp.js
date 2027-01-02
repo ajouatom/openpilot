@@ -1192,6 +1192,8 @@ carrotRawCapnpGlobal.CarrotRawCapnp = (() => {
     },
     framedMessageByteLength,
     decodeReplayEvent,
+    // For a view that reads a few fields only, or ones the schemas above do not have: schemas { service: { fields } }.
+    decodeEventFields,
     deriveHudPayload,
   };
 })();

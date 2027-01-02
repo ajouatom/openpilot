@@ -430,7 +430,7 @@ function bindCarrotNaviFullscreenOnTap() {
 
 function shouldKeepCarrotFullscreen() {
   return document.body?.dataset?.page === "carrot"
-    && (isCarrotVisionActive() || isCarrotNavigationContentActive())
+    && (isCarrotVisionActive() || isCarrotNavigationContentActive() || window.DriveWorkspaceRuntime?.slotForContent?.("drive_3d"))
     && !window.CarrotMiniHudMode?.isActive?.();
 }
 

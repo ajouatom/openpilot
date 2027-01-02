@@ -8,6 +8,7 @@ import { validateDriveContentCatalog } from "../features/drive/core/registry.js"
 import { installDriveWorkspaceFacade } from "../features/drive/core/workspace.js";
 import { installDriveWorkspaceRuntimeFacade } from "../features/drive/core/workspace_runtime.js";
 import { createDriveContentPlatformRegistry } from "../features/drive/factory_catalog.js";
+import { drive3dDescriptor, installDriveViewButton } from "../features/drive/contents/drive3d/content.js";
 import { installDriveLiveStateProviderFacade } from "../features/drive/core/live_state_provider.js";
 import { installDriveDataActivityFacade } from "../shared/activity/drive_data.js";
 import {
@@ -29,6 +30,7 @@ installDriveLiveStateProviderFacade(target);
 installDriveContentFacade(target);
 installDriveWorkspaceFacade(target);
 const registry = createDriveContentPlatformRegistry(catalog, target);
+registry.register(drive3dDescriptor(target));
 const layoutSpec = createDriveLayoutSpec({
   registry,
   contentDefaults: catalog.defaults,
@@ -78,6 +80,7 @@ function finalizeDrivePlatform() {
     if (!primaryContent || !secondaryContent) {
       throw new Error("Drive workspace content assignments are unavailable");
     }
+    installDriveViewButton(target);
     finalized = true;
     return true;
   } catch (error) {
