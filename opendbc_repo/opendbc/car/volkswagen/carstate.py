@@ -17,6 +17,7 @@ class CarState(CarStateBase):
     self.button_states = {button.event_type: False for button in self.CCP.BUTTONS}
     self.esp_hold_confirmation = False
     self.long_control_inhibit = False  # MEB: 차가 종방향 제어를 일시 거부 중 (VMM_02)
+    self.hms_holding = False  # MEB GEN2: 홀드 매니저가 실제로 정차 유지 중 (VMM_02)
     self.upscale_lead_car_signal = False
     self.eps_stock_values = False
     # MEB (VW ID.4/ID.5) state - ported from infiniteCable2 via id4-meb branch
@@ -295,6 +296,11 @@ class CarState(CarStateBase):
     # 이 상태에서 출발요청(ACC_Anfahren)을 넣으면 TSK가 폴트난다 (commaai/opendbc).
     # 2 = inhibited. 실차 rlog 검증: MK1/MK2 모두 평시 1(not_inhibited)로 안정적으로 읽힘.
     self.long_control_inhibit = pt_cp.vl["VMM_02"]["Long_Control_Inhibit"] == 2
+
+    # 홀드 매니저가 실제로 차를 잡고 있는지. 잡고 있지 않을 때 출발요청(ANFAHREN)을 보내면
+    # TSK가 폴트난다 (commaai/opendbc 229dc7062). 1 = holding, 2024+ 전용 신호.
+    if self.CP.flags & VolkswagenFlags.MEB_GEN2:
+      self.hms_holding = pt_cp.vl["VMM_02"]["HMS_Status"] == 1
 
     # ACC/크루즈 상태
     ret.cruiseState.available  = pt_cp.vl["Motor_51"]["TSK_Status"] in (2, 3, 4, 5)
