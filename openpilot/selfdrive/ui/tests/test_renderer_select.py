@@ -22,7 +22,7 @@ def device(monkeypatch, tmp_path):
   toggle.write_text('1')
   boot = tmp_path / 'boot_id'
   boot.write_text('boot-1')
-  state = NS(value=1, toggle=toggle, boot=boot, logs=[], resets=0, stamp=0)
+  state = NS(value=1, commit='a' * 40, toggle=toggle, boot=boot, logs=[], resets=0, stamp=0)
 
   def set_toggle():
     state.stamp += 1_000_000_000
@@ -40,6 +40,8 @@ def device(monkeypatch, tmp_path):
     state.resets += 1
   log = NS(info=state.logs.append, warning=state.logs.append, error=state.logs.append)
   def get(key, return_default=False):
+    if key == 'GitCommit':
+      return state.commit
     return 1 if return_default and state.value is None else state.value
 
   monkeypatch.setitem(sys.modules, 'openpilot.common.params',
@@ -230,17 +232,66 @@ def die_in(device, host, name):
   host[-1].drawing(True)
 
 
-def test_a_device_that_goes_off_while_drawing_gets_the_legacy_ui_next(device, host):
-  die_in(device, host, 'a')
-  device.reboot('b')
-  assert rs.load_native() is None and rs.load_native() is None
-  assert 'device went off' in device.logs[-1]
-  die_in(device, host, 'c')
-  for name in ('d', 'e', 'f'):
-    device.reboot(name)
-    assert rs.load_native() is None, name
-  device.set_toggle()
+def test_interrupted_draw_protects_one_boot_without_permanent_lockout(device, host):
+  for i in range(4):
+    die_in(device, host, f'drive-{i}')
+    device.reboot(f'recovery-{i}')
+    assert rs.load_native() is None and rs.load_native() is None
+    assert 'drawing' in device.logs[-1]
+  device.reboot('retry')
   assert rs.load_native() == 'host'
+
+
+@pytest.mark.parametrize('previous', [
+  {'drawing': 'old-boot'}, {'deaths': 2, 'boots': 2}, {'boots': 3, 'tried': 'old-boot', 'failed': 'old-boot'},
+])
+def test_first_upgrade_retries_unversioned_history_once(device, host, previous):
+  path = rs.store() / 'onroad_native.failures.json'
+  path.parent.mkdir()
+  path.write_text(json.dumps({'toggle': device.toggle.stat().st_mtime_ns, **previous}))
+  fail_in(device, host, 'a', 'b', 'c')
+  device.reboot('d')
+  assert rs.load_native() is None and '3 boots in a row' in device.logs[-1]
+
+
+@pytest.mark.parametrize('failure', ['interrupted', 'crashes'])
+def test_update_retries_without_rewriting_settings(device, host, failure):
+  stamp = device.toggle.stat().st_mtime_ns
+  if failure == 'interrupted':
+    die_in(device, host, 'old')
+  else:
+    fail_in(device, host, 'a', 'b', 'c')
+  device.commit = 'b' * 40
+  device.reboot('updated')
+  assert rs.load_native() == 'host'
+  assert device.toggle.stat().st_mtime_ns == stamp
+  host[-1].record('renderer failed (-5)')
+  assert rs.load_native() is None
+
+
+def test_manual_legacy_survives_an_update(device, host):
+  fail_in(device, host, 'a', 'b', 'c')
+  device.value = 0
+  device.set_toggle()
+  device.commit = 'b' * 40
+  device.reboot('updated')
+  assert rs.load_native() is None and len(host) == 3
+
+
+def test_missing_commit_does_not_unlock_a_failed_renderer(device, host):
+  fail_in(device, host, 'a', 'b', 'c')
+  device.commit = None
+  device.reboot('unknown')
+  assert rs.load_native() is None and '3 boots in a row' in device.logs[-1]
+
+
+def test_interrupted_draw_does_not_count_as_a_renderer_crash(device, host):
+  die_in(device, host, 'cut')
+  device.reboot('recovery')
+  assert rs.load_native() is None
+  fail_in(device, host, 'a', 'b', 'c')
+  device.reboot('d')
+  assert rs.load_native() is None and '3 boots in a row' in device.logs[-1]
 
 
 @pytest.mark.parametrize('end', ['gave the display back', 'closed', 'drew long enough'])
@@ -259,14 +310,14 @@ def test_power_loss_after_a_good_end_is_not_a_death(device, host, monkeypatch, e
   assert rs.load_native() == 'host'
 
 
-def test_a_long_drive_forgets_an_earlier_death(device, host, monkeypatch):
+def test_a_long_drive_clears_the_drawing_marker(device, host, monkeypatch):
   die_in(device, host, 'a')
   device.reboot('b')
   assert rs.load_native() is None
   die_in(device, host, 'c')
   monkeypatch.setattr(rs, 'SURVIVED', 0.0)
   host[-1].tick()
-  assert 'deaths' not in json.loads((rs.store() / 'onroad_native.failures.json').read_text())
+  assert 'drawing' not in json.loads((rs.store() / 'onroad_native.failures.json').read_text())
 
 
 def test_a_ui_crash_while_drawing_is_not_a_device_death(device, host):

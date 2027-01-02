@@ -502,6 +502,7 @@ Open Settings → Display → Brightness & View. The two choices work independen
 - **Onroad Graphics** (`CarrotUiRenderer`) defaults to Modern (`1`). Modern changes the layout of speed, lead distance, lanes, turn guidance and alerts. Home and Settings stay the same.
   - If Modern is selected and no matching library is available, the device builds one at startup. Downloading missing Rust tools takes about 100 MB and can delay startup.
   - If the build fails, the device tries a compatible earlier version of Modern. The UI falls back to Legacy if Modern cannot start.
+  - After Modern fails on three consecutive boots of the same version, the device stays on Legacy. Leave Modern selected to retry it after an update. If the device loses power during the first five minutes of rendering, it uses Legacy for one boot on that version. These interruptions do not count as renderer failures.
 - **Carrot Web Version** (`CarrotWebMode`) defaults to Modern (`1`) on the standard external web service on comma 3, 3X and 4. See [connection and recovery](carrot-web.md#web-version).
 
 Check the display, alerts and touch response while parked. To switch back, select `0` for the affected option and reboot.
